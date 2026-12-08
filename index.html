@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>حاسبة الطباعة الثلاثية</title>
+<meta name="description" content="احسب تكلفة وسعر بيع القطع المطبوعة بالطابعة الثلاثية الأبعاد.">
+<meta name="theme-color" content="#243139">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="حاسبة 3D">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="band top">
+  <div class="wrap">
+    <div>
+      <h1>حاسبة الطباعة الثلاثية</h1>
+      <p>تكلفة القطعة، وسعر البيع للزبون، وتقدير الوزن والوقت — كلها تتحدث مباشرة وأنت تعدّل.</p>
+    </div>
+    <svg viewBox="0 0 150 110" aria-hidden="true">
+      <rect x="10" y="98" width="130" height="8" rx="2" fill="#3a4a54"/>
+      <g id="layers"></g>
+      <rect x="62" y="6" width="26" height="20" rx="3" fill="#8b9aa3"/>
+      <rect x="66" y="26" width="18" height="10" fill="#6d7c85"/>
+      <path d="M70 36h10l-5 9z" fill="#c9d2d7"/>
+      <circle cx="75" cy="47" r="2.2" fill="#ff6a13"/>
+    </svg>
+  </div>
+</header>
+
+<main class="band"><div class="wrap main">
+<section>
+  <div class="card">
+    <h2><i style="background:var(--acc)"></i>القطعة</h2>
+    <div class="grid">
+      <div class="full"><label for="jobName">اسم الطلب أو الزبون</label><div class="in"><input id="jobName" type="text" class="txt" placeholder="مثلاً: ميدالية أحمد" autocomplete="off"></div></div>
+    </div>
+    <div class="seg" role="group" aria-label="طريقة الإدخال">
+      <button type="button" id="mSl" aria-pressed="true">من السلايسر</button>
+      <button type="button" id="mEs" aria-pressed="false">قدّرها من الحجم</button>
+    </div>
+    <div id="slicer" class="grid">
+      <div><label for="weight">وزن الفلامنت</label><div class="in"><input id="weight" type="number" inputmode="decimal" min="0" step="any" value="85"><span>غرام</span></div></div>
+      <div><label for="hours">وقت الطباعة</label><div class="in"><input id="hours" type="number" inputmode="decimal" min="0" step="any" value="5.5"><span>ساعة</span></div></div>
+    </div>
+    <div id="estim" hidden>
+      <div class="grid">
+        <div><label for="vol">حجم الموديل</label><div class="in"><input id="vol" type="number" inputmode="decimal" min="0" step="any" value="120"><span>سم³</span></div></div>
+        <div><label for="infill">نسبة الحشوة</label><div class="in"><input id="infill" type="number" inputmode="decimal" min="0" max="100" step="any" value="20"><span>%</span></div></div>
+        <div><label for="shell">نسبة الجدران والقشرة</label><div class="in"><input id="shell" type="number" inputmode="decimal" min="0" max="100" step="any" value="30"><span>%</span></div></div>
+        <div><label for="supp">إضافة الدعامات</label><div class="in"><input id="supp" type="number" inputmode="decimal" min="0" step="any" value="10"><span>%</span></div></div>
+        <div><label for="flow">سرعة تدفق متوسطة</label><div class="in"><input id="flow" type="number" inputmode="decimal" min="0.1" step="any" value="8"><span>مم³/ث</span></div></div>
+      </div>
+      <div class="est" id="estOut"></div>
+      <p class="hint">التقدير تقريبي: الحجم من برنامج التصميم، والقشرة تمثل الجدران والطبقات العلوية والسفلية. للدقة استخدم أرقام السلايسر.</p>
+    </div>
+    <div class="grid">
+      <div><label for="qty">عدد القطع</label><div class="in"><input id="qty" type="number" inputmode="numeric" min="1" step="1" value="1"><span>قطعة</span></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><i style="background:var(--ylw)"></i>المادة</h2>
+    <div class="grid">
+      <div><label for="mat">نوع الفلامنت</label><div class="in"><select id="mat"></select></div></div>
+      <div><label for="spool">سعر البكرة</label><div class="in"><input id="spool" type="number" inputmode="decimal" min="0" step="any" value="85"><span class="cur"></span></div></div>
+      <div><label for="spoolKg">وزن البكرة</label><div class="in"><input id="spoolKg" type="number" inputmode="decimal" min="0.1" step="any" value="1"><span>كغ</span></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><i style="background:var(--teal)"></i>الطابعة والكهرباء</h2>
+    <div class="grid">
+      <div><label for="watt">استهلاك الطابعة</label><div class="in"><input id="watt" type="number" inputmode="decimal" min="0" step="any" value="150"><span>واط</span></div></div>
+      <div><label for="kwh">سعر الكهرباء</label><div class="in"><input id="kwh" type="number" inputmode="decimal" min="0" step="any" value="0.38"><span class="cur-k"></span></div></div>
+      <div><label for="pPrice">سعر الطابعة</label><div class="in"><input id="pPrice" type="number" inputmode="decimal" min="0" step="any" value="2500"><span class="cur"></span></div></div>
+      <div><label for="life">عمرها المتوقع</label><div class="in"><input id="life" type="number" inputmode="decimal" min="1" step="any" value="5000"><span>ساعة</span></div></div>
+      <div><label for="maint">صيانة وقطع غيار</label><div class="in"><input id="maint" type="number" inputmode="decimal" min="0" step="any" value="0.2"><span class="cur-h"></span></div></div>
+      <div><label for="fail">نسبة الفشل</label><div class="in"><input id="fail" type="number" inputmode="decimal" min="0" max="90" step="any" value="10"><span>%</span></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><i style="background:var(--blu)"></i>الشغل والربح</h2>
+    <div class="grid">
+      <div><label for="labMin">وقت التجهيز والتشطيب</label><div class="in"><input id="labMin" type="number" inputmode="decimal" min="0" step="any" value="20"><span>دقيقة</span></div></div>
+      <div><label for="labRate">أجر الساعة</label><div class="in"><input id="labRate" type="number" inputmode="decimal" min="0" step="any" value="40"><span class="cur-h"></span></div></div>
+      <div><label for="extra">إضافات ثابتة (تغليف، توصيل)</label><div class="in"><input id="extra" type="number" inputmode="decimal" min="0" step="any" value="5"><span class="cur"></span></div></div>
+      <div><label for="margin">نسبة الربح</label><div class="in"><input id="margin" type="number" inputmode="decimal" min="0" step="any" value="60"><span>%</span></div></div>
+      <div><label for="cur">العملة</label><div class="in"><select id="cur"><option>درهم</option><option>ريال</option><option>دينار</option><option>دولار</option></select></div></div>
+      <div><label for="round">تقريب سعر البيع</label><div class="in"><select id="round"><option value="0">بدون</option><option value="1" selected>لأقرب 1</option><option value="5">لأقرب 5</option><option value="10">لأقرب 10</option></select></div></div>
+    </div>
+  </div>
+  <p class="hint">القيم المبدئية أمثلة تقريبية — عدّلها حسب أسعارك وطابعتك، وتنحفظ تلقائياً على جهازك. <button type="button" id="reset" class="link">رجوع للقيم المبدئية</button></p>
+</section>
+
+<aside class="panel" aria-live="polite">
+  <small>سعر البيع للقطعة الواحدة</small>
+  <div class="big num" id="price">—</div>
+  <small id="priceAll"></small>
+  <div class="row2">
+    <div><small>التكلفة</small><b class="num" id="cost">—</b></div>
+    <div><small>الربح</small><b class="num" id="profit">—</b></div>
+    <div><small>الوزن · الوقت</small><b class="num" id="wt">—</b></div>
+  </div>
+  <div class="stackbar" id="bar"></div>
+  <ul class="legend" id="legend"></ul>
+  <div class="tot"><span>تكلفة القطعة</span><span class="num" id="cost2">—</span></div>
+  <div class="acts">
+    <button type="button" class="btn pri" id="save">حفظ الطلب</button>
+    <button type="button" class="btn" id="copy">نسخ عرض السعر</button>
+  </div>
+  <div id="msg"></div>
+  <textarea id="quoteBox" hidden readonly></textarea>
+</aside>
+</div></main>
+
+<section class="band saved" id="savedSec">
+  <div class="wrap">
+    <div class="shead">
+      <h2>الطلبات المحفوظة</h2>
+      <input id="search" type="search" placeholder="بحث بالاسم" aria-label="بحث في الطلبات">
+    </div>
+    <div id="sumRow" class="sumrow"></div>
+    <ul id="saved" class="slist"></ul>
+    <p id="empty" class="hint">ما فيه طلبات محفوظة. احسب سعر قطعة واضغط «حفظ الطلب».</p>
+  </div>
+</section>
+
+<div class="mbar" id="mbar"><span>سعر البيع</span><b class="num" id="mPrice">—</b></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
