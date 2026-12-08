@@ -1,6 +1,8 @@
 "use strict";
 {
-const APP_VERSION="4.0";
+const APP_VERSION="4.1";
+const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
+const CREDIT="حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
 const MAT_DEF=[["PLA",1.24,85],["PETG",1.27,95],["ABS",1.04,90],["ASA",1.07,110],["TPU",1.21,140],["Nylon",1.14,180],["PLA+",1.24,95],["Resin",1.10,160]];
 const COLS=["var(--acc)","var(--teal)","var(--ylw)","var(--blu)","var(--pur)","var(--red)"];
@@ -206,6 +208,7 @@ function quoteText(j){
   lines.push("",`الإجمالي: ${m(R.total)}`);
   if(j.due)lines.push(`موعد التسليم: ${j.due}`);
   if(S.shopLine)lines.push("",S.shopLine);
+  lines.push("",`— ${CREDIT}: ${APP_URL}`);
   return lines.join("\n");
 }
 const draftJob=()=>({name:draft.name.trim(),phone:draft.phone,due:draft.due,date:today(),R:compute()});
@@ -230,7 +233,7 @@ function loadImg(src){return new Promise(r=>{if(!src)return r(null);const i=new 
 async function quoteImage(j){
   try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"عرض")))}catch(e){}
   const R=j.R, W=1080, F='"Plex Ar", system-ui, sans-serif', P=72;
-  const rows=R.items.length, H=560+rows*84+(j.due?70:0)+(S.shopLine?40:0);
+  const rows=R.items.length, H=588+rows*84+(j.due?60:0)+(S.shopLine?44:0)+80;
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
   x.direction="rtl";x.textBaseline="alphabetic";
   x.fillStyle="#ffffff";x.fillRect(0,0,W,H);
@@ -259,7 +262,8 @@ async function quoteImage(j){
   x.textAlign="left";x.fillStyle="#e85a0c";x.font=`700 60px ${F}`;x.fillText(`${fmt(R.total,2)} ${R.cur}`,P+32,y+86);
   y+=130;
   if(j.due){y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 28px ${F}`;x.fillText("موعد التسليم: "+j.due,W-P,y)}
-  if(S.shopLine){x.textAlign="center";x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;x.fillText(S.shopLine,W/2,H-40)}
+  if(S.shopLine){x.textAlign="center";x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;x.fillText(S.shopLine,W/2,H-80)}
+  x.textAlign="center";x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام tarafdesign9",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
 function roundRect(x,a,b,w,h,r){x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath()}
@@ -274,6 +278,15 @@ $("imgModal").addEventListener("click",e=>{if(e.target.id==="imgModal")$("imgClo
 $("wa").onclick=()=>openWA(draftJob());
 $("img").onclick=()=>shareImage(draftJob());
 $("copy").onclick=()=>copyText(quoteText(draftJob()));
+
+/* ============ share the app ============ */
+async function shareApp(){
+  const data={title:"حاسبة الطباعة الثلاثية",text:"حاسبة مجانية لتكلفة وسعر بيع الطباعة الثلاثية الأبعاد، تشتغل على الجوال وبدون نت:",url:APP_URL};
+  try{if(navigator.share){await navigator.share(data);return}}catch(e){if(e&&e.name==="AbortError")return}
+  copyText(data.text+"\n"+APP_URL);
+}
+$("shareApp").onclick=shareApp;
+$("shareWa").onclick=()=>{const t="حاسبة مجانية لتكلفة وسعر بيع الطباعة الثلاثية الأبعاد 👇\n"+APP_URL;const u="https://wa.me/?text="+encodeURIComponent(t);const w=window.open(u,"_blank");if(!w)location.href=u};
 
 /* ============ toast ============ */
 let tTimer;
