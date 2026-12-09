@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="5.0";
+const APP_VERSION="5.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -243,7 +243,7 @@ function renderParts(){
       <div><label>الكمية</label><div class="in"><input data-k="qty" type="number" inputmode="numeric" min="1" step="1" value="${esc(p.qty)}"><span>قطعة</span></div></div>
       <div><label>الوزن للقطعة</label><div class="in"><input data-k="w" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.w)}" placeholder="0"><span>غرام</span></div></div>
       <div><label>الوقت للقطعة</label><div class="in"><input data-k="h" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.h)}" placeholder="0"><span>ساعة</span></div></div>
-      ${so?`<div class="full"><label>البكرة</label><div class="in"><select data-k="spool">${so}</select></div></div>`:""}
+      ${so?`<div class="full"><label>البكرة <button type="button" class="lnk sm" data-act="scanSpool">مسح QR</button></label><div class="in"><select data-k="spool">${so}</select></div></div>`:""}
     </div>
     <div class="part-f">
       <details><summary>ما عندك أرقام السلايسر؟ قدّرها</summary><div class="estbox">
@@ -283,6 +283,7 @@ $("parts").addEventListener("click",e=>{
   const [,p]=partOf(b);if(!p)return;
   if(b.dataset.act==="rmPart"){const i=draft.parts.indexOf(p);draft.parts.splice(i,1);saveDraft();renderParts();recalc();toast("انحذفت القطعة","تراجع",()=>{draft.parts.splice(i,0,p);saveDraft();renderParts();recalc()})}
   if(b.dataset.act==="useEst"){if(!(num(p.est.vol)>0)){toast("اكتب حجم الموديل أول");return}const r=estimate(p);p.w=String(Math.round(r.w));p.h=String(+r.h.toFixed(2));saveDraft();renderParts();recalc();toast("انحط التقدير في الوزن والوقت")}
+  if(b.dataset.act==="scanSpool"){scanSheet(s=>{p.mat=Math.max(0,mats.findIndex(m=>m.n===s.mat));p.spool=s.id;saveDraft();renderParts();recalc();toast(`اخترت ${s.mat}${s.color?" "+s.color:""} لهالقطعة`)});return}
   if(b.dataset.act==="saveProd"){
     if(!p.name.trim()||!(num(p.w)>0)){toast("اكتب اسم القطعة ووزنها أول");return}
     const m=mats[p.mat]||mats[0], ex=prods.find(x=>x.name===p.name.trim());
@@ -596,9 +597,9 @@ function renderStock(){
     const days=isFinite(f.days)?`يكفي ~${Math.max(0,Math.round(f.days))} يوم`:"ما فيه استهلاك مسجل";
     return `<div class="mg${low?" low":""}"><div class="mg-h"><b>${esc(k)}</b><span class="num">${esc(gtxt(tot))}</span><small>${esc(days)} · الحد ${esc(gtxt(min))}</small></div>
       ${spools.filter(s=>s.mat===k).map(s=>{const pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0;return `<div class="spr" data-sid="${esc(s.id)}">
-        <div class="spr-t"><span class="dot" style="--c:${esc(colorOf(s.color))}"></span><b>${esc(s.color||"بدون اسم")}</b><span class="num">${esc(gtxt(s.left))}</span><small class="num">/ ${esc(gtxt(s.size))}</small></div>
+        <div class="spr-t"><span class="dot" style="--c:${esc(colorOf(s.color))}"></span><button type="button" class="spn" data-act="info">${esc(s.color||"بدون اسم")}</button><span class="num">${esc(gtxt(s.left))}</span><small class="num">/ ${esc(gtxt(s.size))}</small></div>
         <div class="meter"><i style="width:${pct}%"></i></div>
-        <div class="spr-a"><button type="button" class="btn2 sm" data-act="weigh">وزنتها</button><button type="button" class="btn2 sm" data-act="editSpool">تعديل</button></div>
+        <div class="spr-a"><button type="button" class="btn2 sm" data-act="weigh">وزنتها</button><button type="button" class="btn2 sm" data-act="label">ملصق QR</button><button type="button" class="btn2 sm" data-act="editSpool">تعديل</button></div>
       </div>`}).join("")}
     </div>`}).join(""):`<div class="empty sm"><b>ما فيه بكرات</b><span>اضغط «+ اشتريت بكرات» وسجّل اللي عندك الحين.</span></div>`;
   $("stockSum").textContent=spools.length?`${spools.length} بكرة`:"";
@@ -620,6 +621,8 @@ $("matGroups").addEventListener("click",e=>{
   const s=spools.find(x=>x.id===b.closest(".spr").dataset.sid);if(!s)return;
   if(b.dataset.act==="weigh")weighSheet(s);
   if(b.dataset.act==="editSpool")editSpoolSheet(s);
+  if(b.dataset.act==="label")labelSheet(s);
+  if(b.dataset.act==="info")spoolSheet(s);
 });
 function weighSheet(s){
   sheet(`وزن البكرة · ${s.mat}${s.color?" "+s.color:""}`,`
@@ -678,12 +681,12 @@ function buySheet(mat,n){
     };
   });
 }
-function failSheet(){
+function failSheet(pref){
   if(!spools.length){toast("سجّل بكراتك أول");return}
   const printing=jobs.filter(j=>j.st!=="done");
   sheet("طبعة فشلت",`<p class="note">سجّل الفلامنت اللي راح، عشان يكون المخزون صحيح وتعرف نسبة الفشل الحقيقية عندك.</p>
     <div class="grid">
-      <div class="full"><label>من أي بكرة</label><div class="in"><select name="sp">${spools.map(s=>`<option value="${esc(s.id)}">${esc(spoolLabel(s))}</option>`).join("")}</select></div></div>
+      <div class="full"><label>من أي بكرة</label><div class="in"><select name="sp">${spools.map(s=>`<option value="${esc(s.id)}"${s.id===pref?" selected":""}>${esc(spoolLabel(s))}</option>`).join("")}</select></div></div>
       <div><label>الفلامنت اللي راح</label><div class="in"><input name="g" type="number" inputmode="decimal" min="0" step="any" placeholder="0"><span>غرام</span></div></div>
       <div><label>لأي طلب (اختياري)</label><div class="in"><select name="job"><option value="">بدون</option>${printing.map(j=>`<option value="${esc(j.id)}">${esc(j.name)}</option>`).join("")}</select></div></div>
       <div class="full"><label>السبب (اختياري)</label><div class="in"><input name="note" type="text" placeholder="مثلاً: انفكت من السطح"></div></div>
@@ -699,7 +702,7 @@ function failSheet(){
   });
 }
 $("buyBtn").onclick=()=>buySheet();
-$("failBtn").onclick=failSheet;
+$("failBtn").onclick=()=>failSheet();
 $("shopAuto").addEventListener("click",e=>{const b=e.target.closest("button[data-buy]");if(b)buySheet(b.dataset.buy,+b.dataset.n)});
 $("shopForm").addEventListener("submit",e=>{e.preventDefault();const t=$("shopInput").value.trim();if(!t)return;shop.push({id:uid(),text:t,done:false});$("shopInput").value="";writeLS(K.shop,shop);renderStock()});
 $("shopManual").addEventListener("change",e=>{const li=e.target.closest("li");const s=shop.find(x=>x.id===li.dataset.sid);if(s){s.done=e.target.checked;writeLS(K.shop,shop);renderBadges()}});
@@ -710,6 +713,98 @@ $("shopWa").onclick=()=>{
   const lines=["🛒 قائمة المشتريات",...auto.map(a=>`• ${a.mat} — ${a.n} بكرة 1kg`),...man.map(s=>`• ${s.text}`)];
   openUrl("https://wa.me/?text="+encodeURIComponent(lines.join("\n")));
 };
+
+/* ============ QR labels + scanner ============ */
+const libs={};
+function loadScript(src){return libs[src]||(libs[src]=new Promise((ok,no)=>{const s=document.createElement("script");s.src=src;s.onload=ok;s.onerror=()=>{delete libs[src];no(new Error("load"))};document.head.append(s)}))}
+const spoolCode=s=>APP_URL+"#s-"+s.id;
+const codeToSpool=t=>{const m=String(t||"").match(/#s-([a-z0-9]+)/i);return m?spools.find(s=>s.id===m[1])||{missing:true}:null};
+async function drawLabel(x,s,ox,oy,W,H){
+  await loadScript("qrcode.min.js");
+  const F='"Plex Ar", system-ui, sans-serif';
+  x.fillStyle="#fff";x.fillRect(ox,oy,W,H);x.strokeStyle="#cfd6da";x.lineWidth=2;x.setLineDash([10,8]);x.strokeRect(ox+1,oy+1,W-2,H-2);x.setLineDash([]);
+  const qr=qrcode(0,"M");qr.addData(spoolCode(s));qr.make();
+  const n=qr.getModuleCount(),q=H-60,cell=Math.floor(q/(n+2)),qs=cell*(n+2),qx=ox+30,qy=oy+(H-qs)/2;
+  x.fillStyle="#fff";x.fillRect(qx,qy,qs,qs);x.fillStyle="#111";
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(qr.isDark(r,c))x.fillRect(qx+(c+1)*cell,qy+(r+1)*cell,cell,cell);
+  x.direction="rtl";x.textAlign="right";const R=ox+W-34;let y=oy+H*0.3;
+  x.fillStyle="#172026";x.font=`700 ${Math.round(H*0.17)}px ${F}`;x.fillText(s.mat,R,y);
+  y+=H*0.17;x.font=`600 ${Math.round(H*0.1)}px ${F}`;x.fillStyle="#3a464d";x.fillText(s.color||"—",R,y);
+  y+=H*0.14;x.font=`400 ${Math.round(H*0.075)}px ${F}`;x.fillStyle="#5f6b72";x.direction="ltr";x.fillText(`${s.bought?s.bought+"  ·  ":""}${gtxt(s.size)}`,R,y);x.direction="rtl";
+  y+=H*0.12;x.font=`400 ${Math.round(H*0.06)}px ${F}`;x.fillStyle="#9aa6ac";x.fillText(S.shopName||"حاسبة 3D",R,y);
+  x.direction="ltr";
+}
+async function labelBlob(list){
+  try{await document.fonts.load('700 40px "Plex Ar"',"عرض")}catch(e){}
+  const W=900,H=400,cols=list.length>1?2:1,rows=Math.ceil(list.length/cols),G=24;
+  const c=document.createElement("canvas");c.width=cols*W+(cols+1)*G;c.height=rows*H+(rows+1)*G;const x=c.getContext("2d");
+  x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);
+  for(let i=0;i<list.length;i++)await drawLabel(x,list[i],G+(i%cols)*(W+G),G+Math.floor(i/cols)*(H+G),W,H);
+  return await new Promise(r=>c.toBlob(r,"image/png"));
+}
+async function shareBlob(blob,name){
+  const file=new File([blob],name,{type:"image/png"});
+  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});return}}catch(e){if(e&&e.name==="AbortError")return}
+  $("imgOut").src=URL.createObjectURL(blob);$("imgModal").hidden=false;
+}
+async function labelSheet(s){
+  let blob;try{blob=await labelBlob([s])}catch(e){toast("ما قدرت أسوي الملصق");return}
+  const u=URL.createObjectURL(blob);
+  sheet("ملصق البكرة",`<img class="lbl" alt="ملصق QR للبكرة" src="${u}"><p class="note">اطبعه أو احفظه، والصقه على البكرة أو كرتونها. بعدها من «مسح QR» تفتح البكرة على طول.</p><button type="button" class="btn2 pri2 full" data-o="share">حفظ أو مشاركة</button>`,body=>{
+    body.querySelector('[data-o="share"]').onclick=()=>shareBlob(blob,`spool-${s.mat}-${s.color||s.id}.png`.replace(/[^\p{L}\p{N}.-]+/gu,"-"));
+    return()=>URL.revokeObjectURL(u);
+  });
+}
+$("allLabels").onclick=async()=>{
+  if(!spools.length){toast("ما فيه بكرات");return}
+  toast("أجهز الملصقات…");
+  try{shareBlob(await labelBlob(spools),`spool-labels-${today()}.png`)}catch(e){toast("ما قدرت أسوي الملصقات")}
+};
+function spoolSheet(s){
+  const pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0, uses=log.filter(e=>e.spool===s.id).slice(0,5);
+  sheet(`${s.mat}${s.color?" · "+s.color:""}`,`
+    <div class="spinfo"><span class="dot big" style="--c:${esc(colorOf(s.color))}"></span><div><b class="num">${esc(gtxt(s.left))}</b><small>باقي من <span class="num">${esc(gtxt(s.size))}</span>${s.bought?` · اشتريتها <span class="num">${esc(s.bought)}</span>`:""}</small></div></div>
+    <div class="meter big"><i style="width:${pct}%"></i></div>
+    <div class="btnrow wide3"><button type="button" class="btn2 pri2" data-o="weigh">وزنتها</button><button type="button" class="btn2" data-o="fail">طبعة فشلت</button><button type="button" class="btn2" data-o="label">ملصق QR</button></div>
+    ${uses.length?`<h3>آخر الحركات</h3><ul class="log">${uses.map(e=>`<li><span class="lt ${esc(e.type)}">${esc(LOGT[e.type]||e.type)}</span><span class="ln">${esc(e.note||"")}</span><b class="num">${esc(gtxt(Math.abs(e.g||0)))}</b><small class="num">${esc(e.t)}</small></li>`).join("")}</ul>`:""}
+    <button type="button" class="lnk" data-o="edit">تعديل أو حذف البكرة</button>`,body=>{
+    body.querySelector('[data-o="weigh"]').onclick=()=>weighSheet(s);
+    body.querySelector('[data-o="fail"]').onclick=()=>failSheet(s.id);
+    body.querySelector('[data-o="label"]').onclick=()=>labelSheet(s);
+    body.querySelector('[data-o="edit"]').onclick=()=>editSpoolSheet(s);
+  });
+}
+function scanSheet(onSpool){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){toast("الكاميرا مو متاحة هنا");return}
+  sheet("مسح QR البكرة",`<div class="scan"><video playsinline muted></video><i></i></div><p class="note center" data-o="msg">وجّه الكاميرا على ملصق البكرة</p>`,body=>{
+    const v=body.querySelector("video"),msg=body.querySelector('[data-o="msg"]');let stream=null,alive=true,det=null;
+    const cv=document.createElement("canvas"),cx=cv.getContext("2d",{willReadFrequently:true});
+    const done=s=>{alive=false;closeSheet();if(s.missing){toast("هالبكرة مو مسجلة في هالجهاز");return}if(onSpool)onSpool(s);else spoolSheet(s)};
+    const tick=async()=>{
+      if(!alive)return;
+      try{
+        if(v.readyState>=2){
+          let txt=null;
+          if(det){const r=await det.detect(v);if(r&&r[0])txt=r[0].rawValue}
+          else if(window.jsQR){const w=Math.min(640,v.videoWidth),h=Math.round(v.videoHeight*w/v.videoWidth);cv.width=w;cv.height=h;cx.drawImage(v,0,0,w,h);const r=jsQR(cx.getImageData(0,0,w,h).data,w,h,{inversionAttempts:"dontInvert"});if(r)txt=r.data}
+          if(txt){const s=codeToSpool(txt);if(s){done(s);return}msg.textContent="هذا مو ملصق بكرة من التطبيق"}
+        }
+      }catch(e){}
+      setTimeout(()=>requestAnimationFrame(tick),120);
+    };
+    (async()=>{
+      try{
+        if("BarcodeDetector" in window){try{const f=await BarcodeDetector.getSupportedFormats();if(f.includes("qr_code"))det=new BarcodeDetector({formats:["qr_code"]})}catch(e){}}
+        if(!det)await loadScript("jsqr.min.js");
+        stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"},audio:false});
+        if(!alive){stream.getTracks().forEach(t=>t.stop());return}
+        v.srcObject=stream;await v.play();tick();
+      }catch(e){msg.textContent="ما قدرت أفتح الكاميرا. اسمح للتطبيق يستخدمها من إعدادات الجوال وجرّب مرة ثانية."}
+    })();
+    return()=>{alive=false;if(stream)stream.getTracks().forEach(t=>t.stop())};
+  });
+}
+$("scanBtn").onclick=()=>scanSheet();
 
 /* ============ home ============ */
 function renderHome(){
@@ -860,7 +955,9 @@ $("reset").onclick=()=>{
 
 /* ============ routing ============ */
 function route(){
-  let v=location.hash.slice(1);if(!TITLES[v])v="home";
+  let v=location.hash.slice(1);
+  if(/^s-/.test(v)){const s=codeToSpool("#"+v);history.replaceState(null,"","#stock");route();if(s){if(s.missing)toast("هالبكرة مو مسجلة في هالجهاز");else spoolSheet(s)}return}
+  if(!TITLES[v])v="home";
   for(const k in TITLES)$("v-"+k).hidden=k!==v;
   document.querySelectorAll("[data-v]").forEach(a=>{if(a.dataset.v===v)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
   $("viewTitle").textContent=TITLES[v];
