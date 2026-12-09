@@ -84,6 +84,7 @@
         <div class="ch"><h2>القطع</h2><small class="note0" id="partsSum"></small></div>
         <div id="parts"></div>
         <button type="button" class="add" id="addPart">+ إضافة قطعة</button>
+        <div class="need" id="need" aria-live="polite"></div>
       </section>
 
       <section class="card">
@@ -106,6 +107,11 @@
 <main class="view" id="v-orders" hidden>
   <div class="wrap">
     <div class="stats" id="stats"></div>
+    <section class="card" id="needCard" hidden>
+      <div class="ch"><h2>احتياج الفلامنت</h2><small class="note0" id="needSum"></small></div>
+      <p class="note">للطلبات الجديدة اللي ما بدأت طباعتها، مقارنة بمخزونك.</p>
+      <div class="need" id="needAll"></div>
+    </section>
     <details class="card rep" id="rep">
       <summary><h2>الأداء الشهري</h2><span class="note0" id="repSum"></span></summary>
       <div class="chart" id="chart"></div>

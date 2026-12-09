@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="4.1";
+const APP_VERSION="4.2";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -108,6 +108,47 @@ function compute(d=draft){
   return {total,totalCost:cost,w:grams,h:hours,q,cur:S.cur,mat:matsUsed,items,parts,printer:pr.name};
 }
 
+/* ============ filament need vs stock ============ */
+const failBuf=()=>1+Math.min(num(S.fail),90)/100;
+function stockByMat(){const s={};for(const x of spools)s[x.mat]=(s[x.mat]||0)+num(x.left);return s}
+function needOf(d){const n={};for(const p of (d&&d.parts)||[]){const m=mats[p.mat]||mats[0],g=num(p.w)*Math.max(1,Math.round(num(p.qty,1))||1);if(g>0)n[m.n]=(n[m.n]||0)+g*failBuf()}return n}
+const pending=j=>j.st==="new"&&!j.used;
+function reservedBy(exclId){const r={};for(const j of jobs){if(j.id===exclId||!pending(j))continue;const n=needOf(j.d);for(const k in n)r[k]=(r[k]||0)+n[k]}return r}
+const gtxt=g=>g>=1000?fmt(g/1000,2)+" kg":fmt(g,0)+" g";
+function needRows(need,reserved){
+  const st=stockByMat(), keys=Object.keys(need);
+  if(!keys.length)return {html:"",short:0};
+  let short=0;
+  const html=keys.map(k=>{
+    const has=spools.some(s=>s.mat===k), stock=st[k]||0, res=reserved?reserved[k]||0:0, avail=Math.max(0,stock-res), lack=need[k]-avail;
+    let chip;
+    if(!has)chip=`<span class="nchip none">ما فيه بكرة ${esc(k)}</span>`;
+    else if(lack>0){short++;chip=`<span class="nchip bad">ناقص <b class="num">${gtxt(lack)}</b></span>`}
+    else chip=`<span class="nchip good">يكفي · يبقى <b class="num">${gtxt(avail-need[k])}</b></span>`;
+    return `<div class="nrow"><b>${esc(k)}</b><span>تحتاج <b class="num">${gtxt(need[k])}</b></span><span>عندك <b class="num">${gtxt(avail)}</b>${res>0?` <small>(بعد حجز <span class="num">${gtxt(res)}</span>)</small>`:""}</span>${chip}</div>`;
+  }).join("");
+  return {html,short};
+}
+function renderNeed(){
+  const ed=draft.editId&&jobs.find(j=>j.id===draft.editId);
+  const need=needOf(draft), box=$("need");
+  if(!Object.keys(need).length){box.innerHTML="";return}
+  if(ed&&ed.used){box.innerHTML=`<p class="note">فلامنت هالطلب انخصم من المخزون لأنه «${esc(STATUS[ed.st])}».</p>`;return}
+  if(!spools.length){box.innerHTML=`<div class="nhead">الفلامنت المطلوب</div>`+Object.entries(need).map(([k,g])=>`<div class="nrow"><b>${esc(k)}</b><span>تحتاج <b class="num">${gtxt(g)}</b></span></div>`).join("")+`<p class="note">أضف بكراتك في <a href="#settings">الإعدادات</a> عشان أقول لك إذا المخزون يكفي.</p>`;return}
+  const r=needRows(need,reservedBy(draft.editId));
+  box.innerHTML=`<div class="nhead">الفلامنت المطلوب <small>يشمل ${esc(fmt(num(S.fail),0))}% احتياط للفشل</small></div>`+r.html+(r.short?`<p class="note bad">المخزون ما يكفي هالطلب — تحتاج تشتري فلامنت.</p>`:"");
+}
+function renderNeedAll(){
+  const need={};for(const j of jobs){if(!pending(j))continue;const n=needOf(j.d);for(const k in n)need[k]=(need[k]||0)+n[k]}
+  const card=$("needCard");
+  if(!Object.keys(need).length){card.hidden=true;return}
+  card.hidden=false;
+  const r=needRows(need,null);
+  $("needAll").innerHTML=r.html+(!spools.length?`<p class="note">أضف بكراتك في <a href="#settings">الإعدادات</a> عشان تشوف إذا المخزون يكفي.</p>`:"");
+  const n=jobs.filter(pending).length;
+  $("needSum").textContent=`${n} طلب جديد`+(r.short?` · ${r.short} مادة ناقصة`:"");
+}
+
 /* ============ calculator UI ============ */
 function matOptions(sel,val){sel.innerHTML=mats.map((m,i)=>`<option value="${i}">${esc(m.n)}</option>`).join("");sel.value=String(+val<mats.length?+val:0)}
 function spoolOpts(part){
@@ -195,6 +236,7 @@ function recalc(){
   document.querySelectorAll("#mChips button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.m===String($("margin").value)));
   $("bar").innerHTML=R.parts.map((p,i)=>R.totalCost>0&&p[1]>0?`<i style="width:${p[1]/R.totalCost*100}%;background:${COLS[i]}"></i>`:"").join("");
   $("legend").innerHTML=R.parts.map((p,i)=>`<li><i style="background:${COLS[i]}"></i><span>${p[0]}</span><b class="num">${fmt(p[1],2)}</b><em class="num">${R.totalCost>0?Math.round(p[1]/R.totalCost*100):0}%</em></li>`).join("");
+  renderNeed();
   $("partsSum").textContent=draft.parts.length>1?`${draft.parts.length} أنواع · ${R.q} قطعة`:"";
 }
 
@@ -321,6 +363,11 @@ function dueChip(j){
   const [c,t]=d<0?["late",`متأخر ${-d} يوم`]:d===0?["soon","التسليم اليوم"]:d===1?["soon","التسليم بكرة"]:d<=3?["soon",`بعد ${d} أيام`]:["ok",`التسليم ${j.due}`];
   return `<span class="due ${c}">${t}</span>`;
 }
+function shortChip(j){
+  if(!pending(j)||!spools.length)return "";
+  const n=needOf(j.d),st=stockByMat();
+  return Object.keys(n).some(k=>n[k]>(st[k]||0))?`<span class="due late">المخزون ما يكفي</span>`:"";
+}
 const ICON={
   open:'<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
   wa:'<svg viewBox="0 0 24 24"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 18.8z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.6-2-.9-.8.8a4 4 0 0 1-2-2l.8-.8-.9-2z"/></svg>',
@@ -339,7 +386,7 @@ function renderJobs(){
   $("saved").innerHTML=list.length||!jobs.length?list.map(j=>{const R=j.R;return `<li data-id="${esc(j.id)}">
     <div class="o-h"><b>${esc(j.name)}${j.phone?`<small>${esc(j.phone)}</small>`:""}</b><span class="num">${esc(fmt(R.total,2))} ${esc(R.cur)}</span></div>
     <div class="o-p">${R.items.map(it=>`<div>${esc(it.name||"قطعة")} <span>· ${esc(it.mat)} × ${esc(it.q)}</span></div>`).join("")}</div>
-    <div class="o-m"><span class="num">${esc(j.date)}</span><span class="num">${esc(fmt(R.w,0))}g · ${esc(hm(R.h))}</span><span>ربح <b class="num">${esc(fmt(R.total-R.totalCost,2))}</b></span>${dueChip(j)}</div>
+    <div class="o-m"><span class="num">${esc(j.date)}</span><span class="num">${esc(fmt(R.w,0))}g · ${esc(hm(R.h))}</span><span>ربح <b class="num">${esc(fmt(R.total-R.totalCost,2))}</b></span>${dueChip(j)}${shortChip(j)}</div>
     <div class="o-f"><select class="st" data-s="${j.st}" aria-label="حالة الطلب">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}"${k===j.st?" selected":""}>${v}</option>`).join("")}</select><span class="gap1"></span>
       <button type="button" class="ib" data-act="open" aria-label="فتح في الحاسبة">${ICON.open}</button>
       <button type="button" class="ib" data-act="wa" aria-label="إرسال واتساب">${ICON.wa}</button>
@@ -358,6 +405,7 @@ function renderJobs(){
     <div><small>ربح هالشهر</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total-j.R.totalCost),0))}</b></div>`;
   const bd=$("badge");bd.textContent=open.length;bd.hidden=!open.length;bd.classList.toggle("warn",late>0);
   renderReport(mine);
+  renderNeedAll();
 }
 function renderReport(mine){
   const months=[];const d=new Date();d.setDate(1);
@@ -375,7 +423,7 @@ function setStatus(j,st){
   const prev=j.st;j.st=st;
   if(st!=="new"&&!j.used)useStock(j);
   if(st==="new"&&j.used)restoreStock(j);
-  saveJobs();renderJobs();renderSpools();
+  saveJobs();renderJobs();renderSpools();renderNeed();
   const low=spools.filter(s=>s.left<num(S.lowG,150));
   toast(low.length&&st!=="new"&&prev==="new"?`الحالة: ${STATUS[st]} · انتبه: ${low.length} بكرة قربت تخلص`:`الحالة: ${STATUS[st]}`);
 }
@@ -456,6 +504,7 @@ function renderSpools(){
   const lowN=spools.filter(s=>s.left<low).length;
   $("stockSum").textContent=spools.length?`${spools.length} بكرة · ${fmt(spools.reduce((a,s)=>a+s.left,0)/1000,2)} kg`+(lowN?` · ${lowN} قربت تخلص`:""):"";
   $("badge2").hidden=!lowN;
+  if(draft)renderNeed();
 }
 $("spools").addEventListener("input",e=>{
   const box=e.target.closest(".sp");if(!box)return;const s=spools.find(x=>x.id===box.dataset.sid);if(!s)return;
@@ -465,6 +514,7 @@ $("spools").addEventListener("input",e=>{
   const low=num(S.lowG,150),pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0;
   box.classList.toggle("low",s.left<low);box.querySelector(".meter i").style.width=pct+"%";box.querySelector(".sf b").textContent=s.left<low?"قربت تخلص":Math.round(pct)+"% باقي";
   const lowN=spools.filter(x=>x.left<low).length;$("badge2").hidden=!lowN;
+  renderNeed();
 });
 $("spools").addEventListener("click",e=>{
   const b=e.target.closest("button[data-act=rmSpool]");if(!b)return;
