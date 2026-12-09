@@ -1,12 +1,12 @@
 // غيّر رقم النسخة كل ما تعدّل ملفات التطبيق عشان الجوال ينزّل التحديث
-const VERSION = "v12";
+const VERSION = "v13";
 const CACHE = "p3dcalc-" + VERSION;
 const CORE = [
   "./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png",
   "./apple-touch-icon.png", "./favicon-32.png",
   "./plex-ar-400.woff2", "./plex-ar-600.woff2", "./plex-ar-700.woff2",
-  "./qrcode.min.js", "./jsqr.min.js",
+  "./qrcode.min.js", "./jsqr.min.js", "./order.html", "./order.js", "./about.html",
   "./plex-la-400.woff2", "./plex-la-600.woff2", "./plex-la-700.woff2"
 ];
 

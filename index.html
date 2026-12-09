@@ -54,6 +54,7 @@
       <h2>جهّز التطبيق في ٣ خطوات</h2>
       <ol class="steps" id="onSteps"></ol>
     </section>
+    <section class="card season" id="seasonCard" hidden><div id="seasonBody"></div></section>
     <section class="card" id="homeAlerts" hidden>
       <div class="ch"><h2>تحتاج تشتري</h2><a href="#stock" class="lnk">قائمة المشتريات</a></div>
       <div id="homeBuy"></div>
@@ -67,6 +68,15 @@
       <div id="homePrinting"></div>
     </section>
     <section class="stats" id="homeMonth"></section>
+    <section class="card" id="idleCard" hidden>
+      <div class="ch"><h2>طابعتك فاضية</h2></div>
+      <div id="idleBody"></div>
+    </section>
+    <section class="card" id="revCard" hidden>
+      <div class="ch"><h2>اطلب رأيهم</h2></div>
+      <p class="note">سلّمت طلباتهم من كم يوم. رسالة رأي مع خصم للطلب الجاي تجيب لك زباين جدد.</p>
+      <ul class="clist" id="revList"></ul>
+    </section>
     <section class="card" id="winCard" hidden>
       <div class="ch"><h2>زباين تقدر ترجعهم</h2><a href="#orders" class="lnk" id="winAll">كل الزباين</a></div>
       <p class="note">ما طلبوا منك من شهرين أو أكثر. رسالة بسيطة ممكن ترجّعهم.</p>
@@ -103,6 +113,7 @@
         <button type="button" class="btn pri" id="save">حفظ الطلب</button>
         <button type="button" class="btn" id="wa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 18.8z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.6-2-.9-.8.8a4 4 0 0 1-2-2l.8-.8-.9-2z"/></svg>واتساب</button>
         <button type="button" class="btn" id="img"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>صورة العرض</button>
+        <button type="button" class="btn" id="content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>صورة محتوى</button>
         <button type="button" class="btn" id="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>نسخ النص</button>
       </div>
       <textarea id="quoteBox" hidden readonly aria-label="نص عرض السعر"></textarea>
@@ -110,7 +121,7 @@
 
     <div class="forms">
       <section class="card">
-        <div class="ch"><h2>الطلب</h2><button type="button" class="lnk" id="newOrder">+ طلب جديد</button></div>
+        <div class="ch"><h2>الطلب</h2><span><button type="button" class="lnk" id="pasteOrder">لصق طلب واتساب</button> · <button type="button" class="lnk" id="newOrder">+ طلب جديد</button></span></div>
         <div class="grid">
           <div class="full"><label for="jobName">اسم الطلب أو الزبون</label><div class="in"><input id="jobName" type="text" list="custList" placeholder="مثلاً: ميداليات أحمد" autocomplete="off"></div><datalist id="custList"></datalist></div>
           <div><label for="phone">جوال الزبون</label><div class="in"><input id="phone" type="tel" inputmode="tel" placeholder="05xxxxxxxx" autocomplete="off" dir="ltr"></div></div>
@@ -135,6 +146,8 @@
         <div class="grid">
           <div><label for="labMin">التجهيز والتشطيب</label><div class="in"><input id="labMin" type="number" inputmode="decimal" min="0" step="any" value="20"><span>دقيقة</span></div></div>
           <div><label for="extra">إضافات (تغليف، توصيل)</label><div class="in"><input id="extra" type="number" inputmode="decimal" min="0" step="any" value="5"><span class="cur"></span></div></div>
+          <div class="full"><label class="ck sm"><input type="checkbox" id="customOn"><span id="customTxt">تخصيص (اسم أو شعار)</span></label></div>
+          <div><label for="disc">خصم خاص</label><div class="in"><input id="disc" type="number" inputmode="decimal" min="0" max="90" step="any" placeholder="0"><span>%</span></div></div>
           <div class="full"><label for="margin">نسبة الربح <b class="num" id="marginV"></b></label>
             <div class="range"><input id="margin" type="range" min="0" max="300" step="5" value="60"></div>
             <div class="chips" id="mChips"><button type="button" data-m="30">30%</button><button type="button" data-m="60">60%</button><button type="button" data-m="100">100%</button><button type="button" data-m="150">150%</button></div>
@@ -245,6 +258,7 @@
       <p class="note">تطلع في صورة عرض السعر اللي ترسلها للزبون.</p>
       <div class="grid">
         <div class="full"><label for="shopName">اسم المحل</label><div class="in"><input id="shopName" type="text" placeholder="مثلاً: ورشة طلال للطباعة" autocomplete="off"></div></div>
+        <div class="full"><label for="shopWa">رقم واتساب المحل (تجيك عليه طلبات الزباين)</label><div class="in"><input id="shopWa" type="tel" inputmode="tel" dir="ltr" placeholder="05xxxxxxxx" autocomplete="off"></div></div>
         <div class="full"><label for="shopLine">سطر التواصل</label><div class="in"><input id="shopLine" type="text" placeholder="مثلاً: واتساب 05xxxxxxxx · انستقرام @..." autocomplete="off"></div></div>
       </div>
       <div class="logoRow">
@@ -264,7 +278,15 @@
       <h2>منتجاتي</h2>
       <p class="note">القطع اللي تتكرر عندك. تحفظها من الحاسبة («حفظ كمنتج» تحت القطعة)، وتضيفها لأي طلب بضغطة.</p>
       <div id="prodList"></div>
-      <div class="btnrow"><button type="button" class="btn2 pri2" id="priceListBtn">صورة قائمة الأسعار</button></div>
+      <div class="btnrow"><button type="button" class="btn2 pri2" id="priceListBtn">صورة قائمة الأسعار</button><button type="button" class="btn2" id="corpBtn">عرض الشركات</button></div>
+    </section>
+
+    <section class="card" id="olCard">
+      <h2>رابط الطلب للزباين</h2>
+      <p class="note">حطه في البايو أو أرسله للي يسأل «بكم؟». الزبون يختار القطع واللون والكمية، والطلب يوصلك في واتساب. وبعدها تضغط «لصق طلب واتساب» في الحاسبة وينحسب لحاله.</p>
+      <p class="note" id="olInfo"></p>
+      <div class="btnrow"><button type="button" class="btn2 pri2" id="olShare">مشاركة الرابط</button><button type="button" class="btn2" id="olCopy">نسخ الرابط</button><a class="btn2" id="olOpen" target="_blank" rel="noopener">معاينة</a></div>
+      <p class="note">إذا غيّرت أسعارك أو منتجاتك، شارك الرابط من جديد.</p>
     </section>
 
     <section class="card">
@@ -280,6 +302,7 @@
         <div><label for="labRate">أجر ساعة الشغل</label><div class="in"><input id="labRate" type="number" inputmode="decimal" min="0" step="any" value="40"><span class="cur-h"></span></div></div>
         <div><label for="fail">نسبة الفشل</label><div class="in"><input id="fail" type="number" inputmode="decimal" min="0" max="90" step="any" value="10"><span>%</span></div></div>
         <div><label for="flow">سرعة التدفق (للتقدير)</label><div class="in"><input id="flow" type="number" inputmode="decimal" min="0.1" step="any" value="8"><span>مم³/ث</span></div></div>
+        <div><label for="workHours">ساعات شغل الطابعة باليوم</label><div class="in"><input id="workHours" type="number" inputmode="decimal" min="1" max="24" step="any"><span>ساعة</span></div></div>
         <div><label for="emptyG">وزن البكرة الفاضية</label><div class="in"><input id="emptyG" type="number" inputmode="decimal" min="0" step="any" value="250"><span>غرام</span></div></div>
         <div><label for="cur">العملة</label><div class="in"><select id="cur"><option>درهم</option><option>ريال</option><option>دينار</option><option>دولار</option></select></div></div>
         <div><label for="round">تقريب سعر البيع</label><div class="in"><select id="round"><option value="0">بدون</option><option value="1" selected>لأقرب 1</option><option value="5">لأقرب 5</option><option value="10">لأقرب 10</option></select></div></div>
@@ -294,6 +317,8 @@
         <div><label for="minOrder">أقل سعر للطلب</label><div class="in"><input id="minOrder" type="number" inputmode="decimal" min="0" step="any"><span class="cur"></span></div></div>
         <div><label for="targetPH">هدف ربح ساعة الطابعة</label><div class="in"><input id="targetPH" type="number" inputmode="decimal" min="0" step="any"><span class="cur-h"></span></div></div>
         <div><label for="rushPct">رسوم الاستعجال</label><div class="in"><input id="rushPct" type="number" inputmode="decimal" min="0" step="any"><span>%</span></div></div>
+        <div><label for="customFee">رسوم التخصيص للطلب</label><div class="in"><input id="customFee" type="number" inputmode="decimal" min="0" step="any"><span class="cur"></span></div></div>
+        <div><label for="refPct">خصم التوصية</label><div class="in"><input id="refPct" type="number" inputmode="decimal" min="0" max="90" step="any"><span>%</span></div></div>
         <div><label for="rushDays">إذا التسليم خلال</label><div class="in"><input id="rushDays" type="number" inputmode="numeric" min="0" step="1"><span>يوم</span></div></div>
       </div>
       <h3 class="h3s">خصم الكمية</h3>
@@ -322,7 +347,7 @@
         <button type="button" class="btn2" id="shareWa">إرسال في واتساب</button>
       </div>
     </section>
-    <p class="note center">حاسبة الطباعة الثلاثية · <span class="num" id="ver"></span><br>من <a href="https://instagram.com/tarafdesign9" target="_blank" rel="noopener">ترف · @tarafdesign9</a> — دعوات رقمية وطباعة ثلاثية الأبعاد</p>
+    <p class="note center">حاسبة الطباعة الثلاثية · <span class="num" id="ver"></span><br><a href="about.html" target="_blank" rel="noopener">عن الحاسبة</a> · من <a href="https://instagram.com/tarafdesign9" target="_blank" rel="noopener">ترف · @tarafdesign9</a> — دعوات رقمية وطباعة ثلاثية الأبعاد</p>
   </div>
 </main>
 

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>اطلب طباعة ثلاثية الأبعاد</title>
+<meta name="description" content="اختر القطع والألوان والكمية، وأرسل طلبك في واتساب.">
+<meta name="theme-color" content="#1f2a31">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ar_AE">
+<meta property="og:title" content="اطلب طباعة ثلاثية الأبعاد">
+<meta property="og:description" content="اختر القطع والألوان والكمية، وأرسل طلبك في واتساب.">
+<meta property="og:image" content="https://talalalshamsi.github.io/print3d-calc/icon-512.png">
+<link rel="icon" type="image/png" href="favicon-32.png">
+<link rel="preload" href="plex-ar-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<style>
+body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+.ohead{background:var(--plate);color:#eef2f4;padding:calc(22px + env(safe-area-inset-top)) max(4vw,16px) 26px}
+.ohead .wrap{max-width:760px;display:flex;gap:14px;align-items:center}
+.ohead h1{font-size:clamp(24px,6vw,32px);margin:0;line-height:1.2}
+.ohead p{margin:4px 0 0;color:#a9b8bf;font-size:14px}
+.ohead .lg{width:54px;height:54px;flex:none}
+.prods{display:grid;gap:12px}
+.pc{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;box-shadow:var(--sh);display:grid;gap:10px}
+.pc.on{border-color:var(--acc);box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 30%,transparent)}
+.pc-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.pc-h b{font-size:17px}
+.pc-h span{color:var(--acc-ink);font-weight:700;font-size:17px}
+.pc small{color:var(--mut)}
+.step{display:flex;align-items:center;gap:6px}
+.step button{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--field);color:var(--ink);font-size:22px;font-weight:700;cursor:pointer}
+.step output{min-width:2.5em;text-align:center;font-size:18px;font-weight:700}
+.opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.opts .full{grid-column:1/-1}
+.colors{display:flex;flex-wrap:wrap;gap:6px}
+.colors button{min-height:36px;border-radius:999px;border:1px solid var(--line);background:var(--field);color:var(--ink);padding:0 12px;cursor:pointer;display:flex;align-items:center;gap:6px;font-size:14px}
+.colors button[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--card)}
+.colors i{width:12px;height:12px;border-radius:50%;background:var(--c);border:1px solid rgb(0 0 0/.15)}
+.sendbar{position:fixed;inset:auto 0 0 0;background:var(--card);border-top:1px solid var(--line);padding:12px max(4vw,16px) calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgb(0 0 0/.08);z-index:5}
+.sendbar .wrap{max-width:760px;display:flex;gap:12px;align-items:center}
+.sendbar .tot{display:grid;flex:1}
+.sendbar small{color:var(--mut);font-size:12.5px}
+.sendbar b{font-size:20px}
+.sendbar button{min-height:50px;border-radius:14px;border:0;background:#25d366;color:#06301a;font-weight:700;font-size:16px;padding:0 18px;cursor:pointer;display:flex;gap:8px;align-items:center}
+.sendbar button:disabled{opacity:.5}
+.sendbar svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2}
+.credit{text-align:center;font-size:12.5px;color:var(--mut);margin:20px 0 8px}
+</style>
+</head>
+<body>
+<header class="ohead"><div class="wrap">
+  <svg class="lg" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#2b3a43"/><rect x="8" y="32" width="24" height="3" rx="1.5" fill="#4a5c66"/><rect x="11" y="27.5" width="18" height="3" rx="1.5" fill="#ff6a13"/><rect x="12.5" y="23.5" width="15" height="3" rx="1.5" fill="#ff6a13"/><rect x="14" y="19.5" width="12" height="3" rx="1.5" fill="#ff8a45"/><rect x="15.5" y="5" width="9" height="7" rx="2" fill="#9aa9b1"/><path d="M17.5 12h5l-2.5 4z" fill="#c9d2d7"/></svg>
+  <div><h1 id="shop">اطلب طباعة</h1><p id="line">اختر القطع، وطلبك يوصلنا في واتساب.</p></div>
+</div></header>
+
+<main class="view"><div class="wrap narrow">
+  <div id="bad" class="empty" hidden><b>الرابط ناقص</b><span>اطلب الرابط مرة ثانية من المحل.</span></div>
+  <div id="form">
+    <h2 class="h3s" style="font-size:18px;margin:4px 0 12px">١. اختر القطع</h2>
+    <div class="prods" id="prods"></div>
+    <section class="card" style="margin-top:16px">
+      <h2>٢. بياناتك</h2>
+      <div class="grid">
+        <div class="full"><label for="cname">اسمك</label><div class="in"><input id="cname" type="text" autocomplete="name" placeholder="الاسم"></div></div>
+        <div><label for="cdue">تبيه قبل</label><div class="in"><input id="cdue" type="date"></div></div>
+        <div><label for="cdel">الاستلام</label><div class="in"><select id="cdel"><option>استلام من المحل</option><option>توصيل</option></select></div></div>
+        <div class="full"><label for="cnote">ملاحظات</label><div class="in"><input id="cnote" type="text" placeholder="أي تفاصيل تحب تضيفها"></div></div>
+      </div>
+    </section>
+    <p class="note center">الأسعار تقريبية، ويأكد لك المحل السعر النهائي والموعد في واتساب.</p>
+    <p class="credit">صفحة الطلب من <a href="./" target="_blank" rel="noopener">حاسبة 3D المجانية</a> — ترف · @tarafdesign9</p>
+  </div>
+</div></main>
+
+<div class="sendbar" id="bar"><div class="wrap">
+  <div class="tot"><small id="cnt">ما اخترت شي</small><b class="num" id="sum">0</b></div>
+  <button type="button" id="send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 18.8z"/></svg>أرسل الطلب</button>
+</div></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="order.js"></script>
+</body>
+</html>

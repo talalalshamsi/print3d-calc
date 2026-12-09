@@ -426,3 +426,11 @@ label b{color:var(--ink)}
 .sst.good{background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok)}
 .sst.bad{background:color-mix(in srgb,#d23b3b 10%,transparent);color:#d23b3b}
 .sst .btn2{justify-self:start;margin-top:6px}
+
+/* ---------- v7: business ---------- */
+.acts{grid-template-columns:repeat(2,minmax(0,1fr))}
+.season{background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 12%,var(--card)),var(--card));border-color:color-mix(in srgb,var(--acc) 35%,var(--line))}
+a.btn2{text-decoration:none}
+a.btn2:not([href]){opacity:.5;pointer-events:none}
+.btn2:disabled{opacity:.5}
+.ch>span{display:flex;gap:4px;align-items:center;color:var(--mut)}
