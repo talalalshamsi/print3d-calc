@@ -1,17 +1,19 @@
 "use strict";
 {
-const APP_VERSION="4.2";
+const APP_VERSION="5.0";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
 const MAT_DEF=[["PLA",1.24,85],["PETG",1.27,95],["ABS",1.04,90],["ASA",1.07,110],["TPU",1.21,140],["Nylon",1.14,180],["PLA+",1.24,95],["Resin",1.10,160]];
 const COLS=["var(--acc)","var(--teal)","var(--ylw)","var(--blu)","var(--pur)","var(--red)"];
-const K={old:"p3dcalc_v1",set:"p3dcalc_set_v4",mats:"p3dcalc_mats_v1",prn:"p3dcalc_printers_v1",spl:"p3dcalc_spools_v1",logo:"p3dcalc_logo_v1",draft:"p3dcalc_draft_v1",jobs:"p3dcalc_jobs_v1"};
-const SET_DEF={kwh:"0.38",labRate:"40",fail:"10",flow:"8",cur:"درهم",round:"1",lowG:"150",shopName:"",shopLine:""};
-const SET_IDS=Object.keys(SET_DEF);
+const K={old:"p3dcalc_v1",set:"p3dcalc_set_v4",mats:"p3dcalc_mats_v1",prn:"p3dcalc_printers_v1",spl:"p3dcalc_spools_v1",logo:"p3dcalc_logo_v1",draft:"p3dcalc_draft_v1",jobs:"p3dcalc_jobs_v1",log:"p3dcalc_log_v1",shop:"p3dcalc_shop_v1",prod:"p3dcalc_products_v1"};
+const SET_DEF={kwh:"0.38",labRate:"40",fail:"10",flow:"8",cur:"درهم",round:"1",lowG:"300",emptyG:"250",shopName:"",shopLine:""};
+const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine"];
 const PRN_DEF=()=>[{id:uid(),name:"الطابعة الأساسية",watt:150,price:2500,life:5000,maint:0.2}];
 const STATUS={new:"جديد",printing:"قيد الطباعة",done:"تم التسليم"};
-const TITLES={calc:"الحاسبة",orders:"الطلبات",settings:"الإعدادات"};
+const NEXT={new:["printing","ابدأ الطباعة"],printing:["done","تم التسليم"]};
+const TITLES={home:"الرئيسية",calc:"الحاسبة",orders:"الطلبات",stock:"المخزون",settings:"الإعدادات"};
+const LOGT={use:"طلب",back:"رجوع للمخزون",fail:"طبعة فشلت",buy:"شراء",adjust:"وزن البكرة"};
 
 /* ============ helpers ============ */
 const $=id=>document.getElementById(id);
@@ -21,24 +23,30 @@ const hm=h=>{const t=Math.round((h||0)*60);return `${Math.floor(t/60)}h ${String
 const num=(v,def=0)=>{const x=parseFloat(v);return isFinite(x)&&x>=0?x:def};
 const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 const today=()=>ymd(new Date());
+const daysAgo=n=>{const d=new Date();d.setDate(d.getDate()-n);return ymd(d)};
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
 function readLS(k,f){try{const v=JSON.parse(localStorage.getItem(k)||"null");return v??f}catch(e){return f}}
 function writeLS(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast("ما قدرت أحفظ — الذاكرة ممتلئة")}}
 const clone=o=>JSON.parse(JSON.stringify(o));
 const daysTo=s=>{if(!s)return null;const [y,m,d]=s.split("-").map(Number);const a=new Date(y,m-1,d),b=new Date();b.setHours(0,0,0,0);return Math.round((a-b)/864e5)};
+const gtxt=g=>Math.abs(g)>=1000?fmt(g/1000,2)+" kg":fmt(g,0)+" g";
+const money=v=>fmt(v,2)+" "+S.cur;
+function openUrl(u){const w=window.open(u,"_blank");if(!w)location.href=u}
 
 /* ============ state ============ */
-let S={...SET_DEF}, mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]})), printers=[], spools=[], logo="", draft=null, jobs=[], filter="open";
+let S={...SET_DEF}, mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]})), printers=[], spools=[], logo="", draft=null, jobs=[], log=[], shop=[], prods=[], filter="open";
 
 function newPart(mat=0){return {id:uid(),name:"",mat,spool:"",w:"",h:"",qty:1,est:{vol:"",infill:"20",shell:"30",supp:"10"}}}
-function newDraft(){const prev=draft||{};return {editId:"",name:"",phone:"",due:"",printer:prev.printer||(printers[0]&&printers[0].id)||"",parts:[newPart()],labMin:prev.labMin??"20",extra:prev.extra??"5",margin:prev.margin??"60"}}
+function newDraft(){const prev=draft||{};return {editId:"",name:"",phone:"",due:"",paid:"",printer:prev.printer||(printers[0]&&printers[0].id)||"",parts:[newPart()],labMin:prev.labMin??"20",extra:prev.extra??"5",margin:prev.margin??"60"}}
+const matMin=m=>m.min!=null&&m.min!==""?num(m.min):num(S.lowG,300);
+const matByName=n=>mats.find(m=>m.n===n);
 
 /* ============ load + migrate ============ */
 function load(){
   const old=readLS(K.old,null);
   const ss=readLS(K.set,null);
   if(ss)S={...SET_DEF,...ss};
-  else if(old){for(const k of SET_IDS)if(old[k]!=null)S[k]=String(old[k])}
+  else if(old){for(const k of Object.keys(SET_DEF))if(old[k]!=null)S[k]=String(old[k])}
   const m=readLS(K.mats,null); if(Array.isArray(m)&&m.length)mats=m;
   else if(old&&old.spool!=null){const i=+old.mat||0,p=parseFloat(old.spool),kg=parseFloat(old.spoolKg)||1;if(mats[i]&&isFinite(p))mats[i].p=+(p/kg).toFixed(2)}
   printers=readLS(K.prn,null);
@@ -47,19 +55,22 @@ function load(){
     if(old)Object.assign(printers[0],{watt:num(old.watt,150),price:num(old.pPrice,2500),life:num(old.life,5000)||5000,maint:num(old.maint,0.2)});
   }
   spools=readLS(K.spl,[]); if(!Array.isArray(spools))spools=[];
+  spools.forEach(s=>{if(s.empty==null)s.empty=num(S.emptyG,250);s.left=num(s.left);s.size=num(s.size,1000)||1000});
   logo=readLS(K.logo,"")||"";
   jobs=readLS(K.jobs,[]); if(!Array.isArray(jobs))jobs=[];
   jobs.forEach(migrateJob);
+  log=readLS(K.log,[]); if(!Array.isArray(log))log=[];
+  shop=readLS(K.shop,[]); if(!Array.isArray(shop))shop=[];
+  prods=readLS(K.prod,[]); if(!Array.isArray(prods))prods=[];
   draft=readLS(K.draft,null);
   if(!draft||!Array.isArray(draft.parts)){
     draft=newDraft();
-    if(old){ // carry the last v1–v3 calculator inputs over
-      const p=draft.parts[0];p.mat=+old.mat||0;p.w=old.weight??"";p.h=old.hours??"";p.qty=+old.qty||1;
+    if(old){const p=draft.parts[0];p.mat=+old.mat||0;p.w=old.weight??"";p.h=old.hours??"";p.qty=+old.qty||1;
       p.est={vol:old.vol??"",infill:old.infill??"20",shell:old.shell??"30",supp:old.supp??"10"};
-      draft.labMin=old.labMin??draft.labMin;draft.extra=old.extra??draft.extra;draft.margin=old.margin??draft.margin;
-    }
+      draft.labMin=old.labMin??draft.labMin;draft.extra=old.extra??draft.extra;draft.margin=old.margin??draft.margin}
   }
   if(!draft.parts.length)draft.parts=[newPart()];
+  if(draft.paid==null)draft.paid="";
   if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;
   saveAll();
 }
@@ -69,15 +80,18 @@ function migrateJob(j){
     const R=j.R,q=R.q||1;
     j.R={total:R.price*q,totalCost:R.cost*q,w:R.w*q,h:R.h*q,q,cur:R.cur,mat:R.mat,items:[{name:"",mat:R.mat,q,w:R.w,h:R.h}]};
     const i=j.inputs||{}, mi=Math.max(0,mats.findIndex(m=>m.n===R.mat));
-    j.d={editId:j.id,name:j.name,phone:"",due:"",printer:"",labMin:i.labMin??"20",extra:i.extra??"5",margin:i.margin??"60",
+    j.d={editId:j.id,name:j.name,phone:"",due:"",paid:"",printer:"",labMin:i.labMin??"20",extra:i.extra??"5",margin:i.margin??"60",
       parts:[{id:uid(),name:"",mat:mi,spool:"",w:String(+R.w.toFixed(1)),h:String(+R.h.toFixed(2)),qty:q,est:{vol:"",infill:"20",shell:"30",supp:"10"}}]};
     delete j.inputs;
   }
   j.st=j.st||"new";
+  if(j.paid==null)j.paid=j.st==="done"?j.R.total:0;   // v4 had no payments: delivered = paid
 }
-function saveAll(){writeLS(K.set,S);writeLS(K.mats,mats);writeLS(K.prn,printers);writeLS(K.spl,spools);writeLS(K.draft,draft);writeLS(K.jobs,jobs)}
+function saveAll(){writeLS(K.set,S);writeLS(K.mats,mats);writeLS(K.prn,printers);writeLS(K.spl,spools);writeLS(K.draft,draft);writeLS(K.jobs,jobs);writeLS(K.log,log);writeLS(K.shop,shop);writeLS(K.prod,prods)}
 const saveDraft=()=>writeLS(K.draft,draft);
 const saveJobs=()=>writeLS(K.jobs,jobs);
+const saveStock=()=>{writeLS(K.spl,spools);writeLS(K.log,log)};
+function addLog(e){log.unshift({id:uid(),t:today(),ts:Date.now(),...e});if(log.length>1500)log.length=1500}
 
 /* ============ calculation ============ */
 function estimate(part){
@@ -114,7 +128,6 @@ function stockByMat(){const s={};for(const x of spools)s[x.mat]=(s[x.mat]||0)+nu
 function needOf(d){const n={};for(const p of (d&&d.parts)||[]){const m=mats[p.mat]||mats[0],g=num(p.w)*Math.max(1,Math.round(num(p.qty,1))||1);if(g>0)n[m.n]=(n[m.n]||0)+g*failBuf()}return n}
 const pending=j=>j.st==="new"&&!j.used;
 function reservedBy(exclId){const r={};for(const j of jobs){if(j.id===exclId||!pending(j))continue;const n=needOf(j.d);for(const k in n)r[k]=(r[k]||0)+n[k]}return r}
-const gtxt=g=>g>=1000?fmt(g/1000,2)+" kg":fmt(g,0)+" g";
 function needRows(need,reserved){
   const st=stockByMat(), keys=Object.keys(need);
   if(!keys.length)return {html:"",short:0};
@@ -122,7 +135,7 @@ function needRows(need,reserved){
   const html=keys.map(k=>{
     const has=spools.some(s=>s.mat===k), stock=st[k]||0, res=reserved?reserved[k]||0:0, avail=Math.max(0,stock-res), lack=need[k]-avail;
     let chip;
-    if(!has)chip=`<span class="nchip none">ما فيه بكرة ${esc(k)}</span>`;
+    if(!has){short++;chip=`<span class="nchip none">ما عندك بكرة ${esc(k)}</span>`}
     else if(lack>0){short++;chip=`<span class="nchip bad">ناقص <b class="num">${gtxt(lack)}</b></span>`}
     else chip=`<span class="nchip good">يكفي · يبقى <b class="num">${gtxt(avail-need[k])}</b></span>`;
     return `<div class="nrow"><b>${esc(k)}</b><span>تحتاج <b class="num">${gtxt(need[k])}</b></span><span>عندك <b class="num">${gtxt(avail)}</b>${res>0?` <small>(بعد حجز <span class="num">${gtxt(res)}</span>)</small>`:""}</span>${chip}</div>`;
@@ -134,9 +147,9 @@ function renderNeed(){
   const need=needOf(draft), box=$("need");
   if(!Object.keys(need).length){box.innerHTML="";return}
   if(ed&&ed.used){box.innerHTML=`<p class="note">فلامنت هالطلب انخصم من المخزون لأنه «${esc(STATUS[ed.st])}».</p>`;return}
-  if(!spools.length){box.innerHTML=`<div class="nhead">الفلامنت المطلوب</div>`+Object.entries(need).map(([k,g])=>`<div class="nrow"><b>${esc(k)}</b><span>تحتاج <b class="num">${gtxt(g)}</b></span></div>`).join("")+`<p class="note">أضف بكراتك في <a href="#settings">الإعدادات</a> عشان أقول لك إذا المخزون يكفي.</p>`;return}
+  if(!spools.length){box.innerHTML=`<div class="nhead">الفلامنت المطلوب</div>`+Object.entries(need).map(([k,g])=>`<div class="nrow"><b>${esc(k)}</b><span>تحتاج <b class="num">${gtxt(g)}</b></span></div>`).join("")+`<p class="note">أضف بكراتك في <a href="#stock">المخزون</a> عشان أقول لك إذا تكفي.</p>`;return}
   const r=needRows(need,reservedBy(draft.editId));
-  box.innerHTML=`<div class="nhead">الفلامنت المطلوب <small>يشمل ${esc(fmt(num(S.fail),0))}% احتياط للفشل</small></div>`+r.html+(r.short?`<p class="note bad">المخزون ما يكفي هالطلب — تحتاج تشتري فلامنت.</p>`:"");
+  box.innerHTML=`<div class="nhead">الفلامنت المطلوب <small>يشمل ${esc(fmt(num(S.fail),0))}% احتياط للفشل</small></div>`+r.html+(r.short?`<p class="note bad">المخزون ما يكفي هالطلب — بينضاف لقائمة المشتريات لما تحفظه.</p>`:"");
 }
 function renderNeedAll(){
   const need={};for(const j of jobs){if(!pending(j))continue;const n=needOf(j.d);for(const k in n)need[k]=(need[k]||0)+n[k]}
@@ -144,17 +157,82 @@ function renderNeedAll(){
   if(!Object.keys(need).length){card.hidden=true;return}
   card.hidden=false;
   const r=needRows(need,null);
-  $("needAll").innerHTML=r.html+(!spools.length?`<p class="note">أضف بكراتك في <a href="#settings">الإعدادات</a> عشان تشوف إذا المخزون يكفي.</p>`:"");
+  $("needAll").innerHTML=r.html+(!spools.length?`<p class="note">أضف بكراتك في <a href="#stock">المخزون</a> عشان تشوف إذا تكفي.</p>`:"");
   const n=jobs.filter(pending).length;
   $("needSum").textContent=`${n} طلب جديد`+(r.short?` · ${r.short} مادة ناقصة`:"");
 }
+
+/* ============ consumption + forecast + shopping ============ */
+function usage(days){
+  const from=daysAgo(days), u={};let fail=0,used=0;
+  for(const e of log){
+    if(e.t<from)continue;
+    let g=0;
+    if(e.type==="use"||e.type==="fail")g=num(e.g);
+    else if(e.type==="back")g=-num(e.g);
+    else if(e.type==="adjust"&&e.g>0)g=e.g;
+    if(!g)continue;
+    u[e.mat]=(u[e.mat]||0)+g;
+    if(e.type==="fail")fail+=num(e.g);
+    if(e.type==="use")used+=num(e.g);
+    if(e.type==="back")used-=num(e.g);
+  }
+  return {u,fail,used:Math.max(0,used)};
+}
+function forecast(){
+  // daily use per material over the last 30 days (or since the first log entry, at least 7 days)
+  const first=log.length?log[log.length-1].t:today();
+  const age=-daysTo(first)+1, span=Math.max(7,Math.min(30,age||7));
+  const {u}=usage(30), st=stockByMat(), out={};
+  if(age<3){for(const k in st)out[k]={daily:0,days:Infinity};return out} // not enough history to predict yet
+  for(const k of new Set([...Object.keys(st),...Object.keys(u)])){
+    const daily=Math.max(0,(u[k]||0)/span);
+    out[k]={daily,days:daily>0?(st[k]||0)/daily:Infinity};
+  }
+  return out;
+}
+function shopAuto(){
+  const st=stockByMat(), fc=forecast(), need={};
+  for(const j of jobs){if(!pending(j))continue;const n=needOf(j.d);for(const k in n)need[k]=(need[k]||0)+n[k]}
+  const names=new Set([...spools.map(s=>s.mat),...Object.keys(need)]);
+  const items=[];
+  for(const k of names){
+    const m=matByName(k); if(!m)continue;
+    const stock=st[k]||0, min=matMin(m), nd=need[k]||0, f=fc[k]||{daily:0,days:Infinity};
+    const why=[];
+    if(!spools.some(s=>s.mat===k))why.push("ما عندك بكرة منها");
+    else{
+      if(nd>stock)why.push(`ناقص ${gtxt(nd-stock)} للطلبات`);
+      if(stock<min)why.push(`تحت الحد (${gtxt(min)})`);
+      if(f.days<=7)why.push(`بتخلص خلال ~${Math.max(0,Math.round(f.days))} أيام`);
+    }
+    if(!why.length)continue;
+    const target=nd+Math.max(min,f.daily*30), buyG=Math.max(target-stock,1);
+    items.push({mat:k,why,stock,buyG,n:Math.max(1,Math.ceil(buyG/1000)),urgent:nd>stock||!spools.some(s=>s.mat===k)});
+  }
+  return items.sort((a,b)=>b.urgent-a.urgent||a.stock-b.stock);
+}
+
+/* ============ sheet (bottom dialog) ============ */
+let sheetClose=null;
+function sheet(title,html,mount){
+  $("sheetTitle").textContent=title;$("sheetBody").innerHTML=html;$("sheet").hidden=false;
+  sheetClose=null;if(mount)sheetClose=mount($("sheetBody"))||null;
+  const f=$("sheetBody").querySelector("input,select");if(f&&matchMedia("(min-width:900px)").matches)f.focus();
+}
+function closeSheet(){$("sheet").hidden=true;$("sheetBody").innerHTML="";if(typeof sheetClose==="function")sheetClose();sheetClose=null}
+$("sheetX").onclick=closeSheet;
+$("sheet").addEventListener("click",e=>{if(e.target.id==="sheet")closeSheet()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(!$("sheet").hidden)closeSheet();if(!$("imgModal").hidden)$("imgClose").click()}});
+const matSelect=(name,sel)=>`<select name="${name}">${mats.map(m=>`<option${m.n===sel?" selected":""}>${esc(m.n)}</option>`).join("")}</select>`;
+const spoolLabel=s=>`${s.mat}${s.color?" · "+s.color:""} · ${gtxt(s.left)}`;
 
 /* ============ calculator UI ============ */
 function matOptions(sel,val){sel.innerHTML=mats.map((m,i)=>`<option value="${i}">${esc(m.n)}</option>`).join("");sel.value=String(+val<mats.length?+val:0)}
 function spoolOpts(part){
   const m=mats[part.mat]||mats[0], list=spools.filter(s=>s.mat===m.n);
   if(!list.length)return "";
-  return `<option value="">تلقائي</option>`+list.map(s=>`<option value="${esc(s.id)}"${s.id===part.spool?" selected":""}>${esc(s.color||m.n)} · ${esc(fmt(s.left,0))}g</option>`).join("");
+  return `<option value="">تلقائي (الأكثر)</option>`+list.map(s=>`<option value="${esc(s.id)}"${s.id===part.spool?" selected":""}>${esc(s.color||m.n)} · ${esc(gtxt(s.left))}</option>`).join("");
 }
 function renderParts(){
   const many=draft.parts.length>1;
@@ -167,16 +245,19 @@ function renderParts(){
       <div><label>الوقت للقطعة</label><div class="in"><input data-k="h" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.h)}" placeholder="0"><span>ساعة</span></div></div>
       ${so?`<div class="full"><label>البكرة</label><div class="in"><select data-k="spool">${so}</select></div></div>`:""}
     </div>
-    <details><summary>ما عندك أرقام السلايسر؟ قدّرها من الحجم</summary><div class="estbox">
-      <div class="grid">
-        <div><label>حجم الموديل</label><div class="in"><input data-e="vol" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.est.vol)}" placeholder="0"><span>سم³</span></div></div>
-        <div><label>الحشوة</label><div class="in"><input data-e="infill" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(p.est.infill)}"><span>%</span></div></div>
-        <div><label>الجدران والقشرة</label><div class="in"><input data-e="shell" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(p.est.shell)}"><span>%</span></div></div>
-        <div><label>الدعامات</label><div class="in"><input data-e="supp" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.est.supp)}"><span>%</span></div></div>
-      </div>
-      <p class="estp" data-o="est"></p>
-      <button type="button" class="use" data-act="useEst">استخدم التقدير</button>
-    </div></details>
+    <div class="part-f">
+      <details><summary>ما عندك أرقام السلايسر؟ قدّرها</summary><div class="estbox">
+        <div class="grid">
+          <div><label>حجم الموديل</label><div class="in"><input data-e="vol" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.est.vol)}" placeholder="0"><span>سم³</span></div></div>
+          <div><label>الحشوة</label><div class="in"><input data-e="infill" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(p.est.infill)}"><span>%</span></div></div>
+          <div><label>الجدران والقشرة</label><div class="in"><input data-e="shell" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(p.est.shell)}"><span>%</span></div></div>
+          <div><label>الدعامات</label><div class="in"><input data-e="supp" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.est.supp)}"><span>%</span></div></div>
+        </div>
+        <p class="estp" data-o="est"></p>
+        <button type="button" class="use" data-act="useEst">استخدم التقدير</button>
+      </div></details>
+      <button type="button" class="lnk sm" data-act="saveProd">حفظ كمنتج</button>
+    </div>
   </div>`}).join("");
   $("parts").querySelectorAll(".part").forEach((el,i)=>{matOptions(el.querySelector('[data-k="mat"]'),draft.parts[i].mat);partInfo(el,draft.parts[i])});
 }
@@ -191,6 +272,7 @@ $("parts").addEventListener("input",e=>{
   const [box,p]=partOf(e.target);if(!p)return;
   const k=e.target.dataset.k, ek=e.target.dataset.e;
   if(k==="mat"){p.mat=+e.target.value;p.spool="";saveDraft();renderParts();recalc();return}
+  if(k==="spool")return;
   if(k)p[k]=e.target.value;
   if(ek)p.est[ek]=e.target.value;
   partInfo(box,p);saveDraft();recalc();
@@ -198,33 +280,60 @@ $("parts").addEventListener("input",e=>{
 $("parts").addEventListener("change",e=>{if(e.target.dataset.k==="spool"){const [,p]=partOf(e.target);if(p){p.spool=e.target.value;saveDraft()}}});
 $("parts").addEventListener("click",e=>{
   const b=e.target.closest("button[data-act]");if(!b)return;
-  const [box,p]=partOf(b);if(!p)return;
+  const [,p]=partOf(b);if(!p)return;
   if(b.dataset.act==="rmPart"){const i=draft.parts.indexOf(p);draft.parts.splice(i,1);saveDraft();renderParts();recalc();toast("انحذفت القطعة","تراجع",()=>{draft.parts.splice(i,0,p);saveDraft();renderParts();recalc()})}
   if(b.dataset.act==="useEst"){if(!(num(p.est.vol)>0)){toast("اكتب حجم الموديل أول");return}const r=estimate(p);p.w=String(Math.round(r.w));p.h=String(+r.h.toFixed(2));saveDraft();renderParts();recalc();toast("انحط التقدير في الوزن والوقت")}
+  if(b.dataset.act==="saveProd"){
+    if(!p.name.trim()||!(num(p.w)>0)){toast("اكتب اسم القطعة ووزنها أول");return}
+    const m=mats[p.mat]||mats[0], ex=prods.find(x=>x.name===p.name.trim());
+    if(ex)Object.assign(ex,{mat:m.n,w:num(p.w),h:num(p.h)});else prods.push({id:uid(),name:p.name.trim(),mat:m.n,w:num(p.w),h:num(p.h)});
+    writeLS(K.prod,prods);renderProds();toast(ex?"تحدّث المنتج":"انحفظ في منتجاتي ✓");
+  }
 });
-$("addPart").onclick=()=>{const last=draft.parts[draft.parts.length-1];draft.parts.push(newPart(last?last.mat:0));saveDraft();renderParts();recalc();const ps=$("parts").querySelectorAll(".part");ps[ps.length-1].querySelector('[data-k="w"]').focus()};
+$("addPart").onclick=()=>{const last=draft.parts[draft.parts.length-1];draft.parts.push(newPart(last?last.mat:0));saveDraft();renderParts();recalc();const ps=$("parts").querySelectorAll(".part");ps[ps.length-1].querySelector('[data-k="name"]').focus()};
+$("fromProd").onclick=()=>{
+  if(!prods.length){toast("ما عندك منتجات. اكتب قطعة واضغط «حفظ كمنتج» تحتها");return}
+  sheet("من منتجاتي",`<div class="in" style="margin-bottom:10px"><input type="search" name="q" placeholder="بحث" aria-label="بحث في المنتجات"></div><ul class="plist" data-o="list"></ul>`,body=>{
+    const list=body.querySelector('[data-o="list"]'), q=body.querySelector('[name="q"]');
+    const draw=()=>{const s=q.value.trim();list.innerHTML=prods.filter(p=>!s||p.name.includes(s)).map(p=>`<li><button type="button" data-id="${esc(p.id)}"><b>${esc(p.name)}</b><span>${esc(p.mat)} · <span class="num">${esc(fmt(p.w,0))}g · ${esc(hm(p.h))}</span></span></button></li>`).join("")||`<li class="note">ما فيه نتائج</li>`};
+    q.addEventListener("input",draw);draw();
+    list.addEventListener("click",e=>{const b=e.target.closest("button[data-id]");if(!b)return;const pr=prods.find(x=>x.id===b.dataset.id);if(!pr)return;
+      const mi=Math.max(0,mats.findIndex(m=>m.n===pr.mat)), part={...newPart(mi),name:pr.name,w:String(pr.w),h:String(pr.h)};
+      const only=draft.parts.length===1&&!draft.parts[0].name&&!num(draft.parts[0].w);
+      if(only)draft.parts[0]=part;else draft.parts.push(part);
+      saveDraft();renderParts();recalc();closeSheet();toast(`انضاف «${pr.name}» — عدّل الكمية`)});
+  });
+};
 
 function fillTop(){
-  $("jobName").value=draft.name;$("phone").value=draft.phone;$("due").value=draft.due;
+  $("jobName").value=draft.name;$("phone").value=draft.phone;$("due").value=draft.due;$("paid").value=draft.paid;
   $("labMin").value=draft.labMin;$("extra").value=draft.extra;$("margin").value=Math.min(300,num(draft.margin,60));
   $("printer").innerHTML=printers.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
   $("printer").value=draft.printer;$("printerWrap").hidden=printers.length<2;
   const ed=draft.editId&&jobs.some(j=>j.id===draft.editId);
   $("editPill").hidden=!ed;$("save").textContent=ed?"حفظ التعديل":"حفظ الطلب";
+  const seen=new Map();for(const j of jobs)if(j.name&&!seen.has(j.name))seen.set(j.name,j.phone||"");
+  $("custList").innerHTML=[...seen.keys()].slice(0,60).map(n=>`<option value="${esc(n)}"></option>`).join("");
 }
-for(const id of ["jobName","phone","due","printer","labMin","extra","margin"]){
+for(const id of ["jobName","phone","due","printer","labMin","extra","margin","paid"]){
   const key={jobName:"name"}[id]||id;
   $(id).addEventListener("input",()=>{draft[key]=$(id).value;saveDraft();recalc()});
 }
+$("jobName").addEventListener("change",()=>{ // returning customer: bring back their number
+  if(draft.phone)return;const j=jobs.find(x=>x.name===draft.name.trim()&&x.phone);if(j){draft.phone=j.phone;$("phone").value=j.phone;saveDraft();toast("رجّعت رقم الزبون من طلب سابق")}
+});
 $("mChips").addEventListener("click",e=>{const b=e.target.closest("button[data-m]");if(!b)return;$("margin").value=b.dataset.m;draft.margin=b.dataset.m;saveDraft();recalc()});
-$("newOrder").onclick=()=>{const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();toast("طلب جديد","تراجع",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})};
+$("payChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const t=compute().total,v=+b.dataset.p;draft.paid=v?String(+(t*v/100).toFixed(2)):"";$("paid").value=draft.paid;saveDraft();recalc()});
+function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
+$("newOrder").onclick=startNewOrder;
+const hasContent=d=>!!(d&&(d.name.trim()||d.parts.some(p=>num(p.w)>0||num(p.h)>0)));
 
 function recalc(){
   const cur=S.cur;
   document.querySelectorAll(".cur").forEach(e=>e.textContent=cur);
   document.querySelectorAll(".cur-k").forEach(e=>e.textContent=cur+"/ك.و.س");
   document.querySelectorAll(".cur-h").forEach(e=>e.textContent=cur+"/ساعة");
-  const R=compute(), money=v=>fmt(v,2)+" "+cur;
+  const R=compute();
   $("price").textContent=money(R.total);
   $("priceSub").textContent=R.q>1?`${R.q} قطع · متوسط القطعة ${money(R.total/R.q)}`:"";
   $("cost").textContent=fmt(R.totalCost,2);
@@ -238,6 +347,10 @@ function recalc(){
   $("legend").innerHTML=R.parts.map((p,i)=>`<li><i style="background:${COLS[i]}"></i><span>${p[0]}</span><b class="num">${fmt(p[1],2)}</b><em class="num">${R.totalCost>0?Math.round(p[1]/R.totalCost*100):0}%</em></li>`).join("");
   renderNeed();
   $("partsSum").textContent=draft.parts.length>1?`${draft.parts.length} أنواع · ${R.q} قطعة`:"";
+  const paid=num(draft.paid), rest=R.total-paid;
+  $("payState").innerHTML=paid<=0?`<span class="due ok">ما دفع شي</span>`:rest>0.005?`<span class="due soon">باقي <b class="num">${esc(money(rest))}</b></span>`:`<span class="due paid">مدفوع بالكامل ✓</span>`;
+  const pct=R.total>0?Math.round(paid/R.total*100):0;
+  document.querySelectorAll("#payChips button").forEach(b=>b.setAttribute("aria-pressed",paid>0||b.dataset.p==="0"?String(+b.dataset.p===pct):"false"));
 }
 
 /* ============ quote: text, WhatsApp, image ============ */
@@ -248,12 +361,13 @@ function quoteText(j){
   lines.push("");
   R.items.forEach((it,i)=>lines.push(`${R.items.length>1?(i+1)+". ":""}${it.name||"قطعة"} — ${it.mat} × ${it.q}`));
   lines.push("",`الإجمالي: ${m(R.total)}`);
+  const paid=num(j.paid);if(paid>0)lines.push(paid>=R.total-0.005?"مدفوع بالكامل ✓":`المدفوع: ${m(paid)} · الباقي: ${m(R.total-paid)}`);
   if(j.due)lines.push(`موعد التسليم: ${j.due}`);
   if(S.shopLine)lines.push("",S.shopLine);
   lines.push("",`— ${CREDIT}: ${APP_URL}`);
   return lines.join("\n");
 }
-const draftJob=()=>({name:draft.name.trim(),phone:draft.phone,due:draft.due,date:today(),R:compute()});
+const draftJob=()=>({name:draft.name.trim(),phone:draft.phone,due:draft.due,paid:draft.paid,date:today(),R:compute()});
 function waNumber(ph){
   let d=String(ph||"").replace(/\D/g,"");
   if(d.startsWith("00"))d=d.slice(2);
@@ -262,34 +376,30 @@ function waNumber(ph){
   return d;
 }
 function openWA(j){
-  const n=waNumber(j.phone), url=`https://wa.me/${n}?text=${encodeURIComponent(quoteText(j))}`;
-  const w=window.open(url,"_blank"); if(!w)location.href=url;
+  const n=waNumber(j.phone);openUrl(`https://wa.me/${n}?text=${encodeURIComponent(quoteText(j))}`);
   if(!n)toast("ما فيه رقم — اختر الزبون من واتساب");
 }
 async function copyText(txt){
   const box=$("quoteBox");
-  try{await navigator.clipboard.writeText(txt);box.hidden=true;toast("تم النسخ — الصقه في رسالة للزبون")}
+  try{await navigator.clipboard.writeText(txt);box.hidden=true;toast("تم النسخ")}
   catch(e){box.value=txt;box.hidden=false;box.focus();box.select();toast("انسخ النص من المربع")}
 }
 function loadImg(src){return new Promise(r=>{if(!src)return r(null);const i=new Image();i.onload=()=>r(i);i.onerror=()=>r(null);i.src=src})}
 async function quoteImage(j){
   try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"عرض")))}catch(e){}
-  const R=j.R, W=1080, F='"Plex Ar", system-ui, sans-serif', P=72;
-  const rows=R.items.length, H=588+rows*84+(j.due?60:0)+(S.shopLine?44:0)+80;
+  const R=j.R, W=1080, F='"Plex Ar", system-ui, sans-serif', P=72, paid=num(j.paid);
+  const rows=R.items.length, H=588+rows*84+(j.due?60:0)+(paid>0?60:0)+(S.shopLine?44:0)+80;
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
   x.direction="rtl";x.textBaseline="alphabetic";
   x.fillStyle="#ffffff";x.fillRect(0,0,W,H);
-  // header band
   x.fillStyle="#1f2a31";x.fillRect(0,0,W,210);
   const lg=await loadImg(logo); let tx=W-P;
   if(lg){const s=120,r=Math.min(s/lg.width,s/lg.height),w=lg.width*r,h=lg.height*r;x.fillStyle="#ffffff";roundRect(x,W-P-136,45,136,120,22);x.fill();x.drawImage(lg,W-P-136+(136-w)/2,45+(120-h)/2,w,h);tx=W-P-136-28}
   x.textAlign="right";x.fillStyle="#ffffff";x.font=`700 46px ${F}`;x.fillText(S.shopName||"عرض سعر",tx,112);
   x.fillStyle="#9fb0b8";x.font=`400 28px ${F}`;x.fillText(S.shopName?"عرض سعر · طباعة ثلاثية الأبعاد":"طباعة ثلاثية الأبعاد",tx,158);
   x.textAlign="left";x.fillStyle="#9fb0b8";x.font=`400 26px ${F}`;x.direction="ltr";x.fillText(j.date||today(),P,112);x.direction="rtl";
-  // order title
   let y=290;x.textAlign="right";x.fillStyle="#172026";x.font=`700 40px ${F}`;x.fillText(j.name||"طلب طباعة",W-P,y);
   y+=36;x.strokeStyle="#e2e7ea";x.lineWidth=2;
-  // rows
   x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;y+=40;x.fillText("القطعة",W-P,y);x.textAlign="left";x.fillText("الكمية",P,y);
   y+=22;x.beginPath();x.moveTo(P,y);x.lineTo(W-P,y);x.stroke();
   for(const it of R.items){
@@ -298,11 +408,11 @@ async function quoteImage(j){
     x.textAlign="left";x.direction="ltr";x.fillStyle="#172026";x.font=`600 32px ${F}`;x.fillText("× "+it.q,P,y);x.direction="rtl";
     y+=28;x.beginPath();x.moveTo(P,y+12);x.lineTo(W-P,y+12);x.stroke();
   }
-  // total
   y+=70;x.fillStyle="#fff4ec";roundRect(x,P,y,W-2*P,130,24);x.fill();
   x.textAlign="right";x.fillStyle="#5f6b72";x.font=`400 28px ${F}`;x.fillText("الإجمالي",W-P-32,y+76);
   x.textAlign="left";x.fillStyle="#e85a0c";x.font=`700 60px ${F}`;x.fillText(`${fmt(R.total,2)} ${R.cur}`,P+32,y+86);
   y+=130;
+  if(paid>0){y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 28px ${F}`;x.fillText(paid>=R.total-0.005?"مدفوع بالكامل ✓":`المدفوع ${fmt(paid,2)} · الباقي ${fmt(R.total-paid,2)} ${R.cur}`,W-P,y)}
   if(j.due){y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 28px ${F}`;x.fillText("موعد التسليم: "+j.due,W-P,y)}
   if(S.shopLine){x.textAlign="center";x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;x.fillText(S.shopLine,W/2,H-80)}
   x.textAlign="center";x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام tarafdesign9",W/2,H-34);
@@ -328,7 +438,7 @@ async function shareApp(){
   copyText(data.text+"\n"+APP_URL);
 }
 $("shareApp").onclick=shareApp;
-$("shareWa").onclick=()=>{const t="حاسبة مجانية لتكلفة وسعر بيع الطباعة الثلاثية الأبعاد 👇\n"+APP_URL;const u="https://wa.me/?text="+encodeURIComponent(t);const w=window.open(u,"_blank");if(!w)location.href=u};
+$("shareWa").onclick=()=>openUrl("https://wa.me/?text="+encodeURIComponent("حاسبة مجانية لتكلفة وسعر بيع الطباعة الثلاثية الأبعاد 👇\n"+APP_URL));
 
 /* ============ toast ============ */
 let tTimer;
@@ -339,30 +449,32 @@ function toast(text,action,fn){
 }
 
 /* ============ orders ============ */
+const strip=R=>({total:R.total,totalCost:R.totalCost,w:R.w,h:R.h,q:R.q,cur:R.cur,mat:R.mat,items:R.items});
+const restOf=j=>Math.max(0,j.R.total-num(j.paid));
 function saveJob(){
   const R=compute();
   if(!(R.w>0)&&!(R.h>0)){toast("اكتب وزن ووقت القطعة أول");return}
   const ex=draft.editId&&jobs.find(j=>j.id===draft.editId);
   const name=draft.name.trim()||`طلب ${jobs.length+1}`;
   if(ex){
-    const wasUsed=ex.used; if(wasUsed)restoreStock(ex);
-    Object.assign(ex,{name,phone:draft.phone,due:draft.due,d:clone(draft),R:strip(R)});
-    if(wasUsed)useStock(ex);
-    saveJobs();toast("انحفظ التعديل ✓");
+    const wasUsed=ex.used; if(wasUsed)restoreStock(ex,true);
+    Object.assign(ex,{name,phone:draft.phone,due:draft.due,paid:num(draft.paid),d:clone(draft),R:strip(R)});
+    if(wasUsed)useStock(ex,true);
+    saveJobs();saveStock();toast("انحفظ التعديل ✓");
   }else{
     const id=uid();draft.editId=id;
-    jobs.unshift({id,name,phone:draft.phone,due:draft.due,date:today(),st:"new",d:clone(draft),R:strip(R)});
+    jobs.unshift({id,name,phone:draft.phone,due:draft.due,date:today(),st:"new",paid:num(draft.paid),d:clone(draft),R:strip(R)});
     saveJobs();toast("انحفظ الطلب ✓","عرض الطلبات",()=>{location.hash="orders"});
   }
-  saveDraft();fillTop();renderJobs();
+  saveDraft();fillTop();refreshAll();
 }
-const strip=R=>({total:R.total,totalCost:R.totalCost,w:R.w,h:R.h,q:R.q,cur:R.cur,mat:R.mat,items:R.items});
 function dueChip(j){
   if(!j.due||j.st==="done")return "";
   const d=daysTo(j.due);
   const [c,t]=d<0?["late",`متأخر ${-d} يوم`]:d===0?["soon","التسليم اليوم"]:d===1?["soon","التسليم بكرة"]:d<=3?["soon",`بعد ${d} أيام`]:["ok",`التسليم ${j.due}`];
   return `<span class="due ${c}">${t}</span>`;
 }
+function payChip(j){const r=restOf(j);return r>0.005?`<span class="due soon">باقي <b class="num">${esc(fmt(r,2))}</b></span>`:`<span class="due paid">مدفوع ✓</span>`}
 function shortChip(j){
   if(!pending(j)||!spools.length)return "";
   const n=needOf(j.d),st=stockByMat();
@@ -372,38 +484,40 @@ const ICON={
   open:'<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
   wa:'<svg viewBox="0 0 24 24"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 18.8z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.6-2-.9-.8.8a4 4 0 0 1-2-2l.8-.8-.9-2z"/></svg>',
   img:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>',
-  del:'<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>'
+  del:'<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>',
+  cash:'<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>'
 };
-function sortJobs(list){
-  const key=j=>j.st!=="done"&&j.due?j.due:"9999";
-  return list.slice().sort((a,b)=>key(a).localeCompare(key(b))||String(b.date).localeCompare(String(a.date)));
-}
-function renderJobs(){
-  const q=$("search").value.trim().toLowerCase(), cur=S.cur;
-  let list=jobs.filter(j=>(!q||j.name.toLowerCase().includes(q)||String(j.phone||"").includes(q))&&(filter==="all"||(filter==="open"?j.st!=="done":j.st===filter)));
-  if(filter!=="done"&&filter!=="all")list=sortJobs(list);
-  $("empty").hidden=jobs.length>0;
-  $("saved").innerHTML=list.length||!jobs.length?list.map(j=>{const R=j.R;return `<li data-id="${esc(j.id)}">
+const dueKey=j=>j.st!=="done"&&j.due?j.due:"9999";
+function sortOpen(list){return list.slice().sort((a,b)=>dueKey(a).localeCompare(dueKey(b))||String(b.date).localeCompare(String(a.date)))}
+function jobCard(j){
+  const R=j.R, nx=NEXT[j.st], unpaid=restOf(j)>0.005;
+  return `<li data-id="${esc(j.id)}">
     <div class="o-h"><b>${esc(j.name)}${j.phone?`<small>${esc(j.phone)}</small>`:""}</b><span class="num">${esc(fmt(R.total,2))} ${esc(R.cur)}</span></div>
     <div class="o-p">${R.items.map(it=>`<div>${esc(it.name||"قطعة")} <span>· ${esc(it.mat)} × ${esc(it.q)}</span></div>`).join("")}</div>
-    <div class="o-m"><span class="num">${esc(j.date)}</span><span class="num">${esc(fmt(R.w,0))}g · ${esc(hm(R.h))}</span><span>ربح <b class="num">${esc(fmt(R.total-R.totalCost,2))}</b></span>${dueChip(j)}${shortChip(j)}</div>
-    <div class="o-f"><select class="st" data-s="${j.st}" aria-label="حالة الطلب">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}"${k===j.st?" selected":""}>${v}</option>`).join("")}</select><span class="gap1"></span>
-      <button type="button" class="ib" data-act="open" aria-label="فتح في الحاسبة">${ICON.open}</button>
+    <div class="o-m"><span class="num">${esc(j.date)}</span><span class="num">${esc(fmt(R.w,0))}g · ${esc(hm(R.h))}</span><span>ربح <b class="num">${esc(fmt(R.total-R.totalCost,2))}</b></span>${dueChip(j)}${payChip(j)}${shortChip(j)}</div>
+    <div class="o-n"><select class="st" data-s="${j.st}" aria-label="حالة الطلب">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}"${k===j.st?" selected":""}>${v}</option>`).join("")}</select>${nx?`<button type="button" class="next" data-act="next">${nx[1]} ←</button>`:""}${unpaid?`<button type="button" class="next alt" data-act="paid">استلمت الباقي</button>`:""}</div>
+    <div class="o-f"><span class="gap1"></span>
+      <button type="button" class="ib" data-act="open" aria-label="فتح وتعديل">${ICON.open}</button>
       <button type="button" class="ib" data-act="wa" aria-label="إرسال واتساب">${ICON.wa}</button>
       <button type="button" class="ib" data-act="img" aria-label="صورة عرض السعر">${ICON.img}</button>
       <button type="button" class="ib del" data-act="del" aria-label="حذف">${ICON.del}</button></div>
-  </li>`}).join(""):`<li class="empty" style="grid-column:1/-1"><b>ما فيه نتائج</b><span>جرّب بحث أو تصفية ثانية.</span></li>`;
-  // stats (current currency)
+  </li>`;
+}
+function renderJobs(){
+  const q=$("search").value.trim().toLowerCase(), cur=S.cur;
+  let list=jobs.filter(j=>(!q||j.name.toLowerCase().includes(q)||String(j.phone||"").includes(q))&&(filter==="all"||(filter==="open"?j.st!=="done":filter==="unpaid"?restOf(j)>0.005:j.st===filter)));
+  if(filter!=="done"&&filter!=="all")list=sortOpen(list);
+  $("empty").hidden=jobs.length>0;
+  $("saved").innerHTML=list.length||!jobs.length?list.map(jobCard).join(""):`<li class="empty" style="grid-column:1/-1"><b>ما فيه نتائج</b><span>جرّب بحث أو تصفية ثانية.</span></li>`;
   const mine=jobs.filter(j=>j.R.cur===cur), mo=today().slice(0,7);
   const sum=(a,f)=>a.reduce((s,j)=>s+f(j),0);
   const thisMo=mine.filter(j=>String(j.date).startsWith(mo));
   const open=jobs.filter(j=>j.st!=="done");
-  const late=open.filter(j=>j.due&&daysTo(j.due)<0).length, soon=open.filter(j=>j.due&&daysTo(j.due)>=0&&daysTo(j.due)<=2).length;
+  const late=open.filter(j=>j.due&&daysTo(j.due)<0).length;
   $("stats").innerHTML=`<div><small>طلبات مفتوحة</small><b class="num">${open.length}</b></div>
-    <div class="${late?"late":""}"><small>${late?"متأخرة":"تسليم خلال يومين"}</small><b class="num">${late||soon}</b></div>
+    <div class="${late?"late":""}"><small>متأخرة</small><b class="num">${late}</b></div>
     <div class="acc"><small>مبيعات هالشهر (${esc(cur)})</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total),0))}</b></div>
-    <div><small>ربح هالشهر</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total-j.R.totalCost),0))}</b></div>`;
-  const bd=$("badge");bd.textContent=open.length;bd.hidden=!open.length;bd.classList.toggle("warn",late>0);
+    <div><small>فلوس عند الزباين</small><b class="num">${esc(fmt(sum(mine,restOf),0))}</b></div>`;
   renderReport(mine);
   renderNeedAll();
 }
@@ -417,65 +531,249 @@ function renderReport(mine){
   $("repSum").textContent=tot?`آخر ٦ شهور: ${fmt(tot,0)} ${S.cur}`:"";
   const g={};for(const j of jobs)for(const it of j.R.items||[])g[it.mat]=(g[it.mat]||0)+it.w*it.q;
   const top=Object.entries(g).sort((a,b)=>b[1]-a[1]).slice(0,5), gm=Math.max(1,...top.map(t=>t[1]));
-  $("matUse").innerHTML=top.length?top.map(([m,w])=>`<div class="mu"><span>${esc(m)}</span><div class="tr"><i style="width:${w/gm*100}%"></i></div><span class="num">${esc(w>=1000?fmt(w/1000,2)+" kg":fmt(w,0)+" g")}</span></div>`).join(""):`<p class="note">ما فيه بيانات للحين.</p>`;
+  $("matUse").innerHTML=top.length?top.map(([m,w])=>`<div class="mu"><span>${esc(m)}</span><div class="tr"><i style="width:${w/gm*100}%"></i></div><span class="num">${esc(gtxt(w))}</span></div>`).join(""):`<p class="note">ما فيه بيانات للحين.</p>`;
 }
 function setStatus(j,st){
-  const prev=j.st;j.st=st;
+  const prev=j.st;if(prev===st)return;j.st=st;
   if(st!=="new"&&!j.used)useStock(j);
   if(st==="new"&&j.used)restoreStock(j);
-  saveJobs();renderJobs();renderSpools();renderNeed();
-  const low=spools.filter(s=>s.left<num(S.lowG,150));
-  toast(low.length&&st!=="new"&&prev==="new"?`الحالة: ${STATUS[st]} · انتبه: ${low.length} بكرة قربت تخلص`:`الحالة: ${STATUS[st]}`);
+  saveJobs();saveStock();refreshAll();
+  const low=shopAuto().length;
+  toast(low&&prev==="new"&&st!=="new"?`الحالة: ${STATUS[st]} · قائمة المشتريات فيها ${low}`:`الحالة: ${STATUS[st]}`,st!=="new"?"تراجع":null,()=>setStatus(j,prev));
 }
-function useStock(j){
+function useStock(j,silent){
   const ded=[];
   for(const p of (j.d&&j.d.parts)||[]){
     const m=mats[p.mat]||mats[0], g=num(p.w)*Math.max(1,num(p.qty,1));
     if(!(g>0))continue;
-    let s=spools.find(x=>x.id===p.spool)||spools.filter(x=>x.mat===m.n).sort((a,b)=>b.left-a.left)[0];
-    if(!s)continue;
-    const take=Math.min(s.left,g);s.left=+(s.left-take).toFixed(1);ded.push({id:s.id,g:take});
+    let rest=g;
+    const pref=spools.find(x=>x.id===p.spool);
+    const order=[pref,...spools.filter(x=>x.mat===m.n&&x!==pref).sort((a,b)=>a.left-b.left)].filter(Boolean); // chosen spool, then finish the emptiest first
+    for(const s of order){if(rest<=0)break;const take=Math.min(s.left,rest);if(take<=0)continue;s.left=+(s.left-take).toFixed(1);rest-=take;ded.push({id:s.id,g:take,mat:s.mat})}
+    if(rest>0.5&&!silent)toast(`انتبه: ${m.n} ما كفى — ناقص ${gtxt(rest)}`);
   }
-  j.used=true;j.ded=ded;writeLS(K.spl,spools);
+  for(const d of ded)addLog({type:"use",mat:d.mat,spool:d.id,g:d.g,job:j.id,note:j.name});
+  j.used=true;j.ded=ded;
 }
-function restoreStock(j){
-  for(const d of j.ded||[]){const s=spools.find(x=>x.id===d.id);if(s)s.left=+(s.left+d.g).toFixed(1)}
-  j.used=false;j.ded=[];writeLS(K.spl,spools);
+function restoreStock(j,silent){
+  for(const d of j.ded||[]){const s=spools.find(x=>x.id===d.id);if(s){s.left=+(s.left+d.g).toFixed(1);addLog({type:"back",mat:s.mat,spool:s.id,g:d.g,job:j.id,note:j.name})}}
+  j.used=false;j.ded=[];
 }
-$("saved").addEventListener("change",e=>{
-  const s=e.target.closest("select.st");if(!s)return;
-  const j=jobs.find(x=>x.id===s.closest("li").dataset.id);if(j)setStatus(j,s.value);
-});
-$("saved").addEventListener("click",e=>{
+function jobAction(j,act){
+  if(act==="next"&&NEXT[j.st])setStatus(j,NEXT[j.st][0]);
+  if(act==="paid"){const prev=j.paid;j.paid=j.R.total;saveJobs();refreshAll();toast("تمام، الطلب مدفوع بالكامل","تراجع",()=>{j.paid=prev;saveJobs();refreshAll()})}
+  if(act==="open"){draft=clone(j.d);draft.editId=j.id;draft.paid=String(num(j.paid)||"");if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;saveDraft();fillTop();renderParts();recalc();location.hash="calc";toast("انفتح الطلب للتعديل")}
+  if(act==="wa")openWA(j);
+  if(act==="img")shareImage(j);
+  if(act==="del"){const i=jobs.indexOf(j);jobs.splice(i,1);saveJobs();refreshAll();toast("انحذف الطلب","تراجع",()=>{jobs.splice(i,0,j);saveJobs();refreshAll()})}
+}
+function onJobClick(e){
   const b=e.target.closest("button[data-act]");if(!b)return;
-  const id=b.closest("li").dataset.id, i=jobs.findIndex(j=>j.id===id); if(i<0)return;
-  const j=jobs[i];
-  if(b.dataset.act==="open"){draft=clone(j.d);draft.editId=j.id;if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;saveDraft();fillTop();renderParts();recalc();location.hash="calc";toast("انفتح الطلب للتعديل")}
-  if(b.dataset.act==="wa")openWA(j);
-  if(b.dataset.act==="img")shareImage(j);
-  if(b.dataset.act==="del"){jobs.splice(i,1);saveJobs();renderJobs();toast("انحذف الطلب","تراجع",()=>{jobs.splice(i,0,j);saveJobs();renderJobs()})}
-});
+  const li=b.closest("[data-id]");if(!li)return;const j=jobs.find(x=>x.id===li.dataset.id);if(j)jobAction(j,b.dataset.act);
+}
+$("saved").addEventListener("click",onJobClick);
+$("saved").addEventListener("change",e=>{const s=e.target.closest("select.st");if(!s)return;const j=jobs.find(x=>x.id===s.closest("li").dataset.id);if(j)setStatus(j,s.value)});
 $("fChips").addEventListener("click",e=>{const b=e.target.closest("button[data-f]");if(!b)return;filter=b.dataset.f;document.querySelectorAll("#fChips button").forEach(x=>x.setAttribute("aria-pressed",x===b));renderJobs()});
 $("search").addEventListener("input",renderJobs);
 $("save").onclick=saveJob;
 
+/* ============ stock page ============ */
+function renderStock(){
+  const st=stockByMat(), fc=forecast(), auto=shopAuto(), {u,fail,used}=usage(30);
+  const total=spools.reduce((a,s)=>a+num(s.left),0), use30=Object.values(u).reduce((a,b)=>a+b,0);
+  const realFail=used+fail>0?fail/(used+fail)*100:null;
+  $("stockStats").innerHTML=`<div><small>المخزون</small><b class="num">${esc(gtxt(total))}</b></div>
+    <div class="${auto.length?"late":""}"><small>لازم تشتري</small><b class="num">${auto.length}</b></div>
+    <div><small>استهلاك ٣٠ يوم</small><b class="num">${esc(gtxt(use30))}</b></div>
+    <div><small>الفشل الفعلي</small><b class="num">${realFail==null?"—":fmt(realFail,1)+"%"}</b></div>`;
+  // shopping list
+  $("shopAuto").innerHTML=auto.length?auto.map(a=>`<div class="srow${a.urgent?" urgent":""}"><div><b>${esc(a.mat)}</b><span>${a.why.map(esc).join(" · ")}</span><small>اقتراح: <b class="num">${a.n}</b> بكرة 1kg · عندك <span class="num">${esc(gtxt(a.stock))}</span></small></div><button type="button" class="btn2 sm" data-buy="${esc(a.mat)}" data-n="${a.n}">اشتريت</button></div>`).join(""):`<p class="note good">المخزون تمام، ما تحتاج تشتري فلامنت الحين 👌</p>`;
+  $("shopManual").innerHTML=shop.map(s=>`<li data-sid="${esc(s.id)}"><label class="ck"><input type="checkbox"${s.done?" checked":""}><span>${esc(s.text)}</span></label><button type="button" class="delx" data-act="rmShop" aria-label="حذف">×</button></li>`).join("");
+  // spools grouped by material
+  const groups=[...new Set(spools.map(s=>s.mat))].sort((a,b)=>(st[a]||0)-(st[b]||0));
+  $("matGroups").innerHTML=groups.length?groups.map(k=>{
+    const m=matByName(k)||{n:k}, min=matMin(m), tot=st[k]||0, f=fc[k]||{days:Infinity}, low=tot<min;
+    const days=isFinite(f.days)?`يكفي ~${Math.max(0,Math.round(f.days))} يوم`:"ما فيه استهلاك مسجل";
+    return `<div class="mg${low?" low":""}"><div class="mg-h"><b>${esc(k)}</b><span class="num">${esc(gtxt(tot))}</span><small>${esc(days)} · الحد ${esc(gtxt(min))}</small></div>
+      ${spools.filter(s=>s.mat===k).map(s=>{const pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0;return `<div class="spr" data-sid="${esc(s.id)}">
+        <div class="spr-t"><span class="dot" style="--c:${esc(colorOf(s.color))}"></span><b>${esc(s.color||"بدون اسم")}</b><span class="num">${esc(gtxt(s.left))}</span><small class="num">/ ${esc(gtxt(s.size))}</small></div>
+        <div class="meter"><i style="width:${pct}%"></i></div>
+        <div class="spr-a"><button type="button" class="btn2 sm" data-act="weigh">وزنتها</button><button type="button" class="btn2 sm" data-act="editSpool">تعديل</button></div>
+      </div>`}).join("")}
+    </div>`}).join(""):`<div class="empty sm"><b>ما فيه بكرات</b><span>اضغط «+ اشتريت بكرات» وسجّل اللي عندك الحين.</span></div>`;
+  $("stockSum").textContent=spools.length?`${spools.length} بكرة`:"";
+  // consumption
+  const um=Object.entries(u).filter(([,g])=>g>0).sort((a,b)=>b[1]-a[1]), mx=Math.max(1,...um.map(x=>x[1]));
+  $("useMats").innerHTML=um.length?`<h3>آخر ٣٠ يوم</h3>`+um.map(([k,g])=>`<div class="mu"><span>${esc(k)}</span><div class="tr"><i style="width:${g/mx*100}%"></i></div><span class="num">${esc(gtxt(g))}</span></div>`).join(""):`<p class="note">لما تبدأ تطبع الطلبات، يطلع هنا كم استهلكت من كل مادة.</p>`;
+  $("useSum").textContent=use30?`${gtxt(use30)} آخر ٣٠ يوم`:"";
+  $("failInfo").innerHTML=fail>0?`<p class="note">الفلامنت اللي راح في طبعات فاشلة آخر ٣٠ يوم: <b class="num">${esc(gtxt(fail))}</b>.</p>`:"";
+  $("logList").innerHTML=log.slice(0,20).map(e=>{const sign=e.type==="buy"||e.type==="back"||(e.type==="adjust"&&e.g<0)?"+":"−";return `<li><span class="lt ${esc(e.type)}">${esc(LOGT[e.type]||e.type)}</span><span class="ln">${esc(e.mat||"")}${e.note?" · "+esc(e.note):""}</span><b class="num">${sign}${esc(gtxt(Math.abs(num(e.g)||Math.abs(e.g||0))))}</b><small class="num">${esc(e.t)}</small></li>`}).join("")||`<li class="note">ما فيه حركات للحين.</li>`;
+  renderBadges();
+}
+function colorOf(c){
+  const t=String(c||"").toLowerCase(),map=[["أسود|black",["#1d1d1d"]],["أبيض|white",["#f4f4f4"]],["أحمر|red",["#d63b3b"]],["أزرق|blue",["#3a6fd8"]],["أخضر|green",["#2f9e57"]],["أصفر|yellow",["#f2c230"]],["برتقالي|orange",["#ff6a13"]],["رمادي|grey|gray",["#8a949a"]],["وردي|pink",["#ec7fb0"]],["بنفسجي|purple",["#8a5ad8"]],["ذهبي|gold",["#c9a23a"]],["فضي|silver",["#bfc6ca"]],["بني|brown",["#8a5a3a"]],["شفاف|clear|transparent",["#dfe9ee"]]];
+  for(const [re,[col]] of map)if(new RegExp(re).test(t))return col;
+  return "var(--mut)";
+}
+$("matGroups").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-act]");if(!b)return;
+  const s=spools.find(x=>x.id===b.closest(".spr").dataset.sid);if(!s)return;
+  if(b.dataset.act==="weigh")weighSheet(s);
+  if(b.dataset.act==="editSpool")editSpoolSheet(s);
+});
+function weighSheet(s){
+  sheet(`وزن البكرة · ${s.mat}${s.color?" "+s.color:""}`,`
+    <p class="note">حط البكرة على الميزان واكتب الوزن. بنقص وزن البكرة الفاضية (<span class="num">${esc(gtxt(num(s.empty,250)))}</span>) ونحدّث الباقي.</p>
+    <div class="grid"><div class="full"><label>الوزن على الميزان</label><div class="in"><input name="scale" type="number" inputmode="decimal" min="0" step="any" placeholder="مثلاً 780"><span>غرام</span></div></div>
+    <div class="full"><label>وزن البكرة الفاضية</label><div class="in"><input name="empty" type="number" inputmode="decimal" min="0" step="any" value="${esc(num(s.empty,250))}"><span>غرام</span></div></div></div>
+    <p class="estp" data-o="res"></p>
+    <button type="button" class="btn2 pri2 full" data-o="ok">حفظ</button>`,body=>{
+    const sc=body.querySelector('[name="scale"]'),em=body.querySelector('[name="empty"]'),res=body.querySelector('[data-o="res"]');
+    const upd=()=>{const v=num(sc.value)-num(em.value);res.innerHTML=sc.value?`الباقي الصحيح: <b class="num">${esc(gtxt(Math.max(0,v)))}</b> (كان مسجل <span class="num">${esc(gtxt(s.left))}</span>)`:""};
+    sc.addEventListener("input",upd);em.addEventListener("input",upd);
+    body.querySelector('[data-o="ok"]').onclick=()=>{
+      if(!sc.value){toast("اكتب الوزن أول");return}
+      const old=s.left;s.empty=num(em.value);s.left=+Math.max(0,num(sc.value)-s.empty).toFixed(1);
+      addLog({type:"adjust",mat:s.mat,spool:s.id,g:+(old-s.left).toFixed(1),note:s.color||""});
+      saveStock();closeSheet();refreshAll();toast(`تحدّث الباقي: ${gtxt(s.left)}`);
+    };
+  });
+}
+function editSpoolSheet(s){
+  sheet("تعديل البكرة",`<div class="grid">
+    <div><label>المادة</label><div class="in">${matSelect("mat",s.mat)}</div></div>
+    <div><label>اللون أو الاسم</label><div class="in"><input name="color" type="text" value="${esc(s.color)}"></div></div>
+    <div><label>الباقي</label><div class="in"><input name="left" type="number" inputmode="decimal" min="0" step="any" value="${esc(s.left)}"><span>غرام</span></div></div>
+    <div><label>حجم البكرة</label><div class="in"><input name="size" type="number" inputmode="decimal" min="1" step="any" value="${esc(s.size)}"><span>غرام</span></div></div>
+    <div><label>البكرة الفاضية</label><div class="in"><input name="empty" type="number" inputmode="decimal" min="0" step="any" value="${esc(s.empty)}"><span>غرام</span></div></div>
+    </div><div class="btnrow"><button type="button" class="btn2 pri2" data-o="ok">حفظ</button><button type="button" class="btn2 warn" data-o="del">حذف البكرة</button></div>`,body=>{
+    const v=n=>body.querySelector(`[name="${n}"]`).value;
+    body.querySelector('[data-o="ok"]').onclick=()=>{const old=s.left;Object.assign(s,{mat:v("mat"),color:v("color").trim(),left:num(v("left")),size:num(v("size"),1000)||1000,empty:num(v("empty"))});
+      if(Math.abs(old-s.left)>0.05)addLog({type:"adjust",mat:s.mat,spool:s.id,g:+(old-s.left).toFixed(1),note:"تعديل يدوي"});
+      saveStock();closeSheet();refreshAll();renderParts();toast("انحفظت البكرة")};
+    body.querySelector('[data-o="del"]').onclick=()=>{const i=spools.indexOf(s);spools.splice(i,1);saveStock();closeSheet();refreshAll();renderParts();toast("انحذفت البكرة","تراجع",()=>{spools.splice(i,0,s);saveStock();refreshAll();renderParts()})};
+  });
+}
+function buySheet(mat,n){
+  const m=matByName(mat)||mats[0];
+  sheet("اشتريت بكرات",`<div class="grid">
+    <div><label>المادة</label><div class="in">${matSelect("mat",m.n)}</div></div>
+    <div><label>اللون</label><div class="in"><input name="color" type="text" placeholder="مثلاً: أسود"></div></div>
+    <div><label>عدد البكرات</label><div class="in"><input name="n" type="number" inputmode="numeric" min="1" step="1" value="${esc(n||1)}"></div></div>
+    <div><label>وزن البكرة</label><div class="in"><input name="size" type="number" inputmode="decimal" min="1" step="any" value="1000"><span>غرام</span></div></div>
+    <div class="full"><label>سعر البكرة الوحدة</label><div class="in"><input name="price" type="number" inputmode="decimal" min="0" step="any" value="${esc(fmt(m.p,0).replace(/,/g,""))}"><span>${esc(S.cur)}</span></div></div>
+    </div><p class="estp" data-o="res"></p><button type="button" class="btn2 pri2 full" data-o="ok">إضافة للمخزون</button>`,body=>{
+    const g=k=>body.querySelector(`[name="${k}"]`), res=body.querySelector('[data-o="res"]');
+    const upd=()=>{const kg=num(g("size").value)/1000||1, cnt=Math.max(1,Math.round(num(g("n").value,1)));res.innerHTML=`الإجمالي <b class="num">${esc(fmt(num(g("price").value)*cnt,2))} ${esc(S.cur)}</b> · سعر الكيلو بيصير <b class="num">${esc(fmt(num(g("price").value)/kg,2))}</b>`};
+    ["n","size","price"].forEach(k=>g(k).addEventListener("input",upd));
+    g("mat").addEventListener("change",()=>{const mm=matByName(g("mat").value);if(mm)g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"");upd()});
+    upd();
+    body.querySelector('[data-o="ok"]').onclick=()=>{
+      const mm=matByName(g("mat").value)||mats[0], cnt=Math.max(1,Math.round(num(g("n").value,1))), size=num(g("size").value,1000)||1000, price=num(g("price").value), color=g("color").value.trim();
+      for(let i=0;i<cnt;i++)spools.push({id:uid(),mat:mm.n,color,left:size,size,empty:num(S.emptyG,250),price,bought:today()});
+      addLog({type:"buy",mat:mm.n,g:-size*cnt,note:`${cnt} بكرة${color?" "+color:""}${price?` · ${fmt(price*cnt,0)} ${S.cur}`:""}`});
+      if(price>0){mm.p=+(price/(size/1000)).toFixed(2);writeLS(K.mats,mats)}
+      shop.forEach(s=>{if(!s.done&&s.text.includes(mm.n))s.done=true});writeLS(K.shop,shop);
+      saveStock();closeSheet();refreshAll();renderParts();renderMats();toast(`انضافت ${cnt} بكرة ${mm.n} ✓`);
+    };
+  });
+}
+function failSheet(){
+  if(!spools.length){toast("سجّل بكراتك أول");return}
+  const printing=jobs.filter(j=>j.st!=="done");
+  sheet("طبعة فشلت",`<p class="note">سجّل الفلامنت اللي راح، عشان يكون المخزون صحيح وتعرف نسبة الفشل الحقيقية عندك.</p>
+    <div class="grid">
+      <div class="full"><label>من أي بكرة</label><div class="in"><select name="sp">${spools.map(s=>`<option value="${esc(s.id)}">${esc(spoolLabel(s))}</option>`).join("")}</select></div></div>
+      <div><label>الفلامنت اللي راح</label><div class="in"><input name="g" type="number" inputmode="decimal" min="0" step="any" placeholder="0"><span>غرام</span></div></div>
+      <div><label>لأي طلب (اختياري)</label><div class="in"><select name="job"><option value="">بدون</option>${printing.map(j=>`<option value="${esc(j.id)}">${esc(j.name)}</option>`).join("")}</select></div></div>
+      <div class="full"><label>السبب (اختياري)</label><div class="in"><input name="note" type="text" placeholder="مثلاً: انفكت من السطح"></div></div>
+    </div><button type="button" class="btn2 pri2 full" data-o="ok">تسجيل</button>`,body=>{
+    const g=k=>body.querySelector(`[name="${k}"]`);
+    body.querySelector('[data-o="ok"]').onclick=()=>{
+      const s=spools.find(x=>x.id===g("sp").value), w=num(g("g").value);if(!s||!(w>0)){toast("اكتب كم غرام راح");return}
+      const take=Math.min(s.left,w);s.left=+(s.left-take).toFixed(1);
+      const j=jobs.find(x=>x.id===g("job").value);
+      addLog({type:"fail",mat:s.mat,spool:s.id,g:take,job:j?j.id:"",note:[j&&j.name,g("note").value.trim()].filter(Boolean).join(" · ")});
+      saveStock();closeSheet();refreshAll();renderParts();toast(`انسجلت · راح ${gtxt(take)} من ${s.mat}`);
+    };
+  });
+}
+$("buyBtn").onclick=()=>buySheet();
+$("failBtn").onclick=failSheet;
+$("shopAuto").addEventListener("click",e=>{const b=e.target.closest("button[data-buy]");if(b)buySheet(b.dataset.buy,+b.dataset.n)});
+$("shopForm").addEventListener("submit",e=>{e.preventDefault();const t=$("shopInput").value.trim();if(!t)return;shop.push({id:uid(),text:t,done:false});$("shopInput").value="";writeLS(K.shop,shop);renderStock()});
+$("shopManual").addEventListener("change",e=>{const li=e.target.closest("li");const s=shop.find(x=>x.id===li.dataset.sid);if(s){s.done=e.target.checked;writeLS(K.shop,shop);renderBadges()}});
+$("shopManual").addEventListener("click",e=>{const b=e.target.closest("button[data-act=rmShop]");if(!b)return;const i=shop.findIndex(x=>x.id===b.closest("li").dataset.sid);if(i<0)return;const s=shop[i];shop.splice(i,1);writeLS(K.shop,shop);renderStock();toast("انحذف","تراجع",()=>{shop.splice(i,0,s);writeLS(K.shop,shop);renderStock()})});
+$("shopWa").onclick=()=>{
+  const auto=shopAuto(), man=shop.filter(s=>!s.done);
+  if(!auto.length&&!man.length){toast("القائمة فاضية");return}
+  const lines=["🛒 قائمة المشتريات",...auto.map(a=>`• ${a.mat} — ${a.n} بكرة 1kg`),...man.map(s=>`• ${s.text}`)];
+  openUrl("https://wa.me/?text="+encodeURIComponent(lines.join("\n")));
+};
+
+/* ============ home ============ */
+function renderHome(){
+  const now=new Date(), h=now.getHours();
+  $("homeDate").textContent=now.toLocaleDateString("ar-AE-u-nu-latn",{weekday:"long",day:"numeric",month:"long"});
+  $("homeHello").textContent=(h<12?"صباح الخير":"مساء الخير")+(S.shopName?" · "+S.shopName:"")+" 👋";
+  const rb=$("resumeBtn");
+  if(hasContent(draft)){const R=compute();rb.hidden=false;rb.innerHTML=`<small>${draft.editId?"كمّل تعديل":"كمّل الطلب"}</small><b>${esc(draft.name.trim()||"طلب بدون اسم")}</b><span class="num">${esc(money(R.total))}</span>`}else rb.hidden=true;
+  // onboarding
+  const steps=[[!!S.shopName,"اكتب اسم محلك وحط شعارك","#settings"],[spools.length>0,"سجّل البكرات اللي عندك","#stock"],[jobs.length>0,"احسب أول طلب واحفظه","#calc"]];
+  $("onboard").hidden=steps.every(s=>s[0]);
+  $("onSteps").innerHTML=steps.map(([ok,t,href])=>`<li class="${ok?"ok":""}"><a href="${href}">${t}</a></li>`).join("");
+  // buy alerts
+  const auto=shopAuto();
+  $("homeAlerts").hidden=!auto.length;
+  $("homeBuy").innerHTML=auto.slice(0,4).map(a=>`<div class="hrow${a.urgent?" urgent":""}"><b>${esc(a.mat)}</b><span>${esc(a.why[0])}</span><button type="button" class="btn2 sm" data-buy="${esc(a.mat)}" data-n="${a.n}">اشتريت</button></div>`).join("");
+  // deliveries
+  const open=jobs.filter(j=>j.st!=="done");
+  const soon=sortOpen(open.filter(j=>j.due&&daysTo(j.due)<=2));
+  $("homeToday").innerHTML=soon.length?soon.map(j=>`<div class="hrow" data-id="${esc(j.id)}"><b>${esc(j.name)}</b>${dueChip(j)}<span class="num">${esc(fmt(j.R.total,0))}</span>${NEXT[j.st]?`<button type="button" class="btn2 sm" data-act="next">${NEXT[j.st][1]}</button>`:""}</div>`).join(""):`<p class="note good">ما فيه تسليمات خلال يومين 👌${open.length?` · عندك ${open.length} طلب مفتوح`:""}</p>`;
+  const pr=jobs.filter(j=>j.st==="printing");
+  $("homePrintCard").hidden=!pr.length;
+  $("homePrinting").innerHTML=pr.map(j=>`<div class="hrow" data-id="${esc(j.id)}"><b>${esc(j.name)}</b><span class="num">${esc(hm(j.R.h))}</span><button type="button" class="btn2 sm" data-act="next">تم التسليم</button></div>`).join("");
+  // month
+  const mo=today().slice(0,7), mine=jobs.filter(j=>j.R.cur===S.cur), thisMo=mine.filter(j=>String(j.date).startsWith(mo));
+  const sum=(a,f)=>a.reduce((s,j)=>s+f(j),0);
+  $("homeMonth").innerHTML=`<div class="acc"><small>مبيعات هالشهر</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total),0))}</b></div><div><small>ربح هالشهر</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total-j.R.totalCost),0))}</b></div><div><small>فلوس عند الزباين</small><b class="num">${esc(fmt(sum(mine,restOf),0))}</b></div><div><small>طلبات مفتوحة</small><b class="num">${open.length}</b></div>`;
+}
+$("startNew").onclick=startNewOrder;
+$("resumeBtn").onclick=()=>{location.hash="calc"};
+$("homeBuy").addEventListener("click",e=>{const b=e.target.closest("button[data-buy]");if(b)buySheet(b.dataset.buy,+b.dataset.n)});
+$("homeToday").addEventListener("click",onJobClick);
+$("homePrinting").addEventListener("click",onJobClick);
+
+function renderBadges(){
+  const open=jobs.filter(j=>j.st!=="done"), late=open.some(j=>j.due&&daysTo(j.due)<0);
+  const bo=$("bOrders");bo.textContent=open.length;bo.hidden=!open.length;bo.classList.toggle("warn",late);
+  const n=shopAuto().length+shop.filter(s=>!s.done).length, bs=$("bStock");bs.textContent=n;bs.hidden=!n;
+}
+function refreshAll(){renderJobs();renderStock();renderHome();renderNeed();renderBadges();renderFailHint()}
+
 /* ============ settings ============ */
 function fillSettings(){
-  for(const k of SET_IDS)$(k).value=S[k];
+  for(const k of IN_IDS)$(k).value=S[k];
   $("shopSub").textContent=S.shopName||"طباعة ثلاثية الأبعاد";
-  renderLogo();renderMats();renderSpools();renderPrinters();
+  renderLogo();renderMats();renderPrinters();renderProds();renderFailHint();
 }
-for(const k of SET_IDS)$(k).addEventListener("input",()=>{
+for(const k of IN_IDS)$(k).addEventListener("input",()=>{
   S[k]=$(k).value;writeLS(K.set,S);
-  if(k==="cur"){renderMats();renderJobs()}
+  if(k==="cur"){renderMats();refreshAll()}
   if(k==="shopName")$("shopSub").textContent=S.shopName||"طباعة ثلاثية الأبعاد";
-  if(k==="lowG")renderSpools();
   if(k==="flow")renderParts();
+  if(k==="fail")renderFailHint();
   recalc();
 });
-function renderLogo(){
-  const b=$("logoBox");b.innerHTML=logo?`<img alt="الشعار">`:"<span>بدون شعار</span>";if(logo)b.querySelector("img").src=logo;$("logoDel").hidden=!logo;
+function renderFailHint(){
+  const {fail,used}=usage(60);
+  if(used+fail<300){$("failHint").innerHTML="";return}
+  const real=fail/(used+fail)*100;
+  if(Math.abs(real-num(S.fail))<1){$("failHint").innerHTML=`<p class="note good">نسبة الفشل مطابقة لطباعتك الفعلية ✓</p>`;return}
+  $("failHint").innerHTML=`<p class="note">نسبة فشلك الحقيقية آخر شهرين <b class="num">${esc(fmt(real,1))}%</b> <button type="button" class="lnk sm" id="useReal">استخدمها</button></p>`;
+  $("useReal").onclick=()=>{S.fail=String(+real.toFixed(1));$("fail").value=S.fail;writeLS(K.set,S);recalc();renderFailHint();toast("تحدّثت نسبة الفشل")};
 }
+function renderLogo(){const b=$("logoBox");b.innerHTML=logo?`<img alt="الشعار">`:"<span>بدون شعار</span>";if(logo)b.querySelector("img").src=logo;$("logoDel").hidden=!logo}
 $("logoFile").addEventListener("change",async e=>{
   const f=e.target.files&&e.target.files[0];e.target.value="";if(!f)return;
   const img=await loadImg(URL.createObjectURL(f));if(!img){toast("الصورة ما انفتحت");return}
@@ -483,55 +781,23 @@ $("logoFile").addEventListener("change",async e=>{
   c.getContext("2d").drawImage(img,0,0,c.width,c.height);logo=c.toDataURL("image/png");writeLS(K.logo,logo);renderLogo();toast("انحفظ الشعار");
 });
 $("logoDel").onclick=()=>{const prev=logo;logo="";writeLS(K.logo,"");renderLogo();toast("انشال الشعار","تراجع",()=>{logo=prev;writeLS(K.logo,logo);renderLogo()})};
-
 function renderMats(){
-  $("matRows").innerHTML=mats.map((m,i)=>`<tr><td>${esc(m.n)}</td><td class="num">${esc(m.d)} g/cm³</td><td><div class="in"><input type="number" inputmode="decimal" min="0" step="any" data-mi="${i}" value="${esc(m.p)}" aria-label="سعر كيلو ${esc(m.n)}"><span>${esc(S.cur)}</span></div></td></tr>`).join("");
+  $("matRows").innerHTML=mats.map((m,i)=>`<tr><td>${esc(m.n)}<small class="num">${esc(m.d)} g/cm³</small></td><td><div class="in"><input type="number" inputmode="decimal" min="0" step="any" data-mi="${i}" data-f="p" value="${esc(m.p)}" aria-label="سعر كيلو ${esc(m.n)}"><span>${esc(S.cur)}</span></div></td><td><div class="in"><input type="number" inputmode="numeric" min="0" step="50" data-mi="${i}" data-f="min" value="${esc(matMin(m))}" aria-label="الحد الأدنى ${esc(m.n)}"><span>g</span></div></td></tr>`).join("");
 }
-$("matRows").addEventListener("input",e=>{const i=e.target.dataset.mi;if(i==null)return;mats[+i].p=num(e.target.value);writeLS(K.mats,mats);document.querySelectorAll(".part").forEach((el,k)=>partInfo(el,draft.parts[k]));recalc()});
-
-function renderSpools(){
-  const low=num(S.lowG,150);
-  $("spools").innerHTML=spools.length?spools.map(s=>{const pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0, isLow=s.left<low;return `<div class="sp${isLow?" low":""}" data-sid="${esc(s.id)}">
-    <div class="grid">
-      <div><label>المادة</label><div class="in"><select data-k="mat">${mats.map(m=>`<option${m.n===s.mat?" selected":""}>${esc(m.n)}</option>`).join("")}</select></div></div>
-      <div><label>اللون أو الاسم</label><div class="in"><input data-k="color" type="text" value="${esc(s.color)}" placeholder="مثلاً: أسود"></div></div>
-      <div><label>الباقي</label><div class="in"><input data-k="left" type="number" inputmode="decimal" min="0" step="any" value="${esc(s.left)}"><span>غرام</span></div></div>
-      <div><label>حجم البكرة</label><div class="in"><input data-k="size" type="number" inputmode="decimal" min="1" step="any" value="${esc(s.size)}"><span>غرام</span></div></div>
-    </div>
-    <div class="meter"><i style="width:${pct}%"></i></div>
-    <div class="sf"><b>${isLow?"قربت تخلص":Math.round(pct)+"% باقي"}</b><button type="button" class="delx" data-act="rmSpool">حذف البكرة</button></div>
-  </div>`}).join(""):`<p class="note">ما فيه بكرات. أضف بكراتك عشان يتابع المخزون.</p>`;
-  const lowN=spools.filter(s=>s.left<low).length;
-  $("stockSum").textContent=spools.length?`${spools.length} بكرة · ${fmt(spools.reduce((a,s)=>a+s.left,0)/1000,2)} kg`+(lowN?` · ${lowN} قربت تخلص`:""):"";
-  $("badge2").hidden=!lowN;
-  if(draft)renderNeed();
+$("matRows").addEventListener("input",e=>{const i=e.target.dataset.mi;if(i==null)return;mats[+i][e.target.dataset.f]=num(e.target.value);writeLS(K.mats,mats);document.querySelectorAll(".part").forEach((el,k)=>partInfo(el,draft.parts[k]));recalc();renderBadges()});
+$("matRows").addEventListener("change",()=>refreshAll());
+function renderProds(){
+  $("prodList").innerHTML=prods.length?`<ul class="plist static">`+prods.map(p=>`<li data-id="${esc(p.id)}"><div><b>${esc(p.name)}</b><span>${esc(p.mat)} · <span class="num">${esc(fmt(p.w,0))}g · ${esc(hm(p.h))}</span></span></div><button type="button" class="delx" data-act="rmProd">حذف</button></li>`).join("")+`</ul>`:`<p class="note">ما فيه منتجات محفوظة للحين.</p>`;
 }
-$("spools").addEventListener("input",e=>{
-  const box=e.target.closest(".sp");if(!box)return;const s=spools.find(x=>x.id===box.dataset.sid);if(!s)return;
-  const k=e.target.dataset.k;if(!k)return;
-  s[k]=k==="left"||k==="size"?num(e.target.value):e.target.value;writeLS(K.spl,spools);
-  if(k==="mat"||k==="color"){renderParts()}
-  const low=num(S.lowG,150),pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0;
-  box.classList.toggle("low",s.left<low);box.querySelector(".meter i").style.width=pct+"%";box.querySelector(".sf b").textContent=s.left<low?"قربت تخلص":Math.round(pct)+"% باقي";
-  const lowN=spools.filter(x=>x.left<low).length;$("badge2").hidden=!lowN;
-  renderNeed();
-});
-$("spools").addEventListener("click",e=>{
-  const b=e.target.closest("button[data-act=rmSpool]");if(!b)return;
-  const i=spools.findIndex(x=>x.id===b.closest(".sp").dataset.sid);if(i<0)return;const s=spools[i];
-  spools.splice(i,1);writeLS(K.spl,spools);renderSpools();renderParts();
-  toast("انحذفت البكرة","تراجع",()=>{spools.splice(i,0,s);writeLS(K.spl,spools);renderSpools();renderParts()});
-});
-$("addSpool").onclick=()=>{spools.push({id:uid(),mat:(mats[0]||{}).n||"PLA",color:"",left:1000,size:1000});writeLS(K.spl,spools);renderSpools();renderParts();const l=$("spools").querySelectorAll(".sp");l[l.length-1].querySelector('[data-k="color"]').focus()};
-
+$("prodList").addEventListener("click",e=>{const b=e.target.closest("button[data-act=rmProd]");if(!b)return;const i=prods.findIndex(x=>x.id===b.closest("li").dataset.id);if(i<0)return;const p=prods[i];prods.splice(i,1);writeLS(K.prod,prods);renderProds();toast("انحذف المنتج","تراجع",()=>{prods.splice(i,0,p);writeLS(K.prod,prods);renderProds()})});
 function renderPrinters(){
   $("printers").innerHTML=printers.map(p=>`<div class="pr" data-prid="${esc(p.id)}">
     <div class="grid">
       <div class="full"><label>الاسم</label><div class="in"><input data-k="name" type="text" value="${esc(p.name)}"></div></div>
       <div><label>الاستهلاك</label><div class="in"><input data-k="watt" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.watt)}"><span>واط</span></div></div>
-      <div><label>سعر الطابعة</label><div class="in"><input data-k="price" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.price)}"><span class="cur">${esc(S.cur)}</span></div></div>
+      <div><label>سعر الطابعة</label><div class="in"><input data-k="price" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.price)}"><span>${esc(S.cur)}</span></div></div>
       <div><label>العمر المتوقع</label><div class="in"><input data-k="life" type="number" inputmode="decimal" min="1" step="any" value="${esc(p.life)}"><span>ساعة</span></div></div>
-      <div><label>الصيانة</label><div class="in"><input data-k="maint" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.maint)}"><span class="cur-h">${esc(S.cur)}/ساعة</span></div></div>
+      <div><label>الصيانة</label><div class="in"><input data-k="maint" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.maint)}"><span>${esc(S.cur)}/ساعة</span></div></div>
     </div>
     ${printers.length>1?`<button type="button" class="delx" data-act="rmPrinter">حذف الطابعة</button>`:""}
   </div>`).join("");
@@ -555,12 +821,12 @@ async function deliver(name,type,text){
   try{const file=new File([blob],name,{type});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});return}}catch(e){if(e&&e.name==="AbortError")return}
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
 }
-$("expJson").onclick=()=>deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:4,S,mats,printers,spools,logo,draft,jobs}));
+$("expJson").onclick=()=>deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:5,S,mats,printers,spools,logo,draft,jobs,log,shop,prods}));
 $("expCsv").onclick=()=>{
   if(!jobs.length){toast("ما فيه طلبات للتصدير");return}
   const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
-  const rows=[["التاريخ","الطلب","الجوال","الحالة","موعد التسليم","القطع","عدد القطع","الوزن (g)","الوقت (ساعة)","التكلفة","السعر","الربح","العملة"]]
-    .concat(jobs.map(j=>{const R=j.R;return [j.date,j.name,j.phone||"",STATUS[j.st],j.due||"",R.items.map(i=>`${i.name||"قطعة"} ${i.mat}×${i.q}`).join(" | "),R.q,R.w.toFixed(0),R.h.toFixed(2),R.totalCost.toFixed(2),R.total.toFixed(2),(R.total-R.totalCost).toFixed(2),R.cur]}));
+  const rows=[["التاريخ","الطلب","الجوال","الحالة","موعد التسليم","القطع","عدد القطع","الوزن (g)","الوقت (ساعة)","التكلفة","السعر","الربح","المدفوع","الباقي","العملة"]]
+    .concat(jobs.map(j=>{const R=j.R;return [j.date,j.name,j.phone||"",STATUS[j.st],j.due||"",R.items.map(i=>`${i.name||"قطعة"} ${i.mat}×${i.q}`).join(" | "),R.q,R.w.toFixed(0),R.h.toFixed(2),R.totalCost.toFixed(2),R.total.toFixed(2),(R.total-R.totalCost).toFixed(2),num(j.paid).toFixed(2),restOf(j).toFixed(2),R.cur]}));
   deliver(`print3d-orders-${today()}.csv`,"text/csv","﻿"+rows.map(r=>r.map(q).join(",")).join("\r\n"));
 };
 $("impFile").addEventListener("change",async e=>{
@@ -572,11 +838,15 @@ $("impFile").addEventListener("change",async e=>{
       if(Array.isArray(d.printers)&&d.printers.length)printers=d.printers;
       if(Array.isArray(d.spools))spools=d.spools;
       if(typeof d.logo==="string"&&d.logo.startsWith("data:image/"))logo=d.logo;
-    }else if(d.settings){for(const k of SET_IDS)if(d.settings[k]!=null)S[k]=String(d.settings[k])}
-    if(Array.isArray(d.mats)&&d.mats.every(m=>m&&typeof m.n==="string"&&isFinite(+m.p)&&isFinite(+m.d)))mats=d.mats.map(m=>({n:m.n,d:+m.d,p:+m.p}));
+    }else if(d.settings){for(const k of Object.keys(SET_DEF))if(d.settings[k]!=null)S[k]=String(d.settings[k])}
+    if(Array.isArray(d.mats)&&d.mats.every(m=>m&&typeof m.n==="string"&&isFinite(+m.p)&&isFinite(+m.d)))mats=d.mats.map(m=>({n:m.n,d:+m.d,p:+m.p,...(m.min!=null?{min:+m.min}:{})}));
+    if(Array.isArray(d.log))log=d.log;
+    if(Array.isArray(d.shop))shop=d.shop;
+    if(Array.isArray(d.prods))prods=d.prods;
     let added=0;
     if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);jobs.push(j);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
-    writeLS(K.logo,logo);saveAll();fillSettings();fillTop();renderParts();recalc();renderJobs();
+    spools.forEach(s=>{if(s.empty==null)s.empty=num(S.emptyG,250)});
+    writeLS(K.logo,logo);saveAll();fillSettings();fillTop();renderParts();recalc();refreshAll();
     toast(`تم الاستيراد · ${added} طلب جديد`);
   }catch(err){toast("الملف غير صالح")}
 });
@@ -584,17 +854,20 @@ $("reset").onclick=()=>{
   const prev={S:clone(S),mats:clone(mats),printers:clone(printers)};
   S={...SET_DEF,shopName:S.shopName,shopLine:S.shopLine};mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]}));
   const keep=printers[0];printers=PRN_DEF();printers[0].id=keep.id;printers[0].name=keep.name;
-  saveAll();fillSettings();fillTop();renderParts();recalc();renderJobs();
-  toast("رجعت الأسعار والإعدادات المبدئية (الطلبات والمخزون ما تأثروا)","تراجع",()=>{S=prev.S;mats=prev.mats;printers=prev.printers;saveAll();fillSettings();fillTop();renderParts();recalc();renderJobs()});
+  saveAll();fillSettings();fillTop();renderParts();recalc();refreshAll();
+  toast("رجعت الأسعار والإعدادات المبدئية (الطلبات والمخزون ما تأثروا)","تراجع",()=>{S=prev.S;mats=prev.mats;printers=prev.printers;saveAll();fillSettings();fillTop();renderParts();recalc();refreshAll()});
 };
 
 /* ============ routing ============ */
 function route(){
-  let v=location.hash.slice(1);if(!TITLES[v])v="calc";
+  let v=location.hash.slice(1);if(!TITLES[v])v="home";
   for(const k in TITLES)$("v-"+k).hidden=k!==v;
   document.querySelectorAll("[data-v]").forEach(a=>{if(a.dataset.v===v)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
   $("viewTitle").textContent=TITLES[v];
   if(v==="orders")renderJobs();
+  if(v==="stock")renderStock();
+  if(v==="home")renderHome();
+  if(!$("sheet").hidden)closeSheet();
   window.scrollTo(0,0);
 }
 window.addEventListener("hashchange",route);
@@ -602,7 +875,7 @@ window.addEventListener("hashchange",route);
 /* ============ start ============ */
 load();
 $("ver").textContent="v"+APP_VERSION;
-fillSettings();fillTop();renderParts();recalc();renderJobs();route();
+fillSettings();fillTop();renderParts();recalc();refreshAll();route();
 
 /* ============ offline support ============ */
 if("serviceWorker" in navigator&&location.protocol!=="file:"){
