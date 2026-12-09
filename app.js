@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="6.0";
+const APP_VERSION="6.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -868,14 +868,24 @@ function spoolSheet(s){
   sheet(`${s.mat}${s.color?" · "+s.color:""}`,`
     <div class="spinfo"><span class="dot big" style="--c:${esc(colorOf(s.color))}"></span><div><b class="num">${esc(gtxt(s.left))}</b><small>باقي من <span class="num">${esc(gtxt(s.size))}</span>${s.bought?` · اشتريتها <span class="num">${esc(s.bought)}</span>`:""}</small></div></div>
     <div class="meter big"><i style="width:${pct}%"></i></div>
+    ${spoolStatus(s)}
     <div class="btnrow wide3"><button type="button" class="btn2 pri2" data-o="weigh">وزنتها</button><button type="button" class="btn2" data-o="fail">طبعة فشلت</button><button type="button" class="btn2" data-o="label">ملصق QR</button></div>
     ${uses.length?`<h3>آخر الحركات</h3><ul class="log">${uses.map(e=>`<li><span class="lt ${esc(e.type)}">${esc(LOGT[e.type]||e.type)}</span><span class="ln">${esc(e.note||"")}</span><b class="num">${esc(gtxt(Math.abs(e.g||0)))}</b><small class="num">${esc(e.t)}</small></li>`).join("")}</ul>`:""}
     <button type="button" class="lnk" data-o="edit">تعديل أو حذف البكرة</button>`,body=>{
     body.querySelector('[data-o="weigh"]').onclick=()=>weighSheet(s);
+    const bb=body.querySelector('[data-o="buy"]');if(bb)bb.onclick=()=>{const a=shopAuto().find(x=>x.mat===s.mat);buySheet(s.mat,a?a.n:1)};
     body.querySelector('[data-o="fail"]').onclick=()=>failSheet(s.id);
     body.querySelector('[data-o="label"]').onclick=()=>labelSheet(s);
     body.querySelector('[data-o="edit"]').onclick=()=>editSpoolSheet(s);
   });
+}
+function spoolStatus(s){
+  const m=matByName(s.mat)||{n:s.mat}, st=stockByMat()[s.mat]||0, min=matMin(m), f=forecast()[s.mat]||{days:Infinity};
+  const res=reservedBy("")[s.mat]||0, auto=shopAuto().find(a=>a.mat===s.mat);
+  const days=isFinite(f.days)?`يكفي ~${Math.max(0,Math.round(f.days))} يوم`:"";
+  const head=auto?`<div class="sst bad"><b>لازم تشتري ${esc(s.mat)}</b><span>${auto.why.map(esc).join(" · ")}</span><button type="button" class="btn2 sm" data-o="buy">اشتريت</button></div>`
+    :`<div class="sst good"><b>${esc(s.mat)} يكفي، ما تحتاج تشتري</b><span>${esc(days)}</span></div>`;
+  return head+`<div class="kgrid"><div><small>كل ${esc(s.mat)} عندك</small><b class="num">${esc(gtxt(st))}</b><span>${spools.filter(x=>x.mat===s.mat).length} بكرة</span></div><div><small>محجوز لطلبات جديدة</small><b class="num">${esc(gtxt(res))}</b><span>الحد الأدنى ${esc(gtxt(min))}</span></div></div>`;
 }
 function scanSheet(onSpool){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){toast("الكاميرا مو متاحة هنا");return}
