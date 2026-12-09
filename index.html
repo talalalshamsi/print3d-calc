@@ -45,6 +45,11 @@
       <button type="button" class="bigbtn" id="startNew"><span>+</span>طلب جديد</button>
       <button type="button" class="resume" id="resumeBtn" hidden></button>
     </div>
+    <section class="card warnc" id="backupCard" hidden>
+      <div class="ch"><h2>خذ نسخة احتياطية</h2></div>
+      <p class="note" id="backupMsg"></p>
+      <button type="button" class="btn2 pri2 full" id="backupNow">خذ نسخة الحين</button>
+    </section>
     <section class="card" id="onboard" hidden>
       <h2>جهّز التطبيق في ٣ خطوات</h2>
       <ol class="steps" id="onSteps"></ol>
@@ -62,6 +67,11 @@
       <div id="homePrinting"></div>
     </section>
     <section class="stats" id="homeMonth"></section>
+    <section class="card" id="winCard" hidden>
+      <div class="ch"><h2>زباين تقدر ترجعهم</h2><a href="#orders" class="lnk" id="winAll">كل الزباين</a></div>
+      <p class="note">ما طلبوا منك من شهرين أو أكثر. رسالة بسيطة ممكن ترجّعهم.</p>
+      <div id="winList"></div>
+    </section>
   </div>
 </main>
 
@@ -79,10 +89,11 @@
       </div>
       <div class="kpis">
         <div><small>التكلفة</small><b class="num" id="cost">—</b></div>
-        <div><small>الربح</small><b class="num" id="profit">—</b></div>
-        <div><small>هامش الربح</small><b class="num" id="pm">—</b></div>
+        <div><small>الربح <span class="num" id="pm"></span></small><b class="num" id="profit">—</b></div>
+        <div><small>ربح ساعة الطابعة</small><b class="num" id="pph">—</b></div>
         <div><small>الوزن · الوقت</small><b class="num" id="wt">—</b></div>
       </div>
+      <ul class="adj" id="adj"></ul>
       <div class="stackbar" id="bar" aria-hidden="true"></div>
       <details class="brk">
         <summary>تفصيل التكلفة <span class="num" id="cost2"></span></summary>
@@ -104,6 +115,7 @@
           <div class="full"><label for="jobName">اسم الطلب أو الزبون</label><div class="in"><input id="jobName" type="text" list="custList" placeholder="مثلاً: ميداليات أحمد" autocomplete="off"></div><datalist id="custList"></datalist></div>
           <div><label for="phone">جوال الزبون</label><div class="in"><input id="phone" type="tel" inputmode="tel" placeholder="05xxxxxxxx" autocomplete="off" dir="ltr"></div></div>
           <div><label for="due">موعد التسليم</label><div class="in"><input id="due" type="date"></div></div>
+          <div class="full" id="rushBox" hidden><label class="ck sm"><input type="checkbox" id="rushOn" checked><span id="rushTxt"></span></label></div>
           <div class="full" id="printerWrap"><label for="printer">الطابعة</label><div class="in"><select id="printer"></select></div></div>
         </div>
       </section>
@@ -151,6 +163,21 @@
       <p class="note">للطلبات الجديدة اللي ما بدأت طباعتها، مقارنة بمخزونك.</p>
       <div class="need" id="needAll"></div>
     </section>
+    <details class="card rep" id="custCard">
+      <summary><h2>الزباين</h2><span class="note0" id="custSum"></span></summary>
+      <div class="chips" id="cChips"><button type="button" data-c="all" aria-pressed="true">الكل</button><button type="button" data-c="top" aria-pressed="false">الأكثر صرفاً</button><button type="button" data-c="idle" aria-pressed="false">ما طلبوا من شهرين</button></div>
+      <ul class="clist" id="custList2"></ul>
+    </details>
+    <details class="card rep" id="costCard">
+      <summary><h2>تكاليف التشغيل</h2><span class="note0" id="costSum"></span></summary>
+      <div class="chips" id="pChips"><button type="button" data-p="month" aria-pressed="true">هالشهر</button><button type="button" data-p="d90" aria-pressed="false">آخر ٣ شهور</button><button type="button" data-p="all" aria-pressed="false">من البداية</button></div>
+      <div id="costBody"></div>
+    </details>
+    <details class="card rep" id="bestCard">
+      <summary><h2>أربح المنتجات</h2><span class="note0" id="bestSum"></span></summary>
+      <p class="note">ربح ساعة الطابعة = الربح ÷ ساعات الطباعة. هذا أهم رقم: يقول لك أي شغل يستاهل وقت طابعتك.</p>
+      <div id="bestList"></div>
+    </details>
     <details class="card rep" id="rep">
       <summary><h2>الأداء الشهري</h2><span class="note0" id="repSum"></span></summary>
       <div class="chart" id="chart"></div>
@@ -237,6 +264,7 @@
       <h2>منتجاتي</h2>
       <p class="note">القطع اللي تتكرر عندك. تحفظها من الحاسبة («حفظ كمنتج» تحت القطعة)، وتضيفها لأي طلب بضغطة.</p>
       <div id="prodList"></div>
+      <div class="btnrow"><button type="button" class="btn2 pri2" id="priceListBtn">صورة قائمة الأسعار</button></div>
     </section>
 
     <section class="card">
@@ -260,8 +288,25 @@
     </section>
 
     <section class="card">
+      <h2>سياسة التسعير</h2>
+      <p class="note">تنطبق تلقائياً على أي طلب، وتطلع واضحة تحت السعر. حط 0 عشان توقف أي وحدة.</p>
+      <div class="grid">
+        <div><label for="minOrder">أقل سعر للطلب</label><div class="in"><input id="minOrder" type="number" inputmode="decimal" min="0" step="any"><span class="cur"></span></div></div>
+        <div><label for="targetPH">هدف ربح ساعة الطابعة</label><div class="in"><input id="targetPH" type="number" inputmode="decimal" min="0" step="any"><span class="cur-h"></span></div></div>
+        <div><label for="rushPct">رسوم الاستعجال</label><div class="in"><input id="rushPct" type="number" inputmode="decimal" min="0" step="any"><span>%</span></div></div>
+        <div><label for="rushDays">إذا التسليم خلال</label><div class="in"><input id="rushDays" type="number" inputmode="numeric" min="0" step="1"><span>يوم</span></div></div>
+      </div>
+      <h3 class="h3s">خصم الكمية</h3>
+      <div class="tiers">
+        <div><label for="q1">من</label><div class="in"><input id="q1" type="number" inputmode="numeric" min="0" step="1"><span>قطعة</span></div></div><div><label for="d1">خصم</label><div class="in"><input id="d1" type="number" inputmode="decimal" min="0" max="90" step="any"><span>%</span></div></div>
+        <div><label for="q2">من</label><div class="in"><input id="q2" type="number" inputmode="numeric" min="0" step="1"><span>قطعة</span></div></div><div><label for="d2">خصم</label><div class="in"><input id="d2" type="number" inputmode="decimal" min="0" max="90" step="any"><span>%</span></div></div>
+        <div><label for="q3">من</label><div class="in"><input id="q3" type="number" inputmode="numeric" min="0" step="1"><span>قطعة</span></div></div><div><label for="d3">خصم</label><div class="in"><input id="d3" type="number" inputmode="decimal" min="0" max="90" step="any"><span>%</span></div></div>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>البيانات والنسخ الاحتياطي</h2>
-      <p class="note">بياناتك محفوظة في هالجهاز بس. خذ نسخة احتياطية بين فترة وفترة.</p>
+      <p class="note">بياناتك محفوظة في هالجهاز بس. التطبيق يذكرك كل أسبوع تاخذ نسخة. <span id="lastBk"></span></p>
       <div class="btnrow">
         <button type="button" class="btn2" id="expJson">تصدير نسخة احتياطية</button>
         <label class="btn2" for="impFile">استيراد نسخة</label><input id="impFile" type="file" accept="application/json,.json" hidden>

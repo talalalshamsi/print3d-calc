@@ -1,14 +1,15 @@
 "use strict";
 {
-const APP_VERSION="5.1";
+const APP_VERSION="6.0";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
 const MAT_DEF=[["PLA",1.24,85],["PETG",1.27,95],["ABS",1.04,90],["ASA",1.07,110],["TPU",1.21,140],["Nylon",1.14,180],["PLA+",1.24,95],["Resin",1.10,160]];
-const COLS=["var(--acc)","var(--teal)","var(--ylw)","var(--blu)","var(--pur)","var(--red)"];
+const COLS=["var(--acc)","var(--teal)","var(--ylw)","#8a949a","var(--blu)","var(--pur)","var(--red)"];
 const K={old:"p3dcalc_v1",set:"p3dcalc_set_v4",mats:"p3dcalc_mats_v1",prn:"p3dcalc_printers_v1",spl:"p3dcalc_spools_v1",logo:"p3dcalc_logo_v1",draft:"p3dcalc_draft_v1",jobs:"p3dcalc_jobs_v1",log:"p3dcalc_log_v1",shop:"p3dcalc_shop_v1",prod:"p3dcalc_products_v1"};
-const SET_DEF={kwh:"0.38",labRate:"40",fail:"10",flow:"8",cur:"درهم",round:"1",lowG:"300",emptyG:"250",shopName:"",shopLine:""};
-const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine"];
+const SET_DEF={kwh:"0.38",labRate:"40",fail:"10",flow:"8",cur:"درهم",round:"1",lowG:"300",emptyG:"250",shopName:"",shopLine:"",
+  minOrder:"20",targetPH:"8",rushPct:"25",rushDays:"2",q1:"10",d1:"5",q2:"25",d2:"10",q3:"50",d3:"15",lastBackup:0};
+const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine","minOrder","targetPH","rushPct","rushDays","q1","d1","q2","d2","q3","d3"];
 const PRN_DEF=()=>[{id:uid(),name:"الطابعة الأساسية",watt:150,price:2500,life:5000,maint:0.2}];
 const STATUS={new:"جديد",printing:"قيد الطباعة",done:"تم التسليم"};
 const NEXT={new:["printing","ابدأ الطباعة"],printing:["done","تم التسليم"]};
@@ -62,6 +63,7 @@ function load(){
   log=readLS(K.log,[]); if(!Array.isArray(log))log=[];
   shop=readLS(K.shop,[]); if(!Array.isArray(shop))shop=[];
   prods=readLS(K.prod,[]); if(!Array.isArray(prods))prods=[];
+  for(const jb of jobs){if(jb.R&&!jb.R.bd&&jb.d){const c=compute(jb.d);jb.R.bd=c.parts.map(p=>[p[0],+p[1].toFixed(3)]);jb.R.kwh=+c.kwh.toFixed(3);jb.R.pid=c.pid;jb.R.est=1}}
   draft=readLS(K.draft,null);
   if(!draft||!Array.isArray(draft.parts)){
     draft=newDraft();
@@ -110,16 +112,23 @@ function compute(d=draft){
     items.push({name:p.name.trim(),mat:m.n,q:qty,w,h});
   }
   const elec=num(pr.watt)/1000*hours*num(S.kwh);
-  const dep=(num(pr.life)>0?num(pr.price)/num(pr.life):0)*hours+num(pr.maint)*hours;
+  const dep=(num(pr.life)>0?num(pr.price)/num(pr.life):0)*hours, mnt=num(pr.maint)*hours;
   const lab=num(d.labMin)/60*num(S.labRate);
   const f=Math.min(num(S.fail),90);
-  const failC=(fil+elec+dep)*f/(100-f);                                 // reprints spread over good parts
-  const parts=[["الفلامنت",fil],["الكهرباء",elec],["استهلاك الطابعة والصيانة",dep],["هامش الفشل",failC],["التجهيز والتشطيب",lab],["إضافات",num(d.extra)]];
+  const failC=(fil+elec+dep+mnt)*f/(100-f);                             // reprints spread over good parts
+  const parts=[["الفلامنت",fil],["الكهرباء",elec],["استهلاك الطابعة",dep],["الصيانة",mnt],["هامش الفشل",failC],["التجهيز والتشطيب",lab],["إضافات",num(d.extra)]];
   const cost=parts.reduce((a,p)=>a+p[1],0);
   let total=cost*(1+num(d.margin)/100);
+  const adj=[];
+  const tiers=[[S.q1,S.d1],[S.q2,S.d2],[S.q3,S.d3]].map(([a,b])=>[num(a),Math.min(num(b),90)]).filter(([a,b])=>a>0&&b>0).sort((x,y)=>y[0]-x[0]);
+  const tier=tiers.find(([a])=>q>=a);
+  if(tier){const v=total*tier[1]/100;total-=v;adj.push([`خصم كمية ${tier[1]}% (${tier[0]}+ قطعة)`,-v])}
+  const dd=daysTo(d.due), rush=num(S.rushPct)>0&&!!d.due&&dd!=null&&dd>=0&&dd<=num(S.rushDays);
+  if(rush&&!d.noRush){const v=total*num(S.rushPct)/100;total+=v;adj.push([`رسوم استعجال ${fmt(num(S.rushPct),0)}%`,v])}
   const r=+S.round; if(r>0)total=Math.ceil(total/r-1e-9)*r;
+  if(num(S.minOrder)>0&&total<num(S.minOrder)&&(grams>0||hours>0)){adj.push(["رفعناه لأقل سعر للطلب",num(S.minOrder)-total]);total=num(S.minOrder)}
   const matsUsed=[...new Set(items.map(i=>i.mat))].join("، ");
-  return {total,totalCost:cost,w:grams,h:hours,q,cur:S.cur,mat:matsUsed,items,parts,printer:pr.name};
+  return {total,totalCost:cost,w:grams,h:hours,q,cur:S.cur,mat:matsUsed,items,parts,printer:pr.name,pid:pr.id,kwh:num(pr.watt)/1000*hours,adj,rush};
 }
 
 /* ============ filament need vs stock ============ */
@@ -323,6 +332,7 @@ for(const id of ["jobName","phone","due","printer","labMin","extra","margin","pa
 $("jobName").addEventListener("change",()=>{ // returning customer: bring back their number
   if(draft.phone)return;const j=jobs.find(x=>x.name===draft.name.trim()&&x.phone);if(j){draft.phone=j.phone;$("phone").value=j.phone;saveDraft();toast("رجّعت رقم الزبون من طلب سابق")}
 });
+$("rushOn").addEventListener("change",()=>{draft.noRush=!$("rushOn").checked;saveDraft();recalc()});
 $("mChips").addEventListener("click",e=>{const b=e.target.closest("button[data-m]");if(!b)return;$("margin").value=b.dataset.m;draft.margin=b.dataset.m;saveDraft();recalc()});
 $("payChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const t=compute().total,v=+b.dataset.p;draft.paid=v?String(+(t*v/100).toFixed(2)):"";$("paid").value=draft.paid;saveDraft();recalc()});
 function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
@@ -339,7 +349,13 @@ function recalc(){
   $("priceSub").textContent=R.q>1?`${R.q} قطع · متوسط القطعة ${money(R.total/R.q)}`:"";
   $("cost").textContent=fmt(R.totalCost,2);
   $("profit").textContent=fmt(R.total-R.totalCost,2);
-  $("pm").textContent=R.total>0?Math.round((R.total-R.totalCost)/R.total*100)+"%":"—";
+  $("pm").textContent=R.total>0?`(${Math.round((R.total-R.totalCost)/R.total*100)}%)`:"";
+  const pph=R.h>0?(R.total-R.totalCost)/R.h:null, tgt=num(S.targetPH);
+  $("pph").textContent=pph==null?"—":fmt(pph,1);
+  $("pph").className="num"+(pph==null||!tgt?"":pph>=tgt?" good":" bad");
+  $("adj").innerHTML=R.adj.map(([t,v])=>`<li><span>${esc(t)}</span><b class="num">${v<0?"−":"+"}${esc(fmt(Math.abs(v),2))}</b></li>`).join("");
+  $("rushBox").hidden=!R.rush;
+  if(R.rush){$("rushOn").checked=!draft.noRush;$("rushTxt").textContent=`التسليم قريب: أضف رسوم استعجال ${fmt(num(S.rushPct),0)}%`}
   $("wt").textContent=`${fmt(R.w,0)}g · ${hm(R.h)}`;
   $("cost2").textContent=money(R.totalCost);
   $("marginV").textContent=$("margin").value+"%";
@@ -450,7 +466,8 @@ function toast(text,action,fn){
 }
 
 /* ============ orders ============ */
-const strip=R=>({total:R.total,totalCost:R.totalCost,w:R.w,h:R.h,q:R.q,cur:R.cur,mat:R.mat,items:R.items});
+const strip=R=>({total:R.total,totalCost:R.totalCost,w:R.w,h:R.h,q:R.q,cur:R.cur,mat:R.mat,items:R.items,adj:R.adj||[],bd:R.parts.map(p=>[p[0],+p[1].toFixed(3)]),kwh:+R.kwh.toFixed(3),pid:R.pid});
+const pphOf=R=>R.h>0?(R.total-R.totalCost)/R.h:0;
 const restOf=j=>Math.max(0,j.R.total-num(j.paid));
 function saveJob(){
   const R=compute();
@@ -495,7 +512,7 @@ function jobCard(j){
   return `<li data-id="${esc(j.id)}">
     <div class="o-h"><b>${esc(j.name)}${j.phone?`<small>${esc(j.phone)}</small>`:""}</b><span class="num">${esc(fmt(R.total,2))} ${esc(R.cur)}</span></div>
     <div class="o-p">${R.items.map(it=>`<div>${esc(it.name||"قطعة")} <span>· ${esc(it.mat)} × ${esc(it.q)}</span></div>`).join("")}</div>
-    <div class="o-m"><span class="num">${esc(j.date)}</span><span class="num">${esc(fmt(R.w,0))}g · ${esc(hm(R.h))}</span><span>ربح <b class="num">${esc(fmt(R.total-R.totalCost,2))}</b></span>${dueChip(j)}${payChip(j)}${shortChip(j)}</div>
+    <div class="o-m"><span class="num">${esc(j.date)}</span><span class="num">${esc(fmt(R.w,0))}g · ${esc(hm(R.h))}</span><span>ربح <b class="num">${esc(fmt(R.total-R.totalCost,2))}</b>${R.h>0?` · <b class="num ${num(S.targetPH)&&pphOf(R)<num(S.targetPH)?"bad":""}">${esc(fmt(pphOf(R),1))}</b>/ساعة`:""}</span>${dueChip(j)}${payChip(j)}${shortChip(j)}</div>
     <div class="o-n"><select class="st" data-s="${j.st}" aria-label="حالة الطلب">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}"${k===j.st?" selected":""}>${v}</option>`).join("")}</select>${nx?`<button type="button" class="next" data-act="next">${nx[1]} ←</button>`:""}${unpaid?`<button type="button" class="next alt" data-act="paid">استلمت الباقي</button>`:""}</div>
     <div class="o-f"><span class="gap1"></span>
       <button type="button" class="ib" data-act="open" aria-label="فتح وتعديل">${ICON.open}</button>
@@ -521,7 +538,93 @@ function renderJobs(){
     <div><small>فلوس عند الزباين</small><b class="num">${esc(fmt(sum(mine,restOf),0))}</b></div>`;
   renderReport(mine);
   renderNeedAll();
+  renderBest(mine);
+  renderCustomers();
+  renderCosts();
 }
+/* ---------- operating costs ---------- */
+let costPeriod="month";
+function renderCosts(){
+  const from=costPeriod==="month"?today().slice(0,7)+"-01":costPeriod==="d90"?daysAgo(90):"0000";
+  const list=jobs.filter(j=>j.R.cur===S.cur&&String(j.date)>=from&&j.R.bd);
+  const sum={},pr={};let sales=0,cost=0,kwh=0,h=0,est=false;
+  for(const j of list){
+    const R=j.R;sales+=R.total;cost+=R.totalCost;kwh+=num(R.kwh);h+=num(R.h);if(R.est)est=true;
+    for(const [n,v] of R.bd){const k=n==="استهلاك الطابعة والصيانة"?"استهلاك الطابعة":n;sum[k]=(sum[k]||0)+num(v)}
+    const p=pr[R.pid]||(pr[R.pid]={h:0,kwh:0,e:0,m:0});p.h+=num(R.h);p.kwh+=num(R.kwh);
+    for(const [n,v] of R.bd){if(n==="الكهرباء")p.e+=num(v);if(n==="الصيانة"||n.startsWith("استهلاك الطابعة"))p.m+=num(v)}
+  }
+  const order=["الكهرباء","الفلامنت","استهلاك الطابعة","الصيانة","هامش الفشل","التجهيز والتشطيب","إضافات"];
+  const rows=order.filter(k=>sum[k]>0.005), mx=Math.max(1,...rows.map(k=>sum[k]));
+  const buys=log.filter(e=>e.type==="buy"&&e.t>=from&&num(e.amt)>0).reduce((a,e)=>a+num(e.amt),0);
+  const fails=log.filter(e=>e.type==="fail"&&e.t>=from).reduce((a,e)=>{const m=matByName(e.mat);return a+num(e.g)/1000*(m?m.p:0)},0);
+  $("costSum").textContent=list.length?`${fmt(cost,0)} ${S.cur}`:"";
+  $("costBody").innerHTML=!list.length?`<p class="note">ما فيه طلبات في هالفترة.</p>`:`
+    <div class="kgrid">
+      <div><small>الكهرباء</small><b class="num">${esc(fmt(kwh,1))} kWh</b><span class="num">${esc(fmt(sum["الكهرباء"]||0,2))} ${esc(S.cur)}</span></div>
+      <div><small>ساعات الطباعة</small><b class="num">${esc(fmt(h,1))}</b><span>ساعة</span></div>
+      <div><small>تكلفة الساعة</small><b class="num">${esc(fmt(h>0?cost/h:0,2))}</b><span>${esc(S.cur)}/ساعة</span></div>
+      <div><small>الربح من التكلفة</small><b class="num">${esc(fmt(sales-cost,0))}</b><span>${cost>0?esc(fmt((sales-cost)/cost*100,0))+"% فوق التكلفة":""}</span></div>
+    </div>
+    <h3>وين راحت التكلفة</h3>
+    ${rows.map(k=>`<div class="mu cr"><span>${esc(k)}</span><div class="tr"><i style="width:${sum[k]/mx*100}%;background:${COLS[order.indexOf(k)]}"></i></div><span class="num">${esc(fmt(sum[k],1))}</span></div>`).join("")}
+    <h3>الطابعات</h3>
+    ${printers.map(p=>{const u=pr[p.id]||{h:0,kwh:0,e:0,m:0}, all=jobs.filter(j=>j.R.pid===p.id).reduce((a,j)=>a+num(j.R.h),0), life=num(p.life)||1;return `<div class="prc"><div class="bp-h"><b>${esc(p.name)}</b><span class="num">${esc(fmt(u.h,1))} ساعة</span></div><small>كهرباء <span class="num">${esc(fmt(u.kwh,1))} kWh · ${esc(fmt(u.e,1))} ${esc(S.cur)}</span> · استهلاك وصيانة <span class="num">${esc(fmt(u.m,1))} ${esc(S.cur)}</span></small><div class="tr"><i style="width:${Math.min(100,all/life*100)}%"></i></div><small>استخدمت <span class="num">${esc(fmt(all,0))}</span> من <span class="num">${esc(fmt(life,0))}</span> ساعة من عمرها (${esc(fmt(all/life*100,1))}%)</small></div>`}).join("")}
+    ${buys||fails?`<h3>من المخزون</h3>${buys?`<p class="note">صرفت على شراء فلامنت: <b class="num">${esc(fmt(buys,0))} ${esc(S.cur)}</b></p>`:""}${fails?`<p class="note">قيمة الفلامنت اللي راح في طبعات فاشلة: <b class="num">${esc(fmt(fails,1))} ${esc(S.cur)}</b></p>`:""}`:""}
+    ${est?`<p class="note">الطلبات القديمة (قبل هالتحديث) انحسبت تكاليفها تقديرياً بأسعارك الحالية.</p>`:""}`;
+}
+$("pChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;costPeriod=b.dataset.p;document.querySelectorAll("#pChips button").forEach(x=>x.setAttribute("aria-pressed",x===b));renderCosts()});
+/* ---------- best products by profit per printer-hour ---------- */
+function renderBest(mine){
+  const acc={};
+  for(const j of mine){
+    const R=j.R, P=R.total-R.totalCost, H=(R.items||[]).reduce((a,it)=>a+num(it.h)*num(it.q,1),0), W=(R.items||[]).reduce((a,it)=>a+num(it.w)*num(it.q,1),0);
+    for(const it of R.items||[]){
+      const share=H>0?num(it.h)*num(it.q,1)/H:W>0?num(it.w)*num(it.q,1)/W:1/R.items.length;
+      const k=(it.name||"").trim()||"بدون اسم", a=acc[k]||(acc[k]={n:k,o:new Set(),q:0,h:0,p:0,mat:it.mat});
+      a.o.add(j.id);a.q+=num(it.q,1);a.h+=num(it.h)*num(it.q,1);a.p+=P*share;
+    }
+  }
+  const rows=Object.values(acc).filter(a=>a.h>0).map(a=>({...a,pph:a.p/a.h})).sort((x,y)=>y.pph-x.pph);
+  const tgt=num(S.targetPH), mx=Math.max(1,...rows.map(r=>r.pph));
+  $("bestSum").textContent=rows.length?`الأفضل: ${rows[0].n}`:"";
+  $("bestList").innerHTML=rows.length?rows.slice(0,12).map(r=>`<div class="bp${tgt&&r.pph<tgt?" low":""}"><div class="bp-h"><b>${esc(r.n)}</b><span class="num">${esc(fmt(r.pph,1))} ${esc(S.cur)}/ساعة</span></div><div class="tr"><i style="width:${Math.max(2,r.pph/mx*100)}%"></i></div><small>${r.o.size} طلب · ${fmt(r.q,0)} قطعة · ربح <span class="num">${esc(fmt(r.p,0))}</span>${tgt&&r.pph<tgt?" · أقل من هدفك، ارفع سعره أو قلل وقته":""}</small></div>`).join(""):`<p class="note">احفظ طلبات فيها أسماء القطع ووقت الطباعة، ويطلع لك هنا أي منتج يربحك أكثر.</p>`;
+}
+/* ---------- customers ---------- */
+let cFilter="all";
+function customers(){
+  const m=new Map();
+  for(const j of jobs){
+    const ph=waNumber(j.phone), key=ph||("n:"+String(j.name||"").trim());
+    if(key==="n:")continue;
+    const c=m.get(key)||{key,name:j.name,phone:j.phone||"",orders:0,spent:0,last:"",owe:0,cur:j.R.cur};
+    c.orders++;c.spent+=j.R.total;c.owe+=restOf(j);
+    if(String(j.date)>c.last){c.last=String(j.date);c.name=j.name;if(j.phone)c.phone=j.phone}
+    m.set(key,c);
+  }
+  return [...m.values()].map(c=>({...c,idle:-daysTo(c.last)}));
+}
+const winMsg=c=>`هلا ${String(c.name||"").trim()} 👋\nمعاك ${S.shopName||"ورشة الطباعة الثلاثية"}. عندنا أفكار وتصاميم جديدة تنطبع، ولو تحتاج شي إحنا جاهزين 🙂`+(S.shopLine?`\n${S.shopLine}`:"");
+function custRow(c){
+  return `<li data-key="${esc(c.key)}"><div><b>${esc(c.name)}</b><small>${c.orders} طلب · صرف <span class="num">${esc(fmt(c.spent,0))}</span> · آخر طلب ${c.idle<=0?"اليوم":`قبل <span class="num">${c.idle}</span> يوم`}${c.owe>0.005?` · <span class="bad">عليه <span class="num">${esc(fmt(c.owe,0))}</span></span>`:""}</small></div>
+    ${c.phone?`<button type="button" class="ib" data-act="cwa" aria-label="واتساب">${ICON.wa}</button>`:""}<button type="button" class="btn2 sm" data-act="cnew">طلب جديد</button></li>`;
+}
+function renderCustomers(){
+  let list=customers();
+  $("custSum").textContent=list.length?`${list.length} زبون`:"";
+  if(cFilter==="top")list.sort((a,b)=>b.spent-a.spent);
+  else if(cFilter==="idle")list=list.filter(c=>c.idle>=60).sort((a,b)=>b.spent-a.spent);
+  else list.sort((a,b)=>b.last.localeCompare(a.last));
+  $("custList2").innerHTML=list.length?list.slice(0,40).map(custRow).join(""):`<li class="note">${cFilter==="idle"?"كل زباينك طلبوا خلال آخر شهرين 👌":"لما تحفظ طلبات، يطلع هنا زباينك."}</li>`;
+}
+function onCustClick(e){
+  const b=e.target.closest("button[data-act]");if(!b)return;
+  const c=customers().find(x=>x.key===b.closest("li").dataset.key);if(!c)return;
+  if(b.dataset.act==="cwa")openUrl(`https://wa.me/${waNumber(c.phone)}?text=${encodeURIComponent(winMsg(c))}`);
+  if(b.dataset.act==="cnew"){startNewOrder();draft.name=c.name;draft.phone=c.phone;saveDraft();fillTop();recalc();toast(`طلب جديد لـ ${c.name}`)}
+}
+$("custList2").addEventListener("click",onCustClick);
+$("cChips").addEventListener("click",e=>{const b=e.target.closest("button[data-c]");if(!b)return;cFilter=b.dataset.c;document.querySelectorAll("#cChips button").forEach(x=>x.setAttribute("aria-pressed",x===b));renderCustomers()});
 function renderReport(mine){
   const months=[];const d=new Date();d.setDate(1);
   for(let i=5;i>=0;i--){const m=new Date(d.getFullYear(),d.getMonth()-i,1);months.push({k:ymd(m).slice(0,7),l:m.toLocaleString("ar",{month:"short"}),s:0,p:0})}
@@ -674,7 +777,7 @@ function buySheet(mat,n){
     body.querySelector('[data-o="ok"]').onclick=()=>{
       const mm=matByName(g("mat").value)||mats[0], cnt=Math.max(1,Math.round(num(g("n").value,1))), size=num(g("size").value,1000)||1000, price=num(g("price").value), color=g("color").value.trim();
       for(let i=0;i<cnt;i++)spools.push({id:uid(),mat:mm.n,color,left:size,size,empty:num(S.emptyG,250),price,bought:today()});
-      addLog({type:"buy",mat:mm.n,g:-size*cnt,note:`${cnt} بكرة${color?" "+color:""}${price?` · ${fmt(price*cnt,0)} ${S.cur}`:""}`});
+      addLog({type:"buy",mat:mm.n,g:-size*cnt,amt:+(price*cnt).toFixed(2),note:`${cnt} بكرة${color?" "+color:""}${price?` · ${fmt(price*cnt,0)} ${S.cur}`:""}`});
       if(price>0){mm.p=+(price/(size/1000)).toFixed(2);writeLS(K.mats,mats)}
       shop.forEach(s=>{if(!s.done&&s.text.includes(mm.n))s.done=true});writeLS(K.shop,shop);
       saveStock();closeSheet();refreshAll();renderParts();renderMats();toast(`انضافت ${cnt} بكرة ${mm.n} ✓`);
@@ -831,9 +934,18 @@ function renderHome(){
   // month
   const mo=today().slice(0,7), mine=jobs.filter(j=>j.R.cur===S.cur), thisMo=mine.filter(j=>String(j.date).startsWith(mo));
   const sum=(a,f)=>a.reduce((s,j)=>s+f(j),0);
+  const hasData=jobs.length||spools.length, lb=num(S.lastBackup), ago=lb?Math.floor((Date.now()-lb)/864e5):null;
+  $("backupCard").hidden=!hasData||(ago!=null&&ago<7);
+  $("backupMsg").textContent=ago==null?"ما خذت نسخة احتياطية أبد. بياناتك موجودة في هالجوال بس، فلو ضاع أو تغيّر تروح كلها.":`آخر نسخة احتياطية قبل ${ago} يوم. خذ وحدة جديدة واحفظها في الملفات أو أرسلها لنفسك.`;
+  const idle=customers().filter(c=>c.idle>=60&&c.phone).sort((a,b)=>b.spent-a.spent).slice(0,3);
+  $("winCard").hidden=!idle.length;
+  $("winList").innerHTML=`<ul class="clist">${idle.map(custRow).join("")}</ul>`;
   $("homeMonth").innerHTML=`<div class="acc"><small>مبيعات هالشهر</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total),0))}</b></div><div><small>ربح هالشهر</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total-j.R.totalCost),0))}</b></div><div><small>فلوس عند الزباين</small><b class="num">${esc(fmt(sum(mine,restOf),0))}</b></div><div><small>طلبات مفتوحة</small><b class="num">${open.length}</b></div>`;
 }
 $("startNew").onclick=startNewOrder;
+$("winList").addEventListener("click",onCustClick);
+$("winAll").addEventListener("click",()=>{cFilter="idle";setTimeout(()=>{document.querySelectorAll("#cChips button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.c==="idle"));$("custCard").open=true;renderCustomers();$("custCard").scrollIntoView({block:"start"})},60)});
+$("backupNow").onclick=()=>$("expJson").click();
 $("resumeBtn").onclick=()=>{location.hash="calc"};
 $("homeBuy").addEventListener("click",e=>{const b=e.target.closest("button[data-buy]");if(b)buySheet(b.dataset.buy,+b.dataset.n)});
 $("homeToday").addEventListener("click",onJobClick);
@@ -850,7 +962,7 @@ function refreshAll(){renderJobs();renderStock();renderHome();renderNeed();rende
 function fillSettings(){
   for(const k of IN_IDS)$(k).value=S[k];
   $("shopSub").textContent=S.shopName||"طباعة ثلاثية الأبعاد";
-  renderLogo();renderMats();renderPrinters();renderProds();renderFailHint();
+  renderLogo();renderMats();renderPrinters();renderProds();renderFailHint();renderLastBk();
 }
 for(const k of IN_IDS)$(k).addEventListener("input",()=>{
   S[k]=$(k).value;writeLS(K.set,S);
@@ -858,7 +970,8 @@ for(const k of IN_IDS)$(k).addEventListener("input",()=>{
   if(k==="shopName")$("shopSub").textContent=S.shopName||"طباعة ثلاثية الأبعاد";
   if(k==="flow")renderParts();
   if(k==="fail")renderFailHint();
-  recalc();
+  recalc();renderProds();
+  if(["targetPH","minOrder","rushPct","rushDays","q1","d1","q2","d2","q3","d3"].includes(k)){renderJobs();renderHome()}
 });
 function renderFailHint(){
   const {fail,used}=usage(60);
@@ -881,9 +994,39 @@ function renderMats(){
 }
 $("matRows").addEventListener("input",e=>{const i=e.target.dataset.mi;if(i==null)return;mats[+i][e.target.dataset.f]=num(e.target.value);writeLS(K.mats,mats);document.querySelectorAll(".part").forEach((el,k)=>partInfo(el,draft.parts[k]));recalc();renderBadges()});
 $("matRows").addEventListener("change",()=>refreshAll());
-function renderProds(){
-  $("prodList").innerHTML=prods.length?`<ul class="plist static">`+prods.map(p=>`<li data-id="${esc(p.id)}"><div><b>${esc(p.name)}</b><span>${esc(p.mat)} · <span class="num">${esc(fmt(p.w,0))}g · ${esc(hm(p.h))}</span></span></div><button type="button" class="delx" data-act="rmProd">حذف</button></li>`).join("")+`</ul>`:`<p class="note">ما فيه منتجات محفوظة للحين.</p>`;
+function prodCalc(p){
+  const mi=Math.max(0,mats.findIndex(m=>m.n===p.mat));
+  return compute({parts:[{...newPart(mi),name:p.name,w:String(p.w),h:String(p.h),qty:1}],printer:draft.printer,labMin:draft.labMin,extra:draft.extra,margin:draft.margin,due:""});
 }
+const prodPrice=p=>num(p.price)>0?num(p.price):prodCalc(p).total;
+function renderProds(){
+  $("prodList").innerHTML=prods.length?`<ul class="plist static">`+prods.map(p=>{const R=prodCalc(p),pph=R.h>0?(R.total-R.totalCost)/R.h:0;return `<li data-id="${esc(p.id)}"><div><b>${esc(p.name)}</b><span>${esc(p.mat)} · <span class="num">${esc(fmt(p.w,0))}g · ${esc(hm(p.h))}</span> · التكلفة <span class="num">${esc(fmt(R.totalCost,1))}</span> · مقترح <span class="num">${esc(fmt(R.total,0))}</span></span></div><div class="in pprice"><input type="number" inputmode="decimal" min="0" step="any" data-pp="1" value="${p.price?esc(p.price):""}" placeholder="${esc(fmt(R.total,0))}" aria-label="سعر القائمة لـ ${esc(p.name)}"><span>${esc(S.cur)}</span></div><button type="button" class="delx" data-act="rmProd">حذف</button></li>`}).join("")+`</ul><p class="note">سعر القائمة اختياري. إذا تركته فاضي ينحسب المقترح من أسعارك الحالية.</p>`:`<p class="note">ما فيه منتجات محفوظة للحين.</p>`;
+  $("priceListBtn").hidden=!prods.length;
+}
+$("prodList").addEventListener("input",e=>{if(!e.target.dataset.pp)return;const p=prods.find(x=>x.id===e.target.closest("li").dataset.id);if(!p)return;p.price=num(e.target.value)||"";writeLS(K.prod,prods)});
+async function priceListBlob(){
+  try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"عرض")))}catch(e){}
+  const W=1080,F='"Plex Ar", system-ui, sans-serif',P=72,list=prods.slice().sort((a,b)=>prodPrice(a)-prodPrice(b));
+  const H=330+list.length*92+(S.shopLine?50:0)+130;
+  const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");x.direction="rtl";
+  x.fillStyle="#fff";x.fillRect(0,0,W,H);x.fillStyle="#1f2a31";x.fillRect(0,0,W,210);
+  const lg=await loadImg(logo);let tx=W-P;
+  if(lg){const s=120,r=Math.min(s/lg.width,s/lg.height),w=lg.width*r,h=lg.height*r;x.fillStyle="#fff";roundRect(x,W-P-136,45,136,120,22);x.fill();x.drawImage(lg,W-P-136+(136-w)/2,45+(120-h)/2,w,h);tx=W-P-136-28}
+  x.textAlign="right";x.fillStyle="#fff";x.font=`700 46px ${F}`;x.fillText(S.shopName||"طباعة ثلاثية الأبعاد",tx,112);
+  x.fillStyle="#ff8a45";x.font=`600 30px ${F}`;x.fillText("قائمة الأسعار",tx,160);
+  let y=250;x.strokeStyle="#e2e7ea";x.lineWidth=2;
+  for(const p of list){
+    y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 34px ${F}`;x.fillText(p.name,W-P,y);
+    x.fillStyle="#5f6b72";x.font=`400 22px ${F}`;x.fillText(p.mat,W-P,y+28);
+    x.textAlign="left";x.fillStyle="#e85a0c";x.font=`700 38px ${F}`;x.fillText(`${fmt(prodPrice(p),0)} ${S.cur}`,P,y+6);
+    y+=32;x.beginPath();x.moveTo(P,y+10);x.lineTo(W-P,y+10);x.stroke();
+  }
+  x.textAlign="center";x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;x.fillText("الأسعار للقطعة الوحدة، وتختلف حسب الحجم والكمية واللون",W/2,H-(S.shopLine?120:80));
+  if(S.shopLine){x.fillStyle="#172026";x.font=`600 26px ${F}`;x.fillText(S.shopLine,W/2,H-76)}
+  x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام tarafdesign9",W/2,H-34);
+  return await new Promise(r=>c.toBlob(r,"image/png"));
+}
+$("priceListBtn").onclick=async()=>{try{shareBlob(await priceListBlob(),`price-list-${today()}.png`)}catch(e){toast("ما قدرت أسوي الصورة")}};
 $("prodList").addEventListener("click",e=>{const b=e.target.closest("button[data-act=rmProd]");if(!b)return;const i=prods.findIndex(x=>x.id===b.closest("li").dataset.id);if(i<0)return;const p=prods[i];prods.splice(i,1);writeLS(K.prod,prods);renderProds();toast("انحذف المنتج","تراجع",()=>{prods.splice(i,0,p);writeLS(K.prod,prods);renderProds()})});
 function renderPrinters(){
   $("printers").innerHTML=printers.map(p=>`<div class="pr" data-prid="${esc(p.id)}">
@@ -913,10 +1056,15 @@ $("addPrinter").onclick=()=>{const b=printers[0];printers.push({id:uid(),name:`�
 /* ============ export / import / reset ============ */
 async function deliver(name,type,text){
   const blob=new Blob([text],{type});
-  try{const file=new File([blob],name,{type});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});return}}catch(e){if(e&&e.name==="AbortError")return}
+  try{const file=new File([blob],name,{type});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});return true}}catch(e){if(e&&e.name==="AbortError")return false}
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
+  return true;
 }
-$("expJson").onclick=()=>deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:5,S,mats,printers,spools,logo,draft,jobs,log,shop,prods}));
+$("expJson").onclick=async()=>{
+  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:6,S,mats,printers,spools,logo,draft,jobs,log,shop,prods}));
+  if(ok){S.lastBackup=Date.now();writeLS(K.set,S);renderLastBk();renderHome();toast("تمام، أخذت نسخة احتياطية ✓")}
+};
+function renderLastBk(){const lb=num(S.lastBackup);$("lastBk").textContent=lb?`آخر نسخة: ${ymd(new Date(lb))}.`:"ما خذت نسخة للحين."}
 $("expCsv").onclick=()=>{
   if(!jobs.length){toast("ما فيه طلبات للتصدير");return}
   const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
