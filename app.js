@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.1";
+const APP_VERSION="7.2";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -258,8 +258,12 @@ function renderParts(){
       <div><label>الوقت للقطعة</label><div class="in"><input data-k="h" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.h)}" placeholder="0"><span>ساعة</span></div></div>
       ${so?`<div class="full"><label>البكرة <button type="button" class="lnk sm" data-act="scanSpool">مسح QR</button></label><div class="in"><select data-k="spool">${so}</select></div></div>`:""}
     </div>
+    <div class="filerow">
+      <button type="button" class="filebtn" data-act="file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>ارفع ملف المجسم <small>STL · 3MF · G-code</small></button>
+      ${p.src?`<p class="filei">${srcText(p)}</p>`:""}
+    </div>
     <div class="part-f">
-      <details><summary>ما عندك أرقام السلايسر؟ قدّرها</summary><div class="estbox">
+      <details${openEst===p.id?" open":""}><summary>ما عندك أرقام السلايسر؟ قدّرها</summary><div class="estbox">
         <div class="grid">
           <div><label>حجم الموديل</label><div class="in"><input data-e="vol" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.est.vol)}" placeholder="0"><span>سم³</span></div></div>
           <div><label>الحشوة</label><div class="in"><input data-e="infill" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(p.est.infill)}"><span>%</span></div></div>
@@ -273,7 +277,60 @@ function renderParts(){
     </div>
   </div>`}).join("");
   $("parts").querySelectorAll(".part").forEach((el,i)=>{matOptions(el.querySelector('[data-k="mat"]'),draft.parts[i].mat);partInfo(el,draft.parts[i])});
+  openEst="";
 }
+/* ============ model files (STL / 3MF / G-code), read on the device ============ */
+let openEst="",filePart=null;
+const SHELL_MM=0.85;   // walls ~2 lines + top/bottom layers, averaged over the surface
+function srcText(p){
+  const s=p.src||{};
+  const many=s.ob>1?` · ${fmt(s.ob,0)} قطع في الملف، الأرقام للكل`:"";
+  if(s.t==="slicer")return `<b>${esc(s.n)}</b>: الوزن والوقت من السلايسر${s.pl>1?` (${fmt(s.pl,0)} لوحات)`:""}${s.len?"، والوزن محسوب من طول الفلامنت":""}${many}`;
+  const z=(s.sz||[]).map(v=>fmt(v,v<10?1:0)).join("×");
+  return `<b>${esc(s.n)}</b>: ${z} مم · <span class="num">${esc(p.est.vol)}</span> سم³${many}. الوزن تقدير من حجم المجسم، والأدق ملف مقطّع من السلايسر.`;
+}
+async function useModelFile(p,f){
+  if(!f)return;
+  if(f.size>400*1024*1024){toast("الملف أكبر من 400 ميغا");return}
+  toast("أقرأ الملف…");
+  try{await loadScript("fflate.min.js");await loadScript("model3d.js")}
+  catch(e){toast("ما قدرت أحمّل قارئ الملفات. افتح التطبيق مرة وهو متصل بالنت");return}
+  let r;
+  try{r=await self.Model3D.read(f)}
+  catch(e){const m=String(e&&e.message);toast(m==="type"?"ارفع ملف STL أو 3MF أو G-code":m==="nodata"?"الملف ما فيه وزن ولا وقت من السلايسر":m==="empty"||m==="nomodel"?"ما لقيت مجسم داخل الملف":"ما قدرت أقرأ الملف");return}
+  if(!draft.parts.includes(p))return;
+  if(!p.name.trim())p.name=f.name.replace(/(\.gcode)?\.[^.]+$/i,"").slice(0,60);
+  let note="";
+  const t=String((r.types||[])[0]||"").toLowerCase(), mi=t?mats.findIndex(m=>m.n.toLowerCase()===t):-1;
+  if(mi>=0&&mi!==+p.mat){p.mat=mi;p.spool="";note=` · المادة ${mats[mi].n}`}
+  const m=mats[p.mat]||mats[0];
+  const gtx=g=>g<10?+g.toFixed(1):Math.round(g);
+  if(r.kind==="sliced"){
+    let g=r.grams;const len=!(g>0)&&r.lengthM>0;
+    if(len)g=r.lengthM*Math.PI*0.875*0.875*m.d;               // 1.75 mm filament: metres → cm³ → g
+    if(g>0)p.w=String(gtx(g));
+    if(r.hours>0)p.h=String(+r.hours.toFixed(2));
+    p.src={n:f.name,t:"slicer",pl:r.plates||1,ob:r.objects||0,len:len?1:0};
+    toast(`من السلايسر: ${g>0?fmt(g,g<10?1:0)+" g":"بدون وزن"}${r.hours>0?" و"+hm(r.hours):""}${note}`);
+  }else{
+    if(!(r.volCm3>0.001)){toast("المجسم مو مقفول، ما قدرت أحسب حجمه");return}
+    const shell=Math.min(r.volCm3,r.areaCm2*SHELL_MM/10);
+    p.est.vol=String(+r.volCm3.toFixed(2));
+    p.est.shell=String(Math.max(5,Math.min(100,Math.round(shell/r.volCm3*100))));
+    if(r.infill!=null)p.est.infill=String(Math.min(100,r.infill));
+    const e=estimate(p);p.w=String(gtx(e.w));p.h=String(+e.h.toFixed(2));
+    p.src={n:f.name,t:"mesh",sz:r.size.map(v=>+v.toFixed(1)),ob:r.objects||0};
+    openEst=p.id;
+    toast(`تقدير من الحجم: ${fmt(e.w,e.w<10?1:0)} g و${hm(e.h)}${note}`);
+  }
+  saveDraft();renderParts();recalc();
+}
+$("modelFile").addEventListener("change",e=>{const f=e.target.files&&e.target.files[0],p=filePart;e.target.value="";filePart=null;if(f&&p)useModelFile(p,f)});
+$("parts").addEventListener("dragover",e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes("Files")){e.preventDefault();e.dataTransfer.dropEffect="copy"}});
+$("parts").addEventListener("drop",e=>{
+  const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];if(!f)return;e.preventDefault();
+  const [,p]=partOf(e.target);useModelFile(p||draft.parts[draft.parts.length-1],f);
+});
 function partInfo(el,p){
   const m=mats[p.mat]||mats[0];
   el.querySelector('[data-o="mp"]').textContent=`${fmt(m.p,0)} ${S.cur}/كغ`;
@@ -295,6 +352,7 @@ $("parts").addEventListener("click",e=>{
   const b=e.target.closest("button[data-act]");if(!b)return;
   const [,p]=partOf(b);if(!p)return;
   if(b.dataset.act==="rmPart"){const i=draft.parts.indexOf(p);draft.parts.splice(i,1);saveDraft();renderParts();recalc();toast("انحذفت القطعة","تراجع",()=>{draft.parts.splice(i,0,p);saveDraft();renderParts();recalc()})}
+  if(b.dataset.act==="file"){filePart=p;$("modelFile").click();return}
   if(b.dataset.act==="useEst"){if(!(num(p.est.vol)>0)){toast("اكتب حجم الموديل أول");return}const r=estimate(p);p.w=String(Math.round(r.w));p.h=String(+r.h.toFixed(2));saveDraft();renderParts();recalc();toast("انحط التقدير في الوزن والوقت")}
   if(b.dataset.act==="scanSpool"){scanSheet(s=>{p.mat=Math.max(0,mats.findIndex(m=>m.n===s.mat));p.spool=s.id;saveDraft();renderParts();recalc();toast(`اخترت ${s.mat}${s.color?" "+s.color:""} لهالقطعة`)});return}
   if(b.dataset.act==="saveProd"){
