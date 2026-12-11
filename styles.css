@@ -434,3 +434,11 @@ a.btn2{text-decoration:none}
 a.btn2:not([href]){opacity:.5;pointer-events:none}
 .btn2:disabled{opacity:.5}
 .ch>span{display:flex;gap:4px;align-items:center;color:var(--mut)}
+
+/* v7.1 expenses + monthly cash */
+.cash{display:grid;grid-template-columns:3.6em repeat(3,minmax(0,1fr));gap:8px 10px;font-size:14px;align-items:baseline}
+.cash .h{color:var(--mut);font-size:12px}
+.kgrid b.bad,.cash b.bad{color:#d23b3b}
+.log.spend li{grid-template-columns:auto minmax(0,1fr) auto auto}
+.log.spend li small{grid-column:2/3}
+.log.spend .lnk{font-size:12.5px}

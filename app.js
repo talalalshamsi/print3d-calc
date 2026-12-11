@@ -1,12 +1,12 @@
 "use strict";
 {
-const APP_VERSION="7.0";
+const APP_VERSION="7.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
 const MAT_DEF=[["PLA",1.24,85],["PETG",1.27,95],["ABS",1.04,90],["ASA",1.07,110],["TPU",1.21,140],["Nylon",1.14,180],["PLA+",1.24,95],["Resin",1.10,160]];
 const COLS=["var(--acc)","var(--teal)","var(--ylw)","#8a949a","var(--blu)","var(--pur)","var(--red)"];
-const K={old:"p3dcalc_v1",set:"p3dcalc_set_v4",mats:"p3dcalc_mats_v1",prn:"p3dcalc_printers_v1",spl:"p3dcalc_spools_v1",logo:"p3dcalc_logo_v1",draft:"p3dcalc_draft_v1",jobs:"p3dcalc_jobs_v1",log:"p3dcalc_log_v1",shop:"p3dcalc_shop_v1",prod:"p3dcalc_products_v1"};
+const K={old:"p3dcalc_v1",set:"p3dcalc_set_v4",mats:"p3dcalc_mats_v1",prn:"p3dcalc_printers_v1",spl:"p3dcalc_spools_v1",logo:"p3dcalc_logo_v1",draft:"p3dcalc_draft_v1",jobs:"p3dcalc_jobs_v1",log:"p3dcalc_log_v1",shop:"p3dcalc_shop_v1",prod:"p3dcalc_products_v1",exp:"p3dcalc_expenses_v1"};
 const SET_DEF={kwh:"0.38",labRate:"40",fail:"10",flow:"8",cur:"درهم",round:"1",lowG:"300",emptyG:"250",shopName:"",shopLine:"",
   minOrder:"20",targetPH:"8",rushPct:"25",rushDays:"2",q1:"10",d1:"5",q2:"25",d2:"10",q3:"50",d3:"15",lastBackup:0,shopWa:"",customFee:"10",refPct:"10",workHours:"12"};
 const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine","minOrder","targetPH","rushPct","rushDays","q1","d1","q2","d2","q3","d3","shopWa","customFee","refPct","workHours"];
@@ -35,7 +35,7 @@ const money=v=>fmt(v,2)+" "+S.cur;
 function openUrl(u){const w=window.open(u,"_blank");if(!w)location.href=u}
 
 /* ============ state ============ */
-let S={...SET_DEF}, mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]})), printers=[], spools=[], logo="", draft=null, jobs=[], log=[], shop=[], prods=[], filter="open";
+let S={...SET_DEF}, mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]})), printers=[], spools=[], logo="", draft=null, jobs=[], log=[], shop=[], prods=[], exps=[], filter="open";
 
 function newPart(mat=0){return {id:uid(),name:"",mat,spool:"",w:"",h:"",qty:1,est:{vol:"",infill:"20",shell:"30",supp:"10"}}}
 function newDraft(){const prev=draft||{};return {editId:"",name:"",phone:"",due:"",paid:"",printer:prev.printer||(printers[0]&&printers[0].id)||"",parts:[newPart()],labMin:prev.labMin??"20",extra:prev.extra??"5",margin:prev.margin??"60"}}
@@ -63,6 +63,7 @@ function load(){
   log=readLS(K.log,[]); if(!Array.isArray(log))log=[];
   shop=readLS(K.shop,[]); if(!Array.isArray(shop))shop=[];
   prods=readLS(K.prod,[]); if(!Array.isArray(prods))prods=[];
+  exps=readLS(K.exp,[]); if(!Array.isArray(exps))exps=[];
   for(const jb of jobs){if(jb.R&&!jb.R.bd&&jb.d){const c=compute(jb.d);jb.R.bd=c.parts.map(p=>[p[0],+p[1].toFixed(3)]);jb.R.kwh=+c.kwh.toFixed(3);jb.R.pid=c.pid;jb.R.est=1}}
   draft=readLS(K.draft,null);
   if(!draft||!Array.isArray(draft.parts)){
@@ -89,7 +90,7 @@ function migrateJob(j){
   j.st=j.st||"new";
   if(j.paid==null)j.paid=j.st==="done"?j.R.total:0;   // v4 had no payments: delivered = paid
 }
-function saveAll(){writeLS(K.set,S);writeLS(K.mats,mats);writeLS(K.prn,printers);writeLS(K.spl,spools);writeLS(K.draft,draft);writeLS(K.jobs,jobs);writeLS(K.log,log);writeLS(K.shop,shop);writeLS(K.prod,prods)}
+function saveAll(){writeLS(K.set,S);writeLS(K.mats,mats);writeLS(K.prn,printers);writeLS(K.spl,spools);writeLS(K.draft,draft);writeLS(K.jobs,jobs);writeLS(K.log,log);writeLS(K.shop,shop);writeLS(K.prod,prods);writeLS(K.exp,exps)}
 const saveDraft=()=>writeLS(K.draft,draft);
 const saveJobs=()=>writeLS(K.jobs,jobs);
 const saveStock=()=>{writeLS(K.spl,spools);writeLS(K.log,log)};
@@ -543,6 +544,7 @@ function renderJobs(){
     <div class="acc"><small>مبيعات هالشهر (${esc(cur)})</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total),0))}</b></div>
     <div><small>فلوس عند الزباين</small><b class="num">${esc(fmt(sum(mine,restOf),0))}</b></div>`;
   renderReport(mine);
+  renderCash(mine);
   renderNeedAll();
   renderBest(mine);
   renderCustomers();
@@ -646,6 +648,62 @@ function renderReport(mine){
   const top=Object.entries(g).sort((a,b)=>b[1]-a[1]).slice(0,5), gm=Math.max(1,...top.map(t=>t[1]));
   $("matUse").innerHTML=top.length?top.map(([m,w])=>`<div class="mu"><span>${esc(m)}</span><div class="tr"><i style="width:${w/gm*100}%"></i></div><span class="num">${esc(gtxt(w))}</span></div>`).join(""):`<p class="note">ما فيه بيانات للحين.</p>`;
 }
+/* ---------- expenses + monthly cash ---------- */
+const EXP_CATS=["أدوات وقطع","تغليف وتوصيل","إعلانات","صيانة","أخرى"];
+const saveExps=()=>writeLS(K.exp,exps);
+function cashMonths(mine,n){
+  const months=[];const d=new Date();d.setDate(1);
+  for(let i=n-1;i>=0;i--){const m=new Date(d.getFullYear(),d.getMonth()-i,1);months.push({k:ymd(m).slice(0,7),l:m.toLocaleString("ar",{month:"short"}),s:0,b:0,x:0})}
+  const at=t=>months.find(m=>String(t||"").startsWith(m.k));
+  for(const j of mine){const m=at(j.date);if(m)m.s+=num(j.R.total)}
+  for(const e of log){if(e.type!=="buy"||!(num(e.amt)>0))continue;const m=at(e.t);if(m)m.b+=num(e.amt)}
+  for(const x of exps){if(x.cur&&x.cur!==S.cur)continue;const m=at(x.t);if(m)m.x+=num(x.amt)}
+  months.forEach(m=>m.c=m.s-m.b-m.x);
+  return months;
+}
+function renderCash(mine){
+  const months=cashMonths(mine,6), now=months[months.length-1], c0=S.cur;
+  const sign=v=>v<0?"bad":"";
+  $("cashSum").textContent=now.s||now.b||now.x?`هالشهر: ${fmt(now.c,0)} ${c0}`:"";
+  $("cashMonth").innerHTML=`<div class="kgrid">
+    <div><small>مبيعات هالشهر</small><b class="num">${esc(fmt(now.s,0))}</b><span>${esc(c0)}</span></div>
+    <div><small>شراء فلامنت</small><b class="num">${esc(fmt(now.b,0))}</b><span>${esc(c0)}</span></div>
+    <div><small>مصاريف ثانية</small><b class="num">${esc(fmt(now.x,0))}</b><span>${esc(c0)}</span></div>
+    <div><small>الكاش</small><b class="num ${sign(now.c)}">${esc(fmt(now.c,0))}</b><span>${esc(c0)}</span></div>
+  </div>`;
+  $("cashTable").innerHTML=`<div class="cash"><span class="h">الشهر</span><span class="h">المبيعات</span><span class="h">المشتريات والمصاريف</span><span class="h">الكاش</span>
+    ${months.slice().reverse().map(m=>`<span>${esc(m.l)}</span><span class="num">${esc(fmt(m.s,0))}</span><span class="num">${esc(fmt(m.b+m.x,0))}</span><b class="num ${sign(m.c)}">${esc(fmt(m.c,0))}</b>`).join("")}</div>`;
+  const list=exps.slice().sort((a,b)=>String(b.t).localeCompare(String(a.t))||num(b.ts)-num(a.ts)).slice(0,15);
+  $("spendList").innerHTML=list.length?list.map(x=>`<li data-id="${esc(x.id)}"><span class="lt">${esc(x.cat||"أخرى")}</span><span class="ln">${esc(x.title)}</span><b class="num">${esc(fmt(num(x.amt),2))} ${esc(x.cur||c0)}</b><small class="num">${esc(x.t)}</small><button type="button" class="lnk" data-act="del" aria-label="حذف ${esc(x.title)}">حذف</button></li>`).join(""):`<li class="note">سجّل هنا أي شي تصرف عليه غير الفلامنت: غراء، فوهات، تغليف، توصيل، إعلانات.</li>`;
+}
+function expSheet(){
+  const pend=shop.filter(s=>!s.done&&String(s.text||"").trim()).slice(0,8);
+  sheet("سجّل مصروف",`${pend.length?`<p class="note">من قائمة المشتريات:</p><div class="chips" data-o="pend">${pend.map(s=>`<button type="button" data-id="${esc(s.id)}" aria-pressed="false">${esc(s.text)}</button>`).join("")}</div>`:""}<div class="grid" style="margin-top:10px">
+    <div class="full"><label>وش اشتريت؟</label><div class="in"><input name="title" type="text" maxlength="80" placeholder="مثلاً: غراء، فوهة 0.4، أكياس تغليف"></div></div>
+    <div><label>المبلغ</label><div class="in"><input name="amt" type="number" inputmode="decimal" min="0" step="any"><span>${esc(S.cur)}</span></div></div>
+    <div><label>التاريخ</label><div class="in"><input name="t" type="date" value="${esc(today())}"></div></div>
+    <div class="full"><label>النوع</label><div class="in"><select name="cat">${EXP_CATS.map(c=>`<option>${esc(c)}</option>`).join("")}</select></div></div>
+    </div><button type="button" class="btn2 pri2 full" data-o="ok" style="margin-top:10px">حفظ المصروف</button>`,body=>{
+    const g=k=>body.querySelector(`[name="${k}"]`);let fromShop="";
+    const pc=body.querySelector('[data-o="pend"]');
+    if(pc)pc.addEventListener("click",e=>{const b=e.target.closest("button[data-id]");if(!b)return;const on=b.getAttribute("aria-pressed")!=="true";pc.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",x===b&&on));fromShop=on?b.dataset.id:"";if(on)g("title").value=b.textContent;g("amt").focus()});
+    body.querySelector('[data-o="ok"]').onclick=()=>{
+      const title=g("title").value.trim(), amt=num(g("amt").value), t=/^\d{4}-\d{2}-\d{2}$/.test(g("t").value)?g("t").value:today();
+      if(!title){toast("اكتب وش اشتريت");g("title").focus();return}
+      if(!(amt>0)){toast("اكتب المبلغ");g("amt").focus();return}
+      exps.push({id:uid(),t,ts:Date.now(),title:title.slice(0,80),amt:+amt.toFixed(2),cat:g("cat").value,cur:S.cur});saveExps();
+      if(fromShop){const s=shop.find(x=>x.id===fromShop);if(s){s.done=true;writeLS(K.shop,shop)}}
+      closeSheet();refreshAll();toast(`انحفظ المصروف: ${fmt(amt,2)} ${S.cur} ✓`);
+    };
+  });
+}
+$("spendAdd").onclick=expSheet;
+$("spendList").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-act=del]");if(!b)return;
+  const i=exps.findIndex(x=>x.id===b.closest("li").dataset.id);if(i<0)return;
+  const x=exps[i];exps.splice(i,1);saveExps();refreshAll();
+  toast("انحذف المصروف","تراجع",()=>{exps.splice(i,0,x);saveExps();refreshAll()});
+});
 function setStatus(j,st){
   const prev=j.st;if(prev===st)return;j.st=st;
   if(st==="printing"&&!j.startedAt)j.startedAt=Date.now();
@@ -1117,7 +1175,7 @@ function renderHome(){
   // month
   const mo=today().slice(0,7), mine=jobs.filter(j=>j.R.cur===S.cur), thisMo=mine.filter(j=>String(j.date).startsWith(mo));
   const sum=(a,f)=>a.reduce((s,j)=>s+f(j),0);
-  const hasData=jobs.length||spools.length, lb=num(S.lastBackup), ago=lb?Math.floor((Date.now()-lb)/864e5):null;
+  const hasData=jobs.length||spools.length||exps.length, lb=num(S.lastBackup), ago=lb?Math.floor((Date.now()-lb)/864e5):null;
   $("backupCard").hidden=!hasData||(ago!=null&&ago<7);
   $("backupMsg").textContent=ago==null?"ما خذت نسخة احتياطية أبد. بياناتك موجودة في هالجوال بس، فلو ضاع أو تغيّر تروح كلها.":`آخر نسخة احتياطية قبل ${ago} يوم. خذ وحدة جديدة واحفظها في الملفات أو أرسلها لنفسك.`;
   const idle=customers().filter(c=>c.idle>=60&&c.phone).sort((a,b)=>b.spent-a.spent).slice(0,3);
@@ -1250,7 +1308,7 @@ async function deliver(name,type,text){
   return true;
 }
 $("expJson").onclick=async()=>{
-  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:6,S,mats,printers,spools,logo,draft,jobs,log,shop,prods}));
+  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:6,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps}));
   if(ok){S.lastBackup=Date.now();writeLS(K.set,S);renderLastBk();renderHome();toast("تمام، أخذت نسخة احتياطية ✓")}
 };
 function renderLastBk(){const lb=num(S.lastBackup);$("lastBk").textContent=lb?`آخر نسخة: ${ymd(new Date(lb))}.`:"ما خذت نسخة للحين."}
@@ -1275,6 +1333,7 @@ $("impFile").addEventListener("change",async e=>{
     if(Array.isArray(d.log))log=d.log;
     if(Array.isArray(d.shop))shop=d.shop;
     if(Array.isArray(d.prods))prods=d.prods;
+    if(Array.isArray(d.exps)){const have=new Set(exps.map(x=>x.id));for(const x of d.exps){if(x&&x.id&&!have.has(x.id)&&num(x.amt)>0&&typeof x.title==="string"){exps.push({id:String(x.id),t:/^\d{4}-\d{2}-\d{2}$/.test(x.t)?x.t:today(),ts:num(x.ts),title:x.title.slice(0,80),amt:num(x.amt),cat:EXP_CATS.includes(x.cat)?x.cat:"أخرى",cur:typeof x.cur==="string"?x.cur.slice(0,12):S.cur});have.add(x.id)}}}
     let added=0;
     if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);jobs.push(j);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
     spools.forEach(s=>{if(s.empty==null)s.empty=num(S.emptyG,250)});

@@ -1,5 +1,5 @@
 // غيّر رقم النسخة كل ما تعدّل ملفات التطبيق عشان الجوال ينزّل التحديث
-const VERSION = "v13";
+const VERSION = "v14";
 const CACHE = "p3dcalc-" + VERSION;
 const CORE = [
   "./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest",
@@ -28,10 +28,13 @@ self.addEventListener("fetch", e => {
   const url = new URL(req.url);
 
   // الصفحة نفسها: من النت أولاً، وإذا ما فيه نت من الكاش
+  // كل صفحة تنحفظ باسمها (index و order و about)، عشان رابط الطلب ما ياخذ مكان الحاسبة
   if (req.mode === "navigate") {
     e.respondWith(
-      fetch(req).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put("./index.html", c)); return r; })
-        .catch(() => caches.match("./index.html"))
+      fetch(req).then(r => {
+        if (r && r.ok) { const c = r.clone(); caches.open(CACHE).then(x => x.put(req, c)); }
+        return r;
+      }).catch(() => caches.match(req, { ignoreSearch: true }).then(hit => hit || caches.match("./index.html")))
     );
     return;
   }
