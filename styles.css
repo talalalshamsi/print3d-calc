@@ -288,6 +288,12 @@ label b{color:var(--ink)}
 .addrow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .add.alt{color:var(--ink);border-style:solid;background:var(--field)}
 .part-f{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.filerow{margin:-2px 0 6px}
+.filebtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:42px;border-radius:11px;border:1.5px dashed var(--line);background:transparent;color:var(--acc-ink);font-weight:600;font-size:14.5px;cursor:pointer;padding:0 10px}
+.filebtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.filebtn small{font-weight:500;font-size:12px;color:var(--mut);direction:ltr}
+.filei{font-size:12.5px;color:var(--mut);margin:6px 2px 0;overflow-wrap:anywhere}
+.filei b{color:var(--ink);font-weight:600}
 .part-f details{flex:1}
 .payst{display:flex;align-items:flex-end;padding-bottom:6px}
 #payChips{margin:0 0 12px}
