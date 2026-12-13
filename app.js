@@ -1426,7 +1426,10 @@ async function docCanvas(d){
   const rows=isR?0:d.lines.length*86+d.adj.length*56;
   const H=Math.max(1754,(isR?1180:900+rows+(d.vatPct>0?120:0)+(d.paid>0?120:0))+(S.invNote?60:0)+180);
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
-  const T=(s,X,Y,o={})=>{x.font=`${o.w||400} ${o.s||26}px ${F}`;x.fillStyle=o.c||"#172026";x.textAlign=o.a||"right";x.direction=o.ltr?"ltr":"rtl";x.fillText(String(s),X,Y);x.direction="rtl"};
+  const T=(s,X,Y,o={})=>{x.font=`${o.w||400} ${o.s||26}px ${F}`;x.fillStyle=o.c||"#172026";x.textAlign=o.a||"right";x.direction=o.ltr?"ltr":"rtl";const sg=o.ltr?[]:String(s).split(/(@[\w.]+)/).filter(Boolean);
+    if(sg.length<2){x.fillText(String(s),X,Y);x.direction="rtl";return}
+    const ws=sg.map(g=>x.measureText(g).width),tw=ws.reduce((a,b)=>a+b,0);let r=x.textAlign==="right"?X:x.textAlign==="center"?X+tw/2:X+tw;
+    x.textAlign="right";sg.forEach((g,i)=>{x.direction=g[0]==="@"?"ltr":"rtl";x.fillText(g,r,Y);r-=ws[i]});x.direction="rtl"};
   const hr=(Y,col="#e2e7ea")=>{x.strokeStyle=col;x.lineWidth=2;x.beginPath();x.moveTo(P,Y);x.lineTo(W-P,Y);x.stroke()};
   const M=v=>`${fmt(v,2)} ${d.cur}`;
   x.fillStyle="#fff";x.fillRect(0,0,W,H);
@@ -1434,7 +1437,7 @@ async function docCanvas(d){
   const lg=await loadImg(logo);let tx=W-P;
   if(lg){const s=130,r=Math.min(s/lg.width,s/lg.height),w=lg.width*r,h=lg.height*r;x.fillStyle="#fff";roundRect(x,W-P-150,55,150,140,22);x.fill();x.drawImage(lg,W-P-150+(150-w)/2,55+(140-h)/2,w,h);tx=W-P-178}
   T(S.shopName||"طباعة ثلاثية الأبعاد",tx,115,{w:700,s:44,c:"#fff"});
-  let hy=160;if(S.shopAddr){T(S.shopAddr,tx,hy,{s:24,c:"#9fb0b8"});hy+=38}
+  let hy=160;T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,{s:24,c:"#9fb0b8"});hy+=38;
   if(!isR&&d.trn)T(`الرقم الضريبي: ${d.trn}`,tx,hy,{s:24,c:"#9fb0b8"});
   T(docTitle(d),P,115,{w:700,s:44,c:"#ff8a45",a:"left"});
   T(d.no,P,165,{w:600,s:30,c:"#fff",a:"left",ltr:true});
