@@ -448,3 +448,11 @@ a.btn2:not([href]){opacity:.5;pointer-events:none}
 .log.spend li{grid-template-columns:auto minmax(0,1fr) auto auto}
 .log.spend li small{grid-column:2/3}
 .log.spend .lnk{font-size:12.5px}
+
+/* v7.3 invoices */
+.clist.docs li{gap:6px}
+.clist.docs li>div{min-width:0}
+.clist.docs .ib{min-width:38px;padding:0 8px}
+.clist.docs li>div>span{display:flex;gap:6px;margin-top:2px}
+.clist.docs li.void>div b{text-decoration:line-through;opacity:.6}
+.stats.s2{grid-template-columns:repeat(2,minmax(0,1fr));margin:6px 0 4px}
