@@ -177,6 +177,13 @@
       <p class="note">للطلبات الجديدة اللي ما بدأت طباعتها، مقارنة بمخزونك.</p>
       <div class="need" id="needAll"></div>
     </section>
+    <details class="card rep" id="invCard">
+      <summary><h2>الفواتير</h2><span class="note0" id="invSum"></span></summary>
+      <div id="invVat"></div>
+      <div class="chips" id="iChips"><button type="button" data-i="all" aria-pressed="true">الكل</button><button type="button" data-i="inv" aria-pressed="false">فواتير</button><button type="button" data-i="rcp" aria-pressed="false">سندات قبض</button><button type="button" data-i="unpaid" aria-pressed="false">عليها فلوس</button></div>
+      <ul class="clist docs" id="invList"></ul>
+      <button type="button" class="btn2 full" id="invCsv" style="margin-top:10px">تصدير الفواتير (Excel)</button>
+    </details>
     <details class="card rep" id="custCard">
       <summary><h2>الزباين</h2><span class="note0" id="custSum"></span></summary>
       <div class="chips" id="cChips"><button type="button" data-c="all" aria-pressed="true">الكل</button><button type="button" data-c="top" aria-pressed="false">الأكثر صرفاً</button><button type="button" data-c="idle" aria-pressed="false">ما طلبوا من شهرين</button></div>
@@ -319,6 +326,18 @@
         <div><label for="round">تقريب سعر البيع</label><div class="in"><select id="round"><option value="0">بدون</option><option value="1" selected>لأقرب 1</option><option value="5">لأقرب 5</option><option value="10">لأقرب 10</option></select></div></div>
       </div>
       <div id="failHint"></div>
+    </section>
+
+    <section class="card">
+      <h2>الفواتير والضريبة</h2>
+      <p class="note">تطلع في الفاتورة وسند القبض. فعّل الضريبة بس إذا محلك مسجل في الضريبة وعندك رقم ضريبي. أسعار الحاسبة تنحسب <b>شاملة</b> الضريبة.</p>
+      <div class="grid">
+        <div><label for="vat">الضريبة</label><div class="in"><select id="vat"><option value="0">بدون ضريبة</option><option value="5">ضريبة 5% شاملة في السعر</option></select></div></div>
+        <div><label for="trn">الرقم الضريبي (TRN)</label><div class="in"><input id="trn" type="text" inputmode="numeric" dir="ltr" maxlength="20" placeholder="100xxxxxxxxxxxx" autocomplete="off"></div></div>
+        <div><label for="invPrefix">بداية رقم الفاتورة</label><div class="in"><input id="invPrefix" type="text" dir="ltr" maxlength="8" placeholder="INV" autocomplete="off"></div></div>
+        <div><label for="shopAddr">سطر تحت اسم المحل</label><div class="in"><input id="shopAddr" type="text" maxlength="80" placeholder="وصف أو عنوان، مثلاً: دعوات رقمية وطباعة ثلاثية الأبعاد" autocomplete="off"></div></div>
+        <div class="full"><label for="invNote">ملاحظة أسفل الفاتورة</label><div class="in"><input id="invNote" type="text" maxlength="120" placeholder="مثلاً: الطلبات المخصصة ما تنرد" autocomplete="off"></div></div>
+      </div>
     </section>
 
     <section class="card">
