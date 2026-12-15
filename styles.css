@@ -13,7 +13,7 @@
   --mut:light-dark(#5f6b72,#95a3ab);
   --line:light-dark(#e2e7ea,#26323a);
   --field:light-dark(#f4f6f7,#1d282e);
-  --plate:#1f2a31; --plate2:#2b3a43;
+  --plate:#1f2a31; --plate2:#2b3a43; --cream:#f9eee5; --wine:#8e1b2c;
   --acc:#ff6a13; --acc-ink:light-dark(#c94f0a,#ff8a45);
   --teal:#2fa6a0; --ylw:#f2b630; --blu:#5a8de0; --pur:#a06ad8; --red:#e05a6a;
   --ok:#2e9e6a; --r:16px;
@@ -30,15 +30,15 @@ button:focus-visible,a:focus-visible,select:focus-visible,label.btn2:focus-visib
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* ---------- app bar ---------- */
-.bar{position:sticky;top:0;z-index:10;background:var(--plate);color:#eef2f4;padding-top:env(safe-area-inset-top)}
+.bar{position:sticky;top:0;z-index:10;background:var(--cream);color:var(--wine);padding-top:env(safe-area-inset-top);border-bottom:1px solid #ead8ca}
 .bar-in{max-width:1240px;margin:0 auto;display:flex;align-items:center;gap:12px;padding:10px max(4vw,16px);min-height:60px}
-.logo{width:38px;height:38px;flex:none}
+.logo{height:46px;width:auto;flex:none;display:block}
 .bar-t{display:grid;line-height:1.2;flex:1}
 .bar-t b{font-size:19px}
-.bar-t small{font-size:12.5px;color:#9fb0b8}
+.bar-t small{font-size:12.5px;color:#8a5a52}
 .toptabs{display:none;gap:4px}
-.toptabs a{color:#c8d3d8;text-decoration:none;padding:9px 16px;border-radius:10px;font-weight:500}
-.toptabs a[aria-current=page]{background:#ffffff18;color:#fff}
+.toptabs a{color:#7a3a3f;text-decoration:none;padding:9px 16px;border-radius:10px;font-weight:500}
+.toptabs a[aria-current=page]{background:#8e1b2c14;color:var(--wine)}
 
 /* ---------- bottom tab bar ---------- */
 .tabbar{position:fixed;inset:auto 0 0 0;z-index:10;display:grid;grid-template-columns:repeat(3,1fr);background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -2px 12px rgb(0 0 0/.05)}

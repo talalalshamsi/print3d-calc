@@ -1,8 +1,8 @@
 "use strict";
 {
-const APP_VERSION="7.3";
+const APP_VERSION="7.4";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
-const CREDIT="حاسبة 3D مجانية من ترف";
+const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
 const MAT_DEF=[["PLA",1.24,85],["PETG",1.27,95],["ABS",1.04,90],["ASA",1.07,110],["TPU",1.21,140],["Nylon",1.14,180],["PLA+",1.24,95],["Resin",1.10,160]];
 const COLS=["var(--acc)","var(--teal)","var(--ylw)","#8a949a","var(--blu)","var(--pur)","var(--red)"];
@@ -516,7 +516,7 @@ $("copy").onclick=()=>copyText(quoteText(draftJob()));
 
 /* ============ share the app ============ */
 async function shareApp(){
-  const data={title:"حاسبة الطباعة الثلاثية",text:"حاسبة مجانية لتكلفة وسعر بيع الطباعة الثلاثية الأبعاد، تشتغل على الجوال وبدون نت:",url:APP_URL};
+  const data={title:"INCIRA · حاسبة الطباعة الثلاثية",text:"حاسبة مجانية لتكلفة وسعر بيع الطباعة الثلاثية الأبعاد، تشتغل على الجوال وبدون نت:",url:APP_URL};
   try{if(navigator.share){await navigator.share(data);return}}catch(e){if(e&&e.name==="AbortError")return}
   copyText(data.text+"\n"+APP_URL);
 }
