@@ -1,0 +1,33 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+  function validHead() {
+   return request.resource.data.keys().hasOnly(['revision','schema','updatedAt'])
+    && request.resource.data.revision is int
+    && request.resource.data.revision > 0
+    && request.resource.data.schema == 1
+    && request.resource.data.updatedAt == request.time;
+  }
+  match /inciraUsers/{uid} {
+   allow read: if owner(uid);
+   allow create: if owner(uid) && validHead() && request.resource.data.revision == 1;
+   allow update: if owner(uid) && validHead()
+     && request.resource.data.revision == resource.data.revision + 1;
+   allow delete: if false;
+   match /sections/{section} {
+    allow read: if owner(uid);
+    allow create, update: if owner(uid)
+      && section in ['settings','materials','printers','spools','jobs','log','shop','products','expenses','invoices','logo']
+      && request.resource.data.keys().hasOnly(['revision','json'])
+      && request.resource.data.keys().hasAll(['revision','json'])
+      && request.resource.data.revision is int
+      && (request.resource.data.json == null || request.resource.data.json is string)
+      && request.resource.data.revision == getAfter(/databases/$(database)/documents/inciraUsers/$(uid)).data.revision
+      && (!exists(/databases/$(database)/documents/inciraUsers/$(uid))
+          || request.resource.data.revision == get(/databases/$(database)/documents/inciraUsers/$(uid)).data.revision + 1);
+    allow delete: if false;
+   }
+  }
+ }
+}
