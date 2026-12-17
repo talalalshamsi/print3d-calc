@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.5.4";
+const APP_VERSION="7.5.5";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -392,7 +392,7 @@ async function useModelFile(p,f){
   catch(e){toast("ما قدرت أحمّل قارئ الملفات. افتح التطبيق مرة وهو متصل بالنت");return}
   let r;
   try{r=await self.Model3D.read(f)}
-  catch(e){const m=String(e&&e.message);toast(m==="type"?"ارفع ملف STL أو 3MF أو G-code":m==="nodata"?"الملف ما فيه وزن ولا وقت من السلايسر":m==="empty"||m==="nomodel"?"ما لقيت مجسم داخل الملف":"ما قدرت أقرأ الملف");return}
+  catch(e){const m=String(e&&e.message);toast(m==="type"?"ارفع ملف STL أو 3MF أو G-code":m==="nodata"?"الملف ما فيه وزن ولا وقت من السلايسر":m==="ambiguousplates"?"الملف فيه لوحات غير واضحة أو مكررة. صدّرها من السلايسر بأسماء لوحات محددة.":m==="incompleteplates"?"بيانات الوزن أو الوقت لبعض اللوحات ناقصة أو غير متوافقة. صدّر الملف المقطّع مع معلومات جميع اللوحات.":m==="empty"||m==="nomodel"?"ما لقيت مجسم داخل الملف":"ما قدرت أقرأ الملف");return}
   if(!draft.parts.includes(p))return;
   if(!p.name.trim())p.name=f.name.replace(/(\.gcode)?\.[^.]+$/i,"").slice(0,60);
   let note="";
