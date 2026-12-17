@@ -1,0 +1,35 @@
+name: INCIRA Quality Check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: incira-quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Syntax, assets and regression tests
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout reviewed repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify Node.js runtime
+        run: node --version
+      - name: Check application JavaScript syntax
+        run: |
+          node --check app.js
+          node --check model3d.js
+          node --check order.js
+          node --check sw.js
+      - name: Run all repository tests
+        run: node --test tests/*.test.cjs
