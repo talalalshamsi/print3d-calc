@@ -1646,7 +1646,10 @@ function inspectBackup(d){
   if(owns("logo")&&typeof d.logo!=="string")fail("شعار النسخة غير صالح");
   if(owns("mats")&&(!d.mats.length||!d.mats.every(m=>typeof m.n==="string"&&m.n.trim()&&Number.isFinite(+m.p)&&+m.p>=0&&Number.isFinite(+m.d)&&+m.d>0)))fail("بيانات المواد غير صالحة");
   if(owns("printers")&&(!d.printers.length||!d.printers.every(p=>p.id&&typeof p.name==="string")))fail("بيانات الطابعات غير صالحة");
-  if(owns("spools")&&!d.spools.every(s=>s.id&&typeof s.mat==="string"))fail("بيانات البكرات غير صالحة");
+  if(owns("spools"))for(const [i,s] of d.spools.entries()){
+    if(!s.id)fail("بيانات البكرات غير صالحة: معرّف البكرة رقم "+(i+1)+" مفقود");
+    if(typeof s.mat!=="string"||!s.mat.trim())fail("بيانات البكرات غير صالحة: مادة البكرة رقم "+(i+1)+" مفقودة");
+  }
   if(owns("jobs")&&!d.jobs.every(j=>j.id&&record(j.R)))fail("بيانات الطلبات غير صالحة");
   if(owns("invs")&&!d.invs.every(x=>x.id&&x.no&&(x.kind==="inv"||x.kind==="rcp")))fail("بيانات المستندات غير صالحة");
   const replaces=[],merges=[];
