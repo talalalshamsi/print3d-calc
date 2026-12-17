@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.5.5";
+const APP_VERSION="7.5.6";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -324,6 +324,7 @@ function shopAuto(){
 /* ============ sheet (bottom dialog) ============ */
 let sheetClose=null;
 function sheet(title,html,mount){
+  if(!$("sheet").hidden)closeSheet();
   $("sheetTitle").textContent=title;$("sheetBody").innerHTML=html;$("sheet").hidden=false;
   sheetClose=null;if(mount)sheetClose=mount($("sheetBody"))||null;
   const f=$("sheetBody").querySelector("input,select");if(f&&matchMedia("(min-width:900px)").matches)f.focus();
@@ -640,9 +641,46 @@ function saveJob(){
   const q=quoteState(), {R,existing:ex,preserved}=q;
   if(!(R.w>0)&&!(R.h>0)){toast("اكتب وزن ووقت القطعة أول");return}
   if(ex&&!preserved&&hasPriceChange(ex.R,R)){
-    const message=`تغيير التسعير:\nالسعر السابق: ${quoteMoney(ex.R,ex.R.total)}\nالسعر الجديد: ${quoteMoney(R,R.total)}\nالتكلفة السابقة: ${quoteMoney(ex.R,ex.R.totalCost)}\nالتكلفة الجديدة: ${quoteMoney(R,R.totalCost)}\nهل تعتمد إعادة التسعير؟`;
-    if(!window.confirm(message))return;
+    // An in-app dialog works even when native browser dialogs are unavailable/suppressed.
+    // Consent is bound to this exact order, draft and recalculated result, never transferable.
+    const fingerprint=JSON.stringify([draft,ex,strip(R)]);
+    let active=true;
+    sheet("اعتماد تغيير التسعير",`
+      <p class="note">السعر المحفوظ لن يتغير إلا بعد موافقتك على القيم الجديدة.</p>
+      <p class="note">السعر السابق: <b class="num">${esc(quoteMoney(ex.R,ex.R.total))}</b><br>السعر الجديد: <b class="num">${esc(quoteMoney(R,R.total))}</b></p>
+      <p class="note">التكلفة السابقة: <b class="num">${esc(quoteMoney(ex.R,ex.R.totalCost))}</b><br>التكلفة الجديدة: <b class="num">${esc(quoteMoney(R,R.totalCost))}</b></p>
+      <div class="btnrow"><button type="button" class="btn2" data-o="cancel">إلغاء</button><button type="button" class="btn2 pri2" data-o="confirm">اعتماد السعر وحفظ التعديل</button></div>`,body=>{
+        const cancel=body.querySelector('[data-o="cancel"]'), confirm=body.querySelector('[data-o="confirm"]');
+        const modal=$("sheet"), close=$("sheetX"), focusables=[close,cancel,confirm];
+        const trap=e=>{
+          if(e.key!=="Tab")return;
+          const i=focusables.indexOf(document.activeElement);
+          if(i<0||(!e.shiftKey&&i===focusables.length-1)||(e.shiftKey&&i===0)){
+            e.preventDefault();focusables[e.shiftKey?focusables.length-1:0].focus();
+          }
+        };
+        modal.addEventListener("keydown",trap);
+        cancel.focus();
+        cancel.onclick=()=>{if(active)closeSheet()};
+        confirm.onclick=()=>{
+          if(!active)return;
+          confirm.disabled=true;
+          const latest=quoteState();
+          const stillSame=!storageBlocked&&latest.existing&&!latest.preserved&&
+            JSON.stringify([draft,latest.existing,strip(latest.R)])===fingerprint;
+          closeSheet();
+          if(!stillSame){if(!storageBlocked)toast("تغيّر الطلب أو التسعير — راجع القيم واعتمدها من جديد.");return}
+          commitJob(latest);
+        };
+        return ()=>{active=false;modal.removeEventListener("keydown",trap);if(!storageBlocked)$("save").focus()};
+      });
+    return;
   }
+  commitJob(q);
+}
+function commitJob(q){
+  if(storageBlocked)return;
+  const {R,existing:ex,preserved}=q;
   const name=draft.name.trim()||`طلب ${jobs.length+1}`;
   const before=clone({jobs,spools,log,draft});
   const stockChanged=!!(ex&&ex.used&&(!stockSignature(ex.d)||stockSignature(ex.d)!==stockSignature(draft)));
@@ -1059,7 +1097,7 @@ $("shopAuto").addEventListener("click",e=>{const b=e.target.closest("button[data
 $("shopForm").addEventListener("submit",e=>{e.preventDefault();const t=$("shopInput").value.trim();if(!t)return;shop.push({id:uid(),text:t,done:false});$("shopInput").value="";writeLS(K.shop,shop);renderStock()});
 $("shopManual").addEventListener("change",e=>{const li=e.target.closest("li");const s=shop.find(x=>x.id===li.dataset.sid);if(s){s.done=e.target.checked;writeLS(K.shop,shop);renderBadges()}});
 $("shopManual").addEventListener("click",e=>{const b=e.target.closest("button[data-act=rmShop]");if(!b)return;const i=shop.findIndex(x=>x.id===b.closest("li").dataset.sid);if(i<0)return;const s=shop[i];shop.splice(i,1);writeLS(K.shop,shop);renderStock();toast("انحذف","تراجع",()=>{shop.splice(i,0,s);writeLS(K.shop,shop);renderStock()})});
-$("shopWa").onclick=()=>{
+$("shopListWa").onclick=()=>{
   const auto=shopAuto(), man=shop.filter(s=>!s.done);
   if(!auto.length&&!man.length){toast("القائمة فاضية");return}
   const lines=["🛒 قائمة المشتريات",...auto.map(a=>`• ${a.mat} — ${a.n} بكرة 1kg`),...man.map(s=>`• ${s.text}`)];
@@ -1895,7 +1933,14 @@ $("impFile").addEventListener("change",async e=>{
     apply.onclick=()=>{
       apply.disabled=true;
       try{const added=applyImportedBackup(d);closeSheet();toast(`تم الاستيراد · ${added} طلب جديد`)}
-      catch(err){apply.disabled=false;toast(err.message||"تعذر استعادة النسخة")}
+      catch(err){
+        closeSheet();
+        // A successfully rolled-back quota failure is recoverable; do not block
+        // normal UI or claim data safety when rollback itself failed.
+        if(storageBlocked)return; // blockStorage already displays the rescue overlay.
+        const quota=err?.name==="QuotaExceededError"||err?.name==="NS_ERROR_DOM_QUOTA_REACHED"||err?.code===22||err?.code===1014;
+        toast(quota?"مساحة التخزين ممتلئة — لم تتغير بياناتك السابقة. وفّر مساحة ثم أعد المحاولة.":"تعذرت استعادة النسخة — لم تتغير بياناتك السابقة. راجع الملف ثم أعد المحاولة.");
+      }
     };
   });
 });
