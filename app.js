@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.5.2";
+const APP_VERSION="7.5.3";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -192,6 +192,43 @@ function compute(d=draft,raw=false){
   const matsUsed=[...new Set(items.map(i=>i.mat))].join("، ");
   return {total,totalCost:cost,w:grams,h:hours,q,cur:S.cur,mat:matsUsed,items,parts,printer:pr.name,pid:pr.id,kwh:num(pr.watt)/1000*hours,adj,rush};
 }
+
+/* BEGIN ORDER PRICE SAFETY */
+// Compare calculation inputs, not contact details, payments, current settings or clock.
+function pricingSignature(d){
+  if(!d||!Array.isArray(d.parts))return null;
+  const printer=printers.find(p=>p.id===d.printer)||printers[0];
+  return JSON.stringify([printer?.id||"",num(d.labMin),num(d.extra),num(d.margin),num(d.disc),!!d.custom,!!d.noRush,String(d.due||""),
+    d.parts.map(p=>[num(p.mat),num(p.w),num(p.h),Math.max(1,Math.round(num(p.qty,1))||1)])]);
+}
+function stockSignature(d){
+  if(!d||!Array.isArray(d.parts))return null;
+  return JSON.stringify(d.parts.map(p=>[num(p.mat),String(p.spool||""),num(p.w),Math.max(1,num(p.qty,1))]));
+}
+function storedResult(R,d){
+  const result=clone(R);
+  if(Array.isArray(result.items)&&result.items.length===d.parts.length)
+    result.items=result.items.map((item,i)=>({...item,name:String(d.parts[i].name||"").trim()}));
+  return result;
+}
+function quoteState(d=draft){
+  const existing=d.editId&&jobs.find(j=>j.id===d.editId);
+  const oldSig=existing&&pricingSignature(existing.d);
+  const same=!!oldSig&&oldSig===pricingSignature(d);
+  if(!existing||!same||d.reprice)return {R:compute(d),existing,preserved:false,same};
+  const R=storedResult(existing.R,d);
+  // Use historical cost breakdown where available; never silently substitute current costs.
+  R.parts=Array.isArray(R.bd)&&R.bd.length?R.bd:[["التكلفة المحفوظة",num(R.totalCost)]];
+  R.adj=Array.isArray(R.adj)?R.adj:[];
+  R.rush=false; // Existing price remains frozen as time passes.
+  return {R,existing,preserved:true,same};
+}
+function quoteMoney(R,value){return fmt(value,2)+" "+(R.cur||S.cur)}
+function hasPriceChange(old,R){
+  return old.cur!==R.cur||Math.abs(num(old.total)-num(R.total))>0.005||
+    Math.abs(num(old.totalCost)-num(R.totalCost))>0.005;
+}
+/* END ORDER PRICE SAFETY */
 
 /* ============ filament need vs stock ============ */
 const failBuf=()=>1+Math.min(num(S.fail),90)/100;
@@ -456,9 +493,10 @@ $("jobName").addEventListener("change",()=>{ // returning customer: bring back t
 $("customOn").addEventListener("change",()=>{draft.custom=$("customOn").checked;saveDraft();recalc()});
 $("rushOn").addEventListener("change",()=>{draft.noRush=!$("rushOn").checked;saveDraft();recalc()});
 $("mChips").addEventListener("click",e=>{const b=e.target.closest("button[data-m]");if(!b)return;$("margin").value=b.dataset.m;draft.margin=b.dataset.m;saveDraft();recalc()});
-$("payChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const t=compute().total,v=+b.dataset.p;draft.paid=v?String(+(t*v/100).toFixed(2)):"";$("paid").value=draft.paid;saveDraft();recalc()});
+$("payChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const t=quoteState().R.total,v=+b.dataset.p;draft.paid=v?String(+(t*v/100).toFixed(2)):"";$("paid").value=draft.paid;saveDraft();recalc()});
 function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
 $("newOrder").onclick=startNewOrder;
+$("reprice").onclick=()=>{const q=quoteState();if(!q.existing||!q.same)return;draft.reprice=!draft.reprice;saveDraft();recalc()};
 const hasContent=d=>!!(d&&(d.name.trim()||d.parts.some(p=>num(p.w)>0||num(p.h)>0)));
 
 function recalc(){
@@ -466,9 +504,12 @@ function recalc(){
   document.querySelectorAll(".cur").forEach(e=>e.textContent=cur);
   document.querySelectorAll(".cur-k").forEach(e=>e.textContent=cur+"/ك.و.س");
   document.querySelectorAll(".cur-h").forEach(e=>e.textContent=cur+"/ساعة");
-  const R=compute();
-  $("price").textContent=money(R.total);
-  $("priceSub").textContent=R.q>1?`${R.q} قطع · متوسط القطعة ${money(R.total/R.q)}`:"";
+  const q=quoteState(), R=q.R;
+  $("price").textContent=quoteMoney(R,R.total);
+  const pricingNote=q.preserved?"السعر المحفوظ — لا يتغير بتعديل بيانات العميل":q.existing?`السعر السابق ${quoteMoney(q.existing.R,q.existing.R.total)} — راجع التعديل قبل الحفظ`:"";
+  $("priceSub").textContent=[R.q>1?`${R.q} قطع · متوسط القطعة ${quoteMoney(R,R.total/R.q)}`:"",pricingNote].filter(Boolean).join(" · ");
+  $("reprice").hidden=!q.existing||!q.same;
+  $("reprice").textContent=draft.reprice?"الرجوع للسعر المحفوظ":"إعادة حساب السعر الحالي";
   $("cost").textContent=fmt(R.totalCost,2);
   $("profit").textContent=fmt(R.total-R.totalCost,2);
   $("pm").textContent=R.total>0?`(${Math.round((R.total-R.totalCost)/R.total*100)}%)`:"";
@@ -480,7 +521,7 @@ function recalc(){
   $("rushBox").hidden=!R.rush;
   if(R.rush){$("rushOn").checked=!draft.noRush;$("rushTxt").textContent=`التسليم قريب: أضف رسوم استعجال ${fmt(num(S.rushPct),0)}%`}
   $("wt").textContent=`${fmt(R.w,0)}g · ${hm(R.h)}`;
-  $("cost2").textContent=money(R.totalCost);
+  $("cost2").textContent=quoteMoney(R,R.totalCost);
   $("marginV").textContent=$("margin").value+"%";
   document.querySelectorAll("#mChips button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.m===String($("margin").value)));
   $("bar").innerHTML=R.parts.map((p,i)=>R.totalCost>0&&p[1]>0?`<i style="width:${p[1]/R.totalCost*100}%;background:${COLS[i]}"></i>`:"").join("");
@@ -488,7 +529,8 @@ function recalc(){
   renderNeed();
   $("partsSum").textContent=draft.parts.length>1?`${draft.parts.length} أنواع · ${R.q} قطعة`:"";
   const paid=num(draft.paid), rest=R.total-paid;
-  $("payState").innerHTML=paid<=0?`<span class="due ok">ما دفع شي</span>`:rest>0.005?`<span class="due soon">باقي <b class="num">${esc(money(rest))}</b></span>`:`<span class="due paid">مدفوع بالكامل ✓</span>`;
+  const paidCur=$("paid").parentElement?.querySelector(".cur");if(paidCur)paidCur.textContent=R.cur||S.cur;
+  $("payState").innerHTML=paid<=0?`<span class="due ok">ما دفع شي</span>`:rest>0.005?`<span class="due soon">باقي <b class="num">${esc(quoteMoney(R,rest))}</b></span>`:`<span class="due paid">مدفوع بالكامل ✓</span>`;
   const pct=R.total>0?Math.round(paid/R.total*100):0;
   document.querySelectorAll("#payChips button").forEach(b=>b.setAttribute("aria-pressed",paid>0||b.dataset.p==="0"?String(+b.dataset.p===pct):"false"));
 }
@@ -507,7 +549,7 @@ function quoteText(j){
   lines.push("",`— ${CREDIT}: ${APP_URL}`);
   return lines.join("\n");
 }
-const draftJob=()=>({name:draft.name.trim(),phone:draft.phone,due:draft.due,paid:draft.paid,date:today(),R:compute()});
+const draftJob=()=>({name:draft.name.trim(),phone:draft.phone,due:draft.due,paid:draft.paid,date:today(),R:quoteState().R});
 function waNumber(ph){
   let d=String(ph||"").replace(/\D/g,"");
   if(d.startsWith("00"))d=d.slice(2);
@@ -594,22 +636,27 @@ const pphOf=R=>R.h>0?(R.total-R.totalCost)/R.h:0;
 const restOf=j=>Math.max(0,j.R.total-num(j.paid));
 function saveJob(){
   if(storageBlocked)return;
-  const R=compute();
+  const q=quoteState(), {R,existing:ex,preserved}=q;
   if(!(R.w>0)&&!(R.h>0)){toast("اكتب وزن ووقت القطعة أول");return}
-  const ex=draft.editId&&jobs.find(j=>j.id===draft.editId);
+  if(ex&&!preserved&&hasPriceChange(ex.R,R)){
+    const message=`تغيير التسعير:\nالسعر السابق: ${quoteMoney(ex.R,ex.R.total)}\nالسعر الجديد: ${quoteMoney(R,R.total)}\nالتكلفة السابقة: ${quoteMoney(ex.R,ex.R.totalCost)}\nالتكلفة الجديدة: ${quoteMoney(R,R.totalCost)}\nهل تعتمد إعادة التسعير؟`;
+    if(!window.confirm(message))return;
+  }
   const name=draft.name.trim()||`طلب ${jobs.length+1}`;
   const before=clone({jobs,spools,log,draft});
+  const stockChanged=!!(ex&&ex.used&&(!stockSignature(ex.d)||stockSignature(ex.d)!==stockSignature(draft)));
   try{
+    delete draft.reprice;
     if(ex){
-      const wasUsed=ex.used; if(wasUsed)restoreStock(ex,true);
-      Object.assign(ex,{name,phone:draft.phone,due:draft.due,paid:num(draft.paid),d:clone(draft),R:strip(R)});
-      if(wasUsed)useStock(ex,true);
+      if(stockChanged)restoreStock(ex,true);
+      Object.assign(ex,{name,phone:draft.phone,due:draft.due,paid:num(draft.paid),d:clone(draft),R:preserved?storedResult(ex.R,draft):strip(R)});
+      if(stockChanged)useStock(ex,true);
     }else{
       const id=uid();draft.editId=id;
       jobs.unshift({id,name,phone:draft.phone,due:draft.due,date:today(),st:"new",paid:num(draft.paid),d:clone(draft),R:strip(R)});
     }
     const entries=[[K.jobs,jobs],[K.draft,draft]];
-    if(ex&&ex.used)entries.push([K.spl,spools],[K.log,log]);
+    if(stockChanged)entries.push([K.spl,spools],[K.log,log]);
     persistEntries(entries);
   }catch(e){
     ({jobs,spools,log,draft}=before);
@@ -618,7 +665,7 @@ function saveJob(){
   }
   if(ex)toast("انحفظ التعديل ✓");
   else toast("انحفظ الطلب ✓","عرض الطلبات",()=>{location.hash="orders"});
-  fillTop();refreshAll();
+  fillTop();recalc();refreshAll();
 }
 function dueChip(j){
   if(!j.due||j.st==="done")return "";
@@ -866,7 +913,7 @@ function restoreStock(j,silent){
 function jobAction(j,act){
   if(act==="next"&&NEXT[j.st])setStatus(j,NEXT[j.st][0]);
   if(act==="paid"){const prev=j.paid;j.paid=j.R.total;saveJobs();refreshAll();toast("تمام، الطلب مدفوع بالكامل","تراجع",()=>{j.paid=prev;saveJobs();refreshAll()})}
-  if(act==="open"){draft=clone(j.d);draft.editId=j.id;draft.paid=String(num(j.paid)||"");if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;saveDraft();fillTop();renderParts();recalc();location.hash="calc";toast("انفتح الطلب للتعديل")}
+  if(act==="open"){draft=clone(j.d);delete draft.reprice;draft.editId=j.id;draft.paid=String(num(j.paid)||"");if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;saveDraft();fillTop();renderParts();recalc();location.hash="calc";toast("انفتح الطلب للتعديل")}
   if(act==="wa")openWA(j);
   if(act==="img")shareImage(j);
   if(act==="inv")invSheet(j);
@@ -1257,7 +1304,7 @@ $("corpBtn").onclick=async()=>{if(!prods.length){toast("احفظ منتجاتك 
 /* social content: "how much does it really cost to print X?" */
 async function contentBlob(){
   try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"عرض")))}catch(e){}
-  const R=compute(), item=((draft.parts.find(p=>p.name.trim())||{}).name||draft.name.trim()||"قطعة").replace(/«.*?»/g,"").trim();
+  const R=quoteState().R, item=((draft.parts.find(p=>p.name.trim())||{}).name||draft.name.trim()||"قطعة").replace(/«.*?»/g,"").trim();
   const nParts=R.parts.filter(p=>p[1]>0.005).length;
   const W=1080,H=Math.max(1350,420+nParts*104+20+150+260),F='"Plex Ar", system-ui, sans-serif',P=80;
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");x.direction="rtl";
@@ -1280,7 +1327,7 @@ async function contentBlob(){
   x.fillStyle="#6f7f87";x.font=`400 22px ${F}`;x.fillText("انحسبت بـ "+CREDIT+" — tarafdesign9",W/2,H-50);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
-$("content").onclick=async()=>{if(!(compute().w>0)){toast("احسب قطعة أول");return}try{shareBlob(await contentBlob(),`content-${today()}.png`)}catch(e){toast("ما قدرت أسوي الصورة")}};
+$("content").onclick=async()=>{if(!(quoteState().R.w>0)){toast("احسب قطعة أول");return}try{shareBlob(await contentBlob(),`content-${today()}.png`)}catch(e){toast("ما قدرت أسوي الصورة")}};
 
 /* ============ home ============ */
 function renderHome(){
@@ -1288,7 +1335,7 @@ function renderHome(){
   $("homeDate").textContent=now.toLocaleDateString("ar-AE-u-nu-latn",{weekday:"long",day:"numeric",month:"long"});
   $("homeHello").textContent=(h<12?"صباح الخير":"مساء الخير")+(S.shopName?" · "+S.shopName:"")+" 👋";
   const rb=$("resumeBtn");
-  if(hasContent(draft)){const R=compute();rb.hidden=false;rb.innerHTML=`<small>${draft.editId?"كمّل تعديل":"كمّل الطلب"}</small><b>${esc(draft.name.trim()||"طلب بدون اسم")}</b><span class="num">${esc(money(R.total))}</span>`}else rb.hidden=true;
+  if(hasContent(draft)){const R=quoteState().R;rb.hidden=false;rb.innerHTML=`<small>${draft.editId?"كمّل تعديل":"كمّل الطلب"}</small><b>${esc(draft.name.trim()||"طلب بدون اسم")}</b><span class="num">${esc(quoteMoney(R,R.total))}</span>`}else rb.hidden=true;
   // onboarding
   const steps=[[!!S.shopName,"اكتب اسم محلك وحط شعارك","#settings"],[spools.length>0,"سجّل البكرات اللي عندك","#stock"],[jobs.length>0,"احسب أول طلب واحفظه","#calc"]];
   $("onboard").hidden=steps.every(s=>s[0]);
