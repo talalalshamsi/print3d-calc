@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.5.8";
+const APP_VERSION="7.5.9";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -1147,8 +1147,51 @@ $("shopListWa").onclick=()=>{
 /* ============ QR labels + scanner ============ */
 const libs={};
 function loadScript(src){return libs[src]||(libs[src]=new Promise((ok,no)=>{const s=document.createElement("script");s.src=src;s.onload=ok;s.onerror=()=>{delete libs[src];no(new Error("load"))};document.head.append(s)}))}
-const spoolCode=s=>APP_URL+"#s-"+s.id;
-const codeToSpool=t=>{const m=String(t||"").match(/#s-([a-z0-9]+)/i);return m?spools.find(s=>s.id===m[1])||{missing:true}:null};
+function portableSpool(s){
+  return {v:1,id:s.id,mat:s.mat,color:s.color||"",left:num(s.left),size:num(s.size,1000)||1000,empty:num(s.empty,250),price:num(s.price),bought:s.bought||""};
+}
+const spoolCode=s=>APP_URL+"#sp-"+b64enc(JSON.stringify(portableSpool(s)));
+function validPortableSpool(raw){
+  if(!raw||raw.v!==1||!String(raw.id||"").match(/^[a-z0-9]{4,40}$/i)||typeof raw.mat!=="string"||!raw.mat.trim())return null;
+  const size=Math.min(100000,Math.max(1,num(raw.size,1000))),left=Math.min(size,Math.max(0,num(raw.left)));
+  return {id:String(raw.id),mat:raw.mat.trim().slice(0,40),color:String(raw.color||"").trim().slice(0,60),left,size,empty:Math.min(10000,num(raw.empty,250)),price:Math.min(1000000,num(raw.price)),bought:/^\d{4}-\d{2}-\d{2}$/.test(raw.bought||"")?raw.bought:""};
+}
+function codeToSpool(t,{allowBareHash=false}={}){
+  const text=String(t||"");let hash="";
+  if(text.startsWith("#")){if(!allowBareHash)return null;hash=text}
+  else try{
+    const candidate=new URL(text),official=new URL(APP_URL);
+    if(candidate.origin!==official.origin||candidate.pathname.replace(/\/+$/,"")!==official.pathname.replace(/\/+$/,"")||candidate.search)return null;
+    hash=candidate.hash;
+  }catch(e){return null}
+  const portable=hash.match(/^#sp-([A-Za-z0-9_-]+)$/);
+  if(portable)try{
+    const data=validPortableSpool(JSON.parse(b64dec(portable[1])));if(!data)return null;
+    return spools.find(s=>s.id===data.id)||{missing:true,portable:data};
+  }catch(e){return null}
+  const legacy=hash.match(/^#s-([a-z0-9]+)$/i);
+  return legacy?spools.find(s=>s.id===legacy[1])||{missing:true}:null;
+}
+function resolveSpoolCode(result,onReady){
+  if(!result?.missing){if(result)onReady(result);return}
+  if(!result.portable){toast("هذا ملصق قديم؛ سجّل البكرة مرة واحدة ثم اطبع ملصقاً جديداً");return}
+  const incoming=result.portable,known=mats.some(m=>m.n===incoming.mat)?incoming.mat:mats[0].n;
+  sheet("تسجيل بكرة من QR",`<p class="note">تأكد من المادة والوزن الحالي قبل الحفظ؛ الملصق قد يكون مطبوعاً من فترة.</p><div class="grid">
+    <div><label>المادة</label><div class="in">${matSelect("mat",known)}</div></div>
+    <div><label>اللون</label><div class="in"><input name="color" type="text" value="${esc(incoming.color)}"></div></div>
+    <div class="full"><label>الوزن المتبقي الآن</label><div class="in"><input name="left" type="number" inputmode="decimal" min="0" max="${esc(incoming.size)}" step="any" value="${esc(incoming.left)}"><span>غرام</span></div></div>
+    </div><button type="button" class="btn2 pri2 full" data-o="ok">تأكيد وتسجيل البكرة</button>`,body=>{
+    body.querySelector('[data-o="ok"]').onclick=()=>{
+      const mat=body.querySelector('[name="mat"]').value,color=body.querySelector('[name="color"]').value.trim().slice(0,60),left=Math.min(incoming.size,num(body.querySelector('[name="left"]').value));
+      const existing=spools.find(x=>x.id===incoming.id);if(existing){closeSheet();onReady(existing);return}
+      const s={...incoming,mat,color,left},beforeSpools=clone(spools),beforeLog=clone(log);
+      try{
+        spools.push(s);addLog({type:"buy",mat:s.mat,spool:s.id,g:-s.left,note:`استيراد من ملصق QR${s.color?" · "+s.color:""}`});saveStock();
+      }catch(e){spools=beforeSpools;log=beforeLog;if(!storageBlocked)toast("تعذر تسجيل البكرة — لم تتغير بياناتك");return}
+      closeSheet();refreshAll();renderParts();toast(`تسجلت بكرة ${s.mat}${s.color?" · "+s.color:""} ✓`);onReady(s);
+    };
+  });
+}
 async function drawLabel(x,s,ox,oy,W,H){
   await loadScript("qrcode.min.js");
   const F='"Plex Ar", system-ui, sans-serif';
@@ -1219,7 +1262,7 @@ function scanSheet(onSpool){
   sheet("مسح QR البكرة",`<div class="scan"><video playsinline muted></video><i></i></div><p class="note center" data-o="msg">وجّه الكاميرا على ملصق البكرة</p>`,body=>{
     const v=body.querySelector("video"),msg=body.querySelector('[data-o="msg"]');let stream=null,alive=true,det=null;
     const cv=document.createElement("canvas"),cx=cv.getContext("2d",{willReadFrequently:true});
-    const done=s=>{alive=false;closeSheet();if(s.missing){toast("هالبكرة مو مسجلة في هالجهاز");return}if(onSpool)onSpool(s);else spoolSheet(s)};
+    const done=result=>{alive=false;closeSheet();resolveSpoolCode(result,s=>{if(onSpool)onSpool(s);else spoolSheet(s)})};
     const tick=async()=>{
       if(!alive)return;
       try{
@@ -2067,7 +2110,7 @@ $("reset").onclick=()=>{
 function route(){
   if(storageBlocked)return;
   let v=location.hash.slice(1);
-  if(/^s-/.test(v)){const s=codeToSpool("#"+v);history.replaceState(null,"","#stock");route();if(s){if(s.missing)toast("هالبكرة مو مسجلة في هالجهاز");else spoolSheet(s)}return}
+  if(/^s(p)?-/.test(v)){const s=codeToSpool("#"+v,{allowBareHash:true});history.replaceState(null,"","#stock");route();if(s)resolveSpoolCode(s,spoolSheet);return}
   if(!TITLES[v])v="home";
   for(const k in TITLES)$("v-"+k).hidden=k!==v;
   document.querySelectorAll("[data-v]").forEach(a=>{if(a.dataset.v===v)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
