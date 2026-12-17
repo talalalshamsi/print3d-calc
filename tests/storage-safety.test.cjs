@@ -13,9 +13,14 @@ const keys=["old","set","mats","prn","spl","logo","draft","jobs","log","shop","p
 const K=Object.fromEntries(keys.map(x=>[x,x]));
 function setup(){
   const data=new Map(),events=[];
+  const document={activeElement:null},button=()=>({focus(){},disabled:false}),cancel=button(),confirm=button(),modal={addEventListener(){},removeEventListener(){}};
+  let closeCallback=null;
+  const controls={sheet:modal,sheetX:button(),save:button()};
+  const closeSheet=()=>{const end=closeCallback;closeCallback=null;if(end)end()};
+  const sheet=(title,html,mount)=>{closeCallback=mount({querySelector:sel=>sel.includes("cancel")?cancel:confirm});confirm.onclick()};
   const storage={fail:new Set(),getItem:k=>data.has(k)?data.get(k):null,setItem(k,v){if(this.fail.has(k)){this.fail.delete(k);throw Error("QuotaExceededError")}data.set(k,v)},removeItem:k=>data.delete(k)};
   const state={jobs:[{id:"old",name:"Original",R:{total:12}}],draft:{editId:"",name:"New",phone:"",paid:"",due:"",parts:[{}]},spools:[{id:"s",left:100}],log:[]};
-  const sandbox={...structuredClone(state),K,localStorage:storage,S:{},SET_DEF:{},mats:[{n:"PLA"}],printers:[{id:"p"}],logo:"",shop:[],prods:[],exps:[],invs:[],PRN_DEF:()=>[{id:"p"}],newDraft:()=>({parts:[{}],printer:"p"}),newPart:()=>({}),num:(v,f=0)=>Number(v)||f,clone:x=>JSON.parse(JSON.stringify(x)),uid:()=>"new",today:()=>"2026-12-17",compute:()=>({w:10,h:1,total:22}),fmt:String,window:{confirm:()=>true},strip:x=>x,toast:x=>events.push(x),fillTop(){},recalc(){},refreshAll(){},restoreStock(j){sandbox.spools[0].left+=10;j.used=false;sandbox.log.push("restore")},useStock(j){sandbox.spools[0].left-=20;j.used=true;sandbox.log.push("use")},blockStorage(x){events.push(x);vm.runInContext("storageBlocked=true",sandbox)}};
+  const sandbox={...structuredClone(state),K,localStorage:storage,S:{},SET_DEF:{},mats:[{n:"PLA"}],printers:[{id:"p"}],logo:"",shop:[],prods:[],exps:[],invs:[],PRN_DEF:()=>[{id:"p"}],newDraft:()=>({parts:[{}],printer:"p"}),newPart:()=>({}),num:(v,f=0)=>Number(v)||f,clone:x=>JSON.parse(JSON.stringify(x)),uid:()=>"new",today:()=>"2026-12-17",compute:()=>({w:10,h:1,total:22}),fmt:String,window:{confirm(){throw Error("native dialog must not be used")}},document,$:id=>controls[id],esc:String,sheet,closeSheet,strip:x=>x,toast:x=>events.push(x),fillTop(){},recalc(){},refreshAll(){},restoreStock(j){sandbox.spools[0].left+=10;j.used=false;sandbox.log.push("restore")},useStock(j){sandbox.spools[0].left-=20;j.used=true;sandbox.log.push("use")},blockStorage(x){events.push(x);vm.runInContext("storageBlocked=true",sandbox)}};
   vm.createContext(sandbox);
   vm.runInContext(read+"\n"+load+"\n"+transaction+"\n"+price+"\n"+save+"\nthis.blocked=()=>storageBlocked;",sandbox);
   for(const k of ["jobs","draft","spools","log"])storage.setItem(k==="spools"?"spl":k,JSON.stringify(state[k]));
