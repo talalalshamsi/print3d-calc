@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.4";
+const APP_VERSION="7.5";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -1630,10 +1630,68 @@ $("expCsv").onclick=()=>{
     .concat(jobs.map(j=>{const R=j.R;return [j.date,j.name,j.phone||"",STATUS[j.st],j.due||"",R.items.map(i=>`${i.name||"قطعة"} ${i.mat}×${i.q}`).join(" | "),R.q,R.w.toFixed(0),R.h.toFixed(2),R.totalCost.toFixed(2),R.total.toFixed(2),(R.total-R.totalCost).toFixed(2),num(j.paid).toFixed(2),restOf(j).toFixed(2),R.cur]}));
   deliver(`print3d-orders-${today()}.csv`,"text/csv","﻿"+rows.map(r=>r.map(q).join(",")).join("\r\n"));
 };
-$("impFile").addEventListener("change",async e=>{
-  const f=e.target.files&&e.target.files[0];e.target.value="";if(!f)return;
+
+/* BEGIN BACKUP SAFETY HELPERS */
+function inspectBackup(d){
+  const record=x=>!!x&&typeof x==="object"&&!Array.isArray(x);
+  const owns=k=>Object.prototype.hasOwnProperty.call(d,k);
+  const fail=msg=>{throw new Error(msg)};
+  if(!record(d)||d.app!=="print3d-calc")fail("اختر ملف نسخة احتياطية JSON صادر من INCIRA");
+  const v=d.v==null?1:Number(d.v);
+  if(!Number.isInteger(v)||v<1||v>6)fail("إصدار النسخة غير مدعوم في هذا الإصدار من التطبيق");
+  const arrays=["mats","printers","spools","log","shop","prods","exps","invs","jobs"];
+  if(![...arrays,"S","settings","logo"].some(owns))fail("ملف النسخة ما يحتوي بيانات قابلة للاستعادة");
+  for(const k of arrays)if(owns(k)&&(!Array.isArray(d[k])||!d[k].every(record)))fail("بيانات غير صالحة في قسم "+k);
+  for(const k of ["S","settings"])if(owns(k)&&!record(d[k]))fail("إعدادات النسخة غير صالحة");
+  if(owns("logo")&&typeof d.logo!=="string")fail("شعار النسخة غير صالح");
+  if(owns("mats")&&(!d.mats.length||!d.mats.every(m=>typeof m.n==="string"&&m.n.trim()&&Number.isFinite(+m.p)&&+m.p>=0&&Number.isFinite(+m.d)&&+m.d>0)))fail("بيانات المواد غير صالحة");
+  if(owns("printers")&&(!d.printers.length||!d.printers.every(p=>p.id&&typeof p.name==="string")))fail("بيانات الطابعات غير صالحة");
+  if(owns("spools"))for(const [i,s] of d.spools.entries()){
+    if(!s.id)fail("بيانات البكرات غير صالحة: معرّف البكرة رقم "+(i+1)+" مفقود");
+    if(typeof s.mat!=="string"||!s.mat.trim())fail("بيانات البكرات غير صالحة: مادة البكرة رقم "+(i+1)+" مفقودة");
+  }
+  if(owns("jobs")&&!d.jobs.every(j=>j.id&&record(j.R)))fail("بيانات الطلبات غير صالحة");
+  if(owns("invs")&&!d.invs.every(x=>x.id&&x.no&&(x.kind==="inv"||x.kind==="rcp")))fail("بيانات المستندات غير صالحة");
+  const replaces=[],merges=[];
+  if(v>=4&&owns("S")||v<4&&owns("settings"))replaces.push("الإعدادات");
+  if(v>=4&&owns("printers"))replaces.push("الطابعات");
+  if(v>=4&&owns("spools"))replaces.push("البكرات ("+d.spools.length+")");
+  if(v>=4&&typeof d.logo==="string"&&d.logo.startsWith("data:image/"))replaces.push("الشعار");
+  for(const [k,label] of [["mats","المواد"],["log","سجل المخزون"],["shop","قائمة المشتريات"],["prods","المنتجات"]])if(owns(k))replaces.push(label);
+  for(const [k,label] of [["jobs","الطلبات"],["exps","المصاريف"],["invs","الفواتير والسندات"]])if(owns(k))merges.push(label+" ("+d[k].length+")");
+  if(!replaces.length&&!merges.length)fail("ملف النسخة ما يحتوي أقسام قابلة للاستعادة");
+  return {version:v,replaces,merges};
+}
+// Prepare all serialized values before writing. If a write fails, restore keys changed so far.
+function commitBackupStorage(storage,entries){
+  const prepared=entries.map(([key,value])=>({key,previous:storage.getItem(key),next:JSON.stringify(value)}));
+  const changed=[];
+  function rollback(){
+    for(const x of changed)storage.removeItem(x.key);
+    for(const x of changed)if(x.previous!==null)storage.setItem(x.key,x.previous);
+  }
   try{
-    const d=JSON.parse(await f.text());if(!d||d.app!=="print3d-calc")throw 0;
+    for(const x of prepared){storage.setItem(x.key,x.next);changed.push(x)}
+  }catch(err){
+    try{rollback()}catch(rollbackError){throw new Error("تعذر الحفظ والتراجع؛ احتفظ بنسختك الاحتياطية ولا تعِد الاستيراد")}
+    throw err;
+  }
+  return rollback;
+}
+/* END BACKUP SAFETY HELPERS */
+function captureBackupState(){return {S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs}}
+function assignBackupState(state){({S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs}=state)}
+function persistImportedState(){
+  return commitBackupStorage(localStorage,[[K.set,S],[K.mats,mats],[K.prn,printers],[K.spl,spools],[K.logo,logo],[K.draft,draft],[K.jobs,jobs],[K.log,log],[K.shop,shop],[K.prod,prods],[K.exp,exps],[K.inv,invs]]);
+}
+function renderImportedState(){fillSettings();fillTop();renderParts();recalc();refreshAll()}
+function applyImportedBackup(d){
+  inspectBackup(d);
+  const before=captureBackupState();
+  let rollback=null;
+  try{
+    // Work on a clone so an error never mutates the previous in-memory records.
+    assignBackupState(clone(before));
     if(d.v>=4){
       if(d.S)S={...SET_DEF,...d.S};
       if(Array.isArray(d.printers)&&d.printers.length)printers=d.printers;
@@ -1649,9 +1707,43 @@ $("impFile").addEventListener("change",async e=>{
     let added=0;
     if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);jobs.push(j);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
     spools.forEach(s=>{if(s.empty==null)s.empty=num(S.emptyG,250)});
-    writeLS(K.logo,logo);saveAll();fillSettings();fillTop();renderParts();recalc();refreshAll();
-    toast(`تم الاستيراد · ${added} طلب جديد`);
-  }catch(err){toast("الملف غير صالح")}
+    if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;
+    rollback=persistImportedState();
+    renderImportedState();
+    return added;
+  }catch(err){
+    let rollbackFailed=false;
+    try{if(rollback)rollback()}catch(e){rollbackFailed=true}
+    assignBackupState(before);
+    try{renderImportedState()}catch(e){}
+    if(rollbackFailed)throw new Error("تعذر التراجع عن الحفظ؛ لا تعِد الاستيراد قبل مراجعة النسخة الاحتياطية");
+    throw err;
+  }
+}
+$("impFile").addEventListener("change",async e=>{
+  const f=e.target.files&&e.target.files[0];e.target.value="";if(!f)return;
+  let d,summary;
+  try{d=JSON.parse(await f.text());summary=inspectBackup(d)}
+  catch(err){toast(err instanceof SyntaxError?"الملف ليس نسخة JSON صالحة":(err.message||"النسخة غير صالحة"));return}
+  const row=(title,items)=>items.length?`<p class="note"><b>${esc(title)}</b> ${esc(items.join("، "))}</p>`:"";
+  sheet("معاينة استعادة النسخة",`
+    <p class="note">${esc(f.name)} · إصدار ${summary.version}</p>
+    <p class="note">لم تتغير بياناتك بعد. راجع ما سيحدث قبل الاستعادة.</p>
+    ${row("ستتغير أو تُستبدل:",summary.replaces)}
+    ${row("ستُدمج دون تكرار المعرّفات:",summary.merges)}
+    <p class="note">مسودة الحاسبة الحالية تبقى محفوظة. احفظ نسخة من بياناتك الحالية أولاً إذا عندك بيانات مهمة.</p>
+    <div class="btnrow"><button type="button" class="btn2" data-o="save">حفظ نسخة حالية</button><button type="button" class="btn2" data-o="cancel">إلغاء</button></div>
+    <button type="button" class="btn2 warn full" data-o="apply" style="margin-top:10px">تأكيد الاستعادة</button>
+  `,body=>{
+    body.querySelector('[data-o="save"]').onclick=()=>$("expJson").click();
+    body.querySelector('[data-o="cancel"]').onclick=closeSheet;
+    const apply=body.querySelector('[data-o="apply"]');
+    apply.onclick=()=>{
+      apply.disabled=true;
+      try{const added=applyImportedBackup(d);closeSheet();toast(`تم الاستيراد · ${added} طلب جديد`)}
+      catch(err){apply.disabled=false;toast(err.message||"تعذر استعادة النسخة")}
+    };
+  });
 });
 $("reset").onclick=()=>{
   const prev={S:clone(S),mats:clone(mats),printers:clone(printers)};
