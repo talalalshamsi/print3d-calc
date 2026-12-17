@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.5.1";
+const APP_VERSION="7.5.2";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -84,7 +84,13 @@ function openUrl(u){const w=window.open(u,"_blank");if(!w)location.href=u}
 let S={...SET_DEF}, mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]})), printers=[], spools=[], logo="", draft=null, jobs=[], log=[], shop=[], prods=[], exps=[], invs=[], filter="open";
 
 function newPart(mat=0){return {id:uid(),name:"",mat,spool:"",w:"",h:"",qty:1,est:{vol:"",infill:"20",shell:"30",supp:"10"}}}
-function newDraft(){const prev=draft||{};return {editId:"",name:"",phone:"",due:"",paid:"",printer:prev.printer||(printers[0]&&printers[0].id)||"",parts:[newPart()],labMin:prev.labMin??"20",extra:prev.extra??"5",margin:prev.margin??"60"}}
+// A new quote starts from the established order defaults, not the last order's pricing.
+const QUOTE_DEFAULTS=Object.freeze({labMin:"20",extra:"5",margin:"60"});
+function newDraft(){
+  const prev=draft||{};
+  const printer=printers.find(p=>p.id===prev.printer)||printers[0];
+  return {editId:"",name:"",phone:"",due:"",paid:"",printer:printer?.id||"",parts:[newPart()],...QUOTE_DEFAULTS};
+}
 const matMin=m=>m.min!=null&&m.min!==""?num(m.min):num(S.lowG,300);
 const matByName=n=>mats.find(m=>m.n===n);
 
