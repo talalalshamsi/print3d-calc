@@ -145,7 +145,8 @@ async function run(){
   const older=JSON.parse(JSON.stringify(data));older.jobs=[];older.invs=[];older.spools.forEach(s=>{if(s.id==="blue")s.left=1000});older.log=[];
   const olderPath=path.join(downloads,"older-stock-snapshot.json");fs.writeFileSync(olderPath,JSON.stringify(older));
   before=await snapshot();
-  const olderDoc=await call("DOM.getDocument");\n  const oldNode=await call("DOM.querySelector",{nodeId:olderDoc.root.nodeId,selector:"#impFile"});
+  const olderDoc=await call("DOM.getDocument");
+  const oldNode=await call("DOM.querySelector",{nodeId:olderDoc.root.nodeId,selector:"#impFile"});
   await call("DOM.setFileInputFiles",{nodeId:oldNode.nodeId,files:[olderPath]});
   await wait('document.querySelector("#toast").textContent.includes("لا يمكن استعادة مخزون أقدم")',"older inventory snapshot refusal");
   assert.equal(await snapshot(),before);assert.equal(await evalJS('document.querySelector("#sheet").hidden'),true);
