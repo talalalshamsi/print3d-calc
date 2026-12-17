@@ -1913,21 +1913,35 @@ function inspectBackup(d){
 function backupInventoryConflict(d){
   // Replacing an older stock snapshot while keeping newer local orders would
   // disconnect delivered/printing orders from the grams they consumed.
-  if(d.v<4||!Array.isArray(d.spools)&&!Array.isArray(d.log))return null;
+  if(!Array.isArray(d.spools)&&!Array.isArray(d.log))return null;
   const incoming=new Map((Array.isArray(d.jobs)?d.jobs:[]).map(j=>[String(j.id),j]));
   const footprint=j=>JSON.stringify({
     used:!!j.used,
-    st:j.st||"new",
     ded:(Array.isArray(j.ded)?j.ded:[])
       .filter(x=>x&&x.id&&num(x.g)>0)
       .map(x=>[String(x.id),+num(x.g).toFixed(3)])
       .sort((a,b)=>a[0].localeCompare(b[0])||a[1]-b[1])
   });
+  const hasHistory=j=>!!j.used||Array.isArray(j.ded)&&j.ded.some(x=>num(x&&x.g)>0);
+  const stockSignature=list=>JSON.stringify((Array.isArray(list)?list:[])
+    .map(s=>[String(s.id),String(s.mat||""),+num(s.left).toFixed(3)])
+    .sort((a,b)=>a[0].localeCompare(b[0])));
+  const logSignature=list=>JSON.stringify(Array.isArray(list)?list:[]);
+  const incomingSpoolIds=new Set((Array.isArray(d.spools)?d.spools:spools).map(s=>String(s.id)));
+  for(const saved of incoming.values())if(hasHistory(saved)){
+    if(!Array.isArray(saved.ded)||!saved.ded.length)return saved;
+    if(saved.ded.some(x=>!incomingSpoolIds.has(String(x&&x.id))))return saved;
+  }
   for(const current of jobs){
-    const hasInventoryHistory=!!current.used||current.st&&current.st!=="new"||Array.isArray(current.ded)&&current.ded.some(x=>num(x&&x.g)>0);
-    if(!hasInventoryHistory)continue;
+    if(!hasHistory(current))continue;
     const saved=incoming.get(String(current.id));
     if(!saved||footprint(saved)!==footprint(current))return current;
+  }
+  // When local consumed orders survive the merge, replacing their stock or
+  // movement snapshot is safe only if the inventory-critical values match.
+  if(jobs.some(hasHistory)){
+    if(Array.isArray(d.spools)&&stockSignature(d.spools)!==stockSignature(spools))return {name:"المخزون الحالي"};
+    if(Array.isArray(d.log)&&logSignature(d.log)!==logSignature(log))return {name:"سجل المخزون الحالي"};
   }
   return null;
 }
