@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.5.6";
+const APP_VERSION="7.5.7";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -681,6 +681,11 @@ function saveJob(){
 function commitJob(q){
   if(storageBlocked)return;
   const {R,existing:ex,preserved}=q;
+  // Recorded receipts are a minimum: an older draft cannot erase a confirmed collection.
+  const received=ex?rcpSum(ex):0;
+  if(received>0&&(num(draft.paid)+0.005<received||R.total+0.005<received)){
+    toast("المدفوع أو سعر الطلب أقل من سندات القبض المسجلة — راجع المبالغ أولاً.");return;
+  }
   const name=draft.name.trim()||`طلب ${jobs.length+1}`;
   const before=clone({jobs,spools,log,draft});
   const stockChanged=!!(ex&&ex.used&&(!stockSignature(ex.d)||stockSignature(ex.d)!==stockSignature(draft)));
@@ -922,22 +927,36 @@ $("spendList").addEventListener("click",e=>{
   toast("انحذف المصروف","تراجع",()=>{exps.splice(i,0,x);saveExps();refreshAll()});
 });
 function setStatus(j,st){
-  const prev=j.st;if(prev===st)return;j.st=st;
-  if(st==="printing"&&!j.startedAt)j.startedAt=Date.now();
-  if(st==="done"){if(!j.startedAt)j.startedAt=Date.now();j.doneAt=Date.now()}
-  if(st!=="new"&&!j.used)useStock(j);
-  if(st==="new"&&j.used)restoreStock(j);
-  saveJobs();saveStock();refreshAll();
+  if(storageBlocked)return;
+  // Resolve the live record even when a previous undo callback holds an older reference.
+  j=jobs.find(x=>x.id===j.id);
+  if(!j||!Object.hasOwn(STATUS,st))return;
+  const prev=j.st;if(prev===st)return;
+  const before=clone({job:j,spools,log});
+  try{
+    j.st=st;
+    if(st==="printing"&&!j.startedAt)j.startedAt=Date.now();
+    if(st==="done"){if(!j.startedAt)j.startedAt=Date.now();j.doneAt=Date.now()}
+    if(st!=="new"&&!j.used)useStock(j);
+    if(st==="new"&&j.used)restoreStock(j);
+    persistEntries([[K.jobs,jobs],[K.spl,spools],[K.log,log]]);
+  }catch(e){
+    for(const k of Object.keys(j))delete j[k];
+    Object.assign(j,before.job);spools=before.spools;log=before.log;
+    if(!storageBlocked){refreshAll();toast("ما تغيرت حالة الطلب — بيانات الطلب والمخزون السابقة بقيت كما هي. أعد المحاولة.");}
+    return;
+  }
+  refreshAll();
   const low=shopAuto().length;
   toast(low&&prev==="new"&&st!=="new"?`الحالة: ${STATUS[st]} · قائمة المشتريات فيها ${low}`:`الحالة: ${STATUS[st]}`,st!=="new"?"تراجع":null,()=>setStatus(j,prev));
 }
 function useStock(j,silent){
   const ded=[];
   for(const p of (j.d&&j.d.parts)||[]){
-    const m=mats[p.mat]||mats[0], g=num(p.w)*Math.max(1,num(p.qty,1));
+    const m=mats[p.mat]||mats[0], g=num(p.w)*Math.max(1,Math.round(num(p.qty,1))||1);
     if(!(g>0))continue;
     let rest=g;
-    const pref=spools.find(x=>x.id===p.spool);
+    const pref=spools.find(x=>x.id===p.spool&&x.mat===m.n);
     const order=[pref,...spools.filter(x=>x.mat===m.n&&x!==pref).sort((a,b)=>a.left-b.left)].filter(Boolean); // chosen spool, then finish the emptiest first
     for(const s of order){if(rest<=0)break;const take=Math.min(s.left,rest);if(take<=0)continue;s.left=+(s.left-take).toFixed(1);rest-=take;ded.push({id:s.id,g:take,mat:s.mat})}
     if(rest>0.5&&!silent)toast(`انتبه: ${m.n} ما كفى — ناقص ${gtxt(rest)}`);
@@ -949,9 +968,30 @@ function restoreStock(j,silent){
   for(const d of j.ded||[]){const s=spools.find(x=>x.id===d.id);if(s){s.left=+(s.left+d.g).toFixed(1);addLog({type:"back",mat:s.mat,spool:s.id,g:d.g,job:j.id,note:j.name})}}
   j.used=false;j.ded=[];
 }
+function setJobPaid(j,value){
+  if(storageBlocked)return false;
+  j=jobs.find(x=>x.id===j.id);if(!j)return false;
+  if(value+0.005<rcpSum(j)||value>j.R.total+0.005){toast("المبلغ لا يتوافق مع قيمة الطلب أو سندات القبض.");return false}
+  const before=clone({job:j,draft});
+  try{
+    j.paid=value;if(j.d)j.d.paid=String(value||"");
+    const entries=[[K.jobs,jobs]];
+    if(draft.editId===j.id){draft.paid=String(value||"");entries.push([K.draft,draft])}
+    persistEntries(entries);
+  }catch(e){
+    for(const k of Object.keys(j))delete j[k];Object.assign(j,before.job);draft=before.draft;
+    if(!storageBlocked)toast("تعذر حفظ المدفوع — المبلغ السابق بقي كما هو.");
+    return false;
+  }
+  if(draft.editId===j.id){fillTop();recalc()}
+  refreshAll();return true;
+}
 function jobAction(j,act){
   if(act==="next"&&NEXT[j.st])setStatus(j,NEXT[j.st][0]);
-  if(act==="paid"){const prev=j.paid;j.paid=j.R.total;saveJobs();refreshAll();toast("تمام، الطلب مدفوع بالكامل","تراجع",()=>{j.paid=prev;saveJobs();refreshAll()})}
+  if(act==="paid"){
+    const prev=num(j.paid),target=j.R.total;
+    if(setJobPaid(j,target))toast("تمام، الطلب مدفوع بالكامل","تراجع",()=>{const live=jobs.find(x=>x.id===j.id);if(live&&live.paid===target)setJobPaid(live,prev)});
+  }
   if(act==="open"){draft=clone(j.d);delete draft.reprice;draft.editId=j.id;draft.paid=String(num(j.paid)||"");if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;saveDraft();fillTop();renderParts();recalc();location.hash="calc";toast("انفتح الطلب للتعديل")}
   if(act==="wa")openWA(j);
   if(act==="img")shareImage(j);
@@ -1594,18 +1634,41 @@ function invLines(j){
   return {lines,adj:adj.map(a=>({d:a[0],amt:+a[1].toFixed(2)}))};
 }
 function issueInv(j){
+  if(storageBlocked)throw new Error("storage blocked");
+  j=jobs.find(x=>x.id===j.id);
+  if(!j)throw new Error("order unavailable");
+  const existing=activeInv(j);if(existing)return existing;
   const {lines,adj}=invLines(j), tot=+j.R.total.toFixed(2), v=vatPct(), vat=v?+(tot-tot/(1+v/100)).toFixed(2):0;
   const d={id:uid(),kind:"inv",no:nextNo("inv"),job:j.id,t:today(),ts:Date.now(),name:j.name,phone:j.phone||"",lines,adj,total:tot,vatPct:v,vat,sub:+(tot-vat).toFixed(2),
     paid:+Math.min(num(j.paid),tot).toFixed(2),cur:j.R.cur,trn:v?String(S.trn||"").trim():"",due:j.due||""};
-  invs.unshift(d);saveInvs();return d;
+  const before=clone(invs);
+  try{invs.unshift(d);persistEntries([[K.inv,invs]])}
+  catch(e){invs=before;throw e}
+  return d;
 }
 function issueRcp(j,amt,method){
+  if(storageBlocked)throw new Error("storage blocked");
+  j=jobs.find(x=>x.id===j.id);amt=+Number(amt).toFixed(2);
+  if(!j||!Number.isFinite(amt)||!(amt>0)||amt>j.R.total-rcpSum(j)+0.005)throw new Error("invalid receipt");
+  const before=clone({job:j,invs,draft});
   const prevPaid=num(j.paid);
   const got=rcpSum(j)+amt;if(got>prevPaid)j.paid=+Math.min(got,j.R.total).toFixed(2);
   const paidNow=num(j.paid), tot=+j.R.total.toFixed(2);
   const kindTxt=paidNow>=tot-0.005?(amt>=tot-0.005?"سداد كامل المبلغ":"سداد الباقي"):(got-amt<0.005?"عربون":"دفعة");
   const d={id:uid(),kind:"rcp",no:nextNo("rcp"),job:j.id,t:today(),ts:Date.now(),name:j.name,phone:j.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),cur:j.R.cur};
-  invs.unshift(d);saveInvs();saveJobs();return d;
+  try{
+    invs.unshift(d);
+    const entries=[[K.inv,invs],[K.jobs,jobs]];
+    // An open calculator draft must reflect the same confirmed payment.
+    if(j.d)j.d.paid=String(paidNow||"");
+    if(draft.editId===j.id){draft.paid=String(paidNow||"");entries.push([K.draft,draft])}
+    persistEntries(entries);
+  }catch(e){
+    for(const k of Object.keys(j))delete j[k];
+    Object.assign(j,before.job);invs=before.invs;draft=before.draft;
+    throw e;
+  }
+  return d;
 }
 function docText(d){
   const m=v=>fmt(v,2)+" "+d.cur, L=[`${docTitle(d)} ${d.no}`+(S.shopName?`\n${S.shopName}`:"")];
@@ -1753,13 +1816,21 @@ function invSheet(j){
     <button type="button" class="btn2 full" data-o="rcp" style="margin-top:10px">إصدار سند قبض</button>`:""}`,body=>{
     body.querySelector(".docs")?.addEventListener("click",e=>onDocClick(e,()=>invSheet(j)));
     const bi=body.querySelector('[data-o="inv"]');
-    if(bi)bi.onclick=()=>{const d=issueInv(j);invSheet(j);renderInvs();renderJobs();toast(`انحفظت \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>shareDoc(d))};
+    if(bi)bi.onclick=()=>{
+      if(bi.disabled)return;bi.disabled=true;
+      let d;try{d=issueInv(j)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}
+      invSheet(j);renderInvs();renderJobs();toast(`انحفظت \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>shareDoc(d));
+    };
     const br=body.querySelector('[data-o="rcp"]');
     if(br)br.onclick=()=>{
+      if(br.disabled)return;
       const amt=num(body.querySelector('[name="amt"]').value);
       if(!(amt>0)){toast("اكتب المبلغ");return}
       if(amt>j.R.total-rcpSum(j)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}
-      const d=issueRcp(j,amt,body.querySelector('[name="pm"]').value);invSheet(j);refreshAll();renderInvs();toast(`انحفظ \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>shareDoc(d));
+      br.disabled=true;
+      let d;try{d=issueRcp(j,amt,body.querySelector('[name="pm"]').value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}
+      if(draft.editId===j.id){fillTop();recalc()}
+      invSheet(j);refreshAll();renderInvs();toast(`انحفظ \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>shareDoc(d));
     };
   });
 }
