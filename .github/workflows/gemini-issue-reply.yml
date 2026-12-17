@@ -39,7 +39,7 @@ jobs:
 
     steps:
       - name: Review bounded public evidence and post a report
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         with:
@@ -199,8 +199,9 @@ jobs:
               return;
             }
             const used = result.usageMetadata || {};
+            const incomplete = result.candidates?.[0]?.finishReason === 'MAX_TOKENS';
             await post('**Gemini — تقرير آلي استشاري (غير متحقق مستقلاً)**\n\n' +
               `Commit: ${ref}\n\n` + reply.slice(0, 5700) +
               '\n\n**الأدلة المُرسلة:**\n' + [...new Set(links)].map(x => '- '+x).join('\n') +
-              '\n\nالحدود: مقتطفات فقط؛ لا اختبارات متصفح أو تشغيل للكود. لا دمج أو نشر.\n' +
+              '\n\nالحدود: مقتطفات فقط؛ لا اختبارات متصفح أو تشغيل للكود. لا دمج أو نشر. ' + (incomplete ? 'الرد بلغ حد الإخراج وقد يكون ناقصاً.' : '') + '\n' +
               `Tokens (input/output): ${Number(used.promptTokenCount)||0}/${Number(used.candidatesTokenCount)||0}\n${runLink}`);
