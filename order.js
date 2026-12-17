@@ -12,34 +12,25 @@ function colorOf(c){
 }
 let C=null;
 try{const m=location.hash.match(/c=([A-Za-z0-9_-]+)/);if(m)C=JSON.parse(b64dec(m[1]))}catch(e){C=null}
-if(!C||!Array.isArray(C.p)||!C.p.length){$("bad").hidden=false;$("form").hidden=true;$("bar").hidden=true}
+if(!globalThis.CatalogPricing||!C||!Array.isArray(C.p)||!C.p.length||!C.p.every(p=>Array.isArray(p)&&typeof p[0]==="string"&&Number.isFinite(+p[1])&&+p[1]>=0)){$("bad").hidden=false;$("form").hidden=true;$("bar").hidden=true;if(!globalThis.CatalogPricing)$("bad").textContent="تعذر تحميل وحدة التسعير. أعد فتح الرابط بعد تحديث الصفحة."}
 else{
-  const cur=C.c||"درهم", fee=+C.f||0, colors=Array.isArray(C.k)?C.k:[], base=+C.b||0, minO=+C.m||0, rush=Array.isArray(C.r)?C.r:[0,0], tiers=(Array.isArray(C.t)?C.t:[]).slice().sort((a,b)=>b[0]-a[0]);
+  const config=CatalogPricing.config(C), cur=C.c||"درهم", fee=config.f, colors=Array.isArray(C.k)?C.k:[], base=config.b;
   if(C.n){$("shop").textContent=C.n;document.title="اطلب من "+C.n}
   if(C.l)$("line").textContent=C.l;
   const sel=C.p.map(()=>({q:0,color:colors[0]||"",txt:""}));
   $("prods").innerHTML=C.p.map(([n,price,mat],i)=>`<div class="pc" data-i="${i}">
-    <div class="pc-h"><b>${esc(n)}</b><span class="num">${esc(fmt(price,0))} ${esc(cur)}</span></div>
+    <div class="pc-h"><b>${esc(n)}</b><span class="num">${esc(fmt(price,2))} ${esc(cur)}</span></div>
     ${mat?`<small>${esc(mat)}</small>`:""}
-    <small>للقطعة${base?` · ورسوم تجهيز الطلب ${esc(fmt(base,0))} ${esc(cur)} مرة وحدة`:""}</small>
+    <small>للقطعة${base?` · ورسوم تجهيز الطلب ${esc(fmt(base,2))} ${esc(cur)} مرة وحدة`:""}</small>
     <div class="step"><button type="button" data-d="-1" aria-label="أقل">−</button><output class="num">0</output><button type="button" data-d="1" aria-label="أكثر">+</button></div>
     <div class="opts" hidden>
       ${colors.length?`<div class="full"><label>اللون</label><div class="colors">${colors.map((c,k)=>`<button type="button" data-c="${esc(c)}" aria-pressed="${k===0}"><i style="--c:${colorOf(c)}"></i>${esc(c)}</button>`).join("")}</div></div>`:""}
-      <div class="full"><label>اسم أو كلمة تنطبع عليها (اختياري)${fee?` <small>+${esc(fmt(fee,0))} ${esc(cur)} للطلب</small>`:""}</label><div class="in"><input type="text" data-t="1" placeholder="مثلاً: طلال"></div></div>
+      <div class="full"><label>اسم أو كلمة تنطبع عليها (اختياري)${fee?` <small>+${esc(fmt(fee,2))} ${esc(cur)} للطلب</small>`:""}</label><div class="in"><input type="text" data-t="1" placeholder="مثلاً: طلال"></div></div>
     </div>
   </div>`).join("");
   const daysTo=s=>{if(!s)return null;const [y,m,d]=s.split("-").map(Number);const a=new Date(y,m-1,d),b=new Date();b.setHours(0,0,0,0);return Math.round((a-b)/864e5)};
-  const total=()=>{
-    let s=0,n=0,custom=false;sel.forEach((x,i)=>{s+=x.q*(+C.p[i][1]||0);n+=x.q;if(x.q&&x.txt.trim())custom=true});
-    if(!n)return {s:0,n,custom,notes:[]};
-    const notes=[];s+=base;
-    const tier=tiers.find(([a])=>n>=a);if(tier){s*=1-tier[1]/100;notes.push(`خصم كمية ${tier[1]}%`)}
-    const dd=daysTo($("cdue").value);if(rush[0]>0&&dd!=null&&dd>=0&&dd<=rush[1]){s*=1+rush[0]/100;notes.push(`استعجال +${rush[0]}%`)}
-    if(custom&&fee){s+=fee;notes.push("شامل التخصيص")}
-    s=Math.ceil(s);if(minO&&s<minO){s=minO}
-    return {s,n,custom,notes};
-  };
-  const draw=()=>{const t=total();$("sum").textContent=`${fmt(t.s,0)} ${cur}`;$("cnt").textContent=t.n?`${t.n} قطعة${t.notes.length?" · "+t.notes.join(" · "):""}`:"ما اخترت شي";$("send").disabled=!t.n};
+  const total=()=>CatalogPricing.total(config,sel.map((x,i)=>({unit:C.p[i][1],qty:x.q,custom:!!x.txt.trim()})),daysTo($("cdue").value));
+  const draw=()=>{const t=total();$("sum").textContent=`${fmt(t.s,2)} ${cur}`;$("cnt").textContent=t.n?`${t.n} قطعة${t.notes.length?" · "+t.notes.join(" · "):""}`:"ما اخترت شي";$("send").disabled=!t.n};
   $("cdue").addEventListener("input",draw);
   $("prods").addEventListener("click",e=>{
     const card=e.target.closest(".pc");if(!card)return;const i=+card.dataset.i,s=sel[i];
@@ -56,7 +47,7 @@ else{
     try{localStorage.setItem("p3d_order_name",name)}catch(e){}
     const items=[];const lines=["طلب جديد 🛒",`الاسم: ${name}`,""];
     sel.forEach((x,i)=>{if(!x.q)return;const n=C.p[i][0];lines.push(`• ${n} × ${x.q}${x.color?` (${x.color})`:""}${x.txt.trim()?` — يكتب: "${x.txt.trim()}"`:""}`);items.push([n,x.q,x.color,x.txt.trim()])});
-    lines.push("",`المجموع التقريبي: ${fmt(t.s,0)} ${cur}`);
+    lines.push("",`المجموع التقريبي: ${fmt(t.s,2)} ${cur}`);
     if($("cdue").value)lines.push(`أبيه قبل: ${$("cdue").value}`);
     lines.push(`الاستلام: ${$("cdel").value}`);
     if($("cnote").value.trim())lines.push(`ملاحظات: ${$("cnote").value.trim()}`);
