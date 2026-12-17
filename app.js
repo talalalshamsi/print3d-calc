@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.5";
+const APP_VERSION="7.5.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -26,8 +26,54 @@ const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${Str
 const today=()=>ymd(new Date());
 const daysAgo=n=>{const d=new Date();d.setDate(d.getDate()-n);return ymd(d)};
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
-function readLS(k,f){try{const v=JSON.parse(localStorage.getItem(k)||"null");return v??f}catch(e){return f}}
-function writeLS(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){toast("ما قدرت أحفظ — الذاكرة ممتلئة")}}
+/* BEGIN STORAGE SAFETY */
+let storageBlocked=false;
+const isRecord=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+function readLS(k,f){
+  const raw=localStorage.getItem(k);
+  if(raw===null)return f; // Only an absent key is a new/default value.
+  let v;
+  try{v=JSON.parse(raw)}catch(e){throw new Error("تعذر قراءة البيانات المخزنة: "+k)}
+  const arrays=[K.mats,K.prn,K.spl,K.jobs,K.log,K.shop,K.prod,K.exp,K.inv];
+  if(arrays.includes(k)&&(!Array.isArray(v)||!v.every(isRecord)))throw new Error("بنية البيانات المخزنة غير صالحة: "+k);
+  if((k===K.mats||k===K.prn)&&!v.length)throw new Error("قائمة مخزنة فارغة بصورة غير متوقعة: "+k);
+  if(k===K.jobs&&!v.every(j=>j.id&&isRecord(j.R)))throw new Error("بيانات الطلبات المخزنة غير صالحة");
+  if([K.old,K.set,K.draft].includes(k)&&!isRecord(v))throw new Error("بنية الإعدادات المخزنة غير صالحة: "+k);
+  if(k===K.draft&&(!Array.isArray(v.parts)||!v.parts.every(isRecord)))throw new Error("مسودة الطلب المخزنة غير صالحة");
+  if(k===K.logo&&typeof v!=="string")throw new Error("بيانات الشعار المخزنة غير صالحة");
+  return v;
+}
+function writeLS(k,v){
+  if(storageBlocked)throw new Error("الحفظ متوقف لحماية البيانات");
+  try{localStorage.setItem(k,JSON.stringify(v))}
+  catch(e){blockStorage("تعذر حفظ التغيير. لا تعتمد على التغييرات الأخيرة؛ احتفظ ببيانات جهازك قبل إعادة المحاولة.");throw e}
+}
+function blockStorage(message){
+  storageBlocked=true;
+  if($("storageRecovery"))return;
+  const panel=document.createElement("section");
+  panel.id="storageRecovery";panel.dir="rtl";panel.setAttribute("role","alert");panel.tabIndex=-1;
+  panel.style.cssText="position:fixed;inset:0;z-index:99999;background:#fff;color:#172026;overflow:auto;padding:32px;font:16px system-ui;line-height:1.8";
+  for(const element of [...document.body.children])element.inert=true;
+  const h=document.createElement("h1");h.textContent="توقف الحفظ لحماية بياناتك";
+  const p=document.createElement("p");p.textContent=message+" لا تحذف بيانات الموقع ولا تستورد نسخة الآن.";
+  const detail=document.createElement("p");detail.textContent="يمكنك تنزيل نسخة خام مما يمكن قراءته من التخزين المحلي، للاستخدام في الاستعادة الفنية فقط. ليست نسخة احتياطية عادية؛ احفظها على جهازك ولا تشاركها.";
+  const status=document.createElement("p");status.setAttribute("role","status");
+  const exportButton=document.createElement("button");exportButton.type="button";exportButton.textContent="تنزيل نسخة إنقاذ محلية";exportButton.className="btn2";
+  exportButton.onclick=()=>{
+    try{
+      const data={},unreadable=[];
+      for(const key of Object.values(K)){try{data[key]=localStorage.getItem(key)}catch(e){unreadable.push(key)}}
+      if(!Object.keys(data).length)throw new Error("storage inaccessible");
+      const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify({app:"incira-raw-recovery",data,unreadable})],{type:"application/json"}));a.download="incira-recovery-"+today()+".json";panel.append(a);a.click();
+      setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
+      status.textContent=unreadable.length?"تم طلب التنزيل؛ بعض المفاتيح تعذر قراءتها.":"تم طلب التنزيل. تحقق من وجود الملف على جهازك.";
+    }catch(e){status.textContent="تعذر تنزيل بيانات الإنقاذ. لا تمسح بيانات الموقع."}
+  };
+  const reload=document.createElement("button");reload.type="button";reload.textContent="إعادة المحاولة";reload.className="btn2";reload.onclick=()=>location.reload();
+  panel.append(h,p,detail,exportButton,reload,status);document.body.append(panel);panel.focus();
+}
+/* END STORAGE SAFETY */
 const clone=o=>JSON.parse(JSON.stringify(o));
 const daysTo=s=>{if(!s)return null;const [y,m,d]=s.split("-").map(Number);const a=new Date(y,m-1,d),b=new Date();b.setHours(0,0,0,0);return Math.round((a-b)/864e5)};
 const gtxt=g=>Math.abs(g)>=1000?fmt(g/1000,2)+" kg":fmt(g,0)+" g";
@@ -76,7 +122,6 @@ function load(){
   if(!draft.parts.length)draft.parts=[newPart()];
   if(draft.paid==null)draft.paid="";
   if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;
-  saveAll();
 }
 function migrateJob(j){
   if(!j||!j.R)return;
@@ -91,10 +136,16 @@ function migrateJob(j){
   j.st=j.st||"new";
   if(j.paid==null)j.paid=j.st==="done"?j.R.total:0;   // v4 had no payments: delivered = paid
 }
-function saveAll(){writeLS(K.set,S);writeLS(K.mats,mats);writeLS(K.prn,printers);writeLS(K.spl,spools);writeLS(K.draft,draft);writeLS(K.jobs,jobs);writeLS(K.log,log);writeLS(K.shop,shop);writeLS(K.prod,prods);writeLS(K.exp,exps);writeLS(K.inv,invs)}
+function saveAll(){
+  try{persistEntries([[K.set,S],[K.mats,mats],[K.prn,printers],[K.spl,spools],[K.draft,draft],[K.jobs,jobs],[K.log,log],[K.shop,shop],[K.prod,prods],[K.exp,exps],[K.inv,invs]])}
+  catch(e){blockStorage("تعذر حفظ البيانات المحلية.");throw e}
+}
 const saveDraft=()=>writeLS(K.draft,draft);
 const saveJobs=()=>writeLS(K.jobs,jobs);
-const saveStock=()=>{writeLS(K.spl,spools);writeLS(K.log,log)};
+const saveStock=()=>{
+  try{persistEntries([[K.spl,spools],[K.log,log]])}
+  catch(e){blockStorage("تعذر حفظ المخزون وسجله.");throw e}
+};
 function addLog(e){log.unshift({id:uid(),t:today(),ts:Date.now(),...e});if(log.length>1500)log.length=1500}
 
 /* ============ calculation ============ */
@@ -536,21 +587,32 @@ const strip=R=>({total:R.total,totalCost:R.totalCost,w:R.w,h:R.h,q:R.q,cur:R.cur
 const pphOf=R=>R.h>0?(R.total-R.totalCost)/R.h:0;
 const restOf=j=>Math.max(0,j.R.total-num(j.paid));
 function saveJob(){
+  if(storageBlocked)return;
   const R=compute();
   if(!(R.w>0)&&!(R.h>0)){toast("اكتب وزن ووقت القطعة أول");return}
   const ex=draft.editId&&jobs.find(j=>j.id===draft.editId);
   const name=draft.name.trim()||`طلب ${jobs.length+1}`;
-  if(ex){
-    const wasUsed=ex.used; if(wasUsed)restoreStock(ex,true);
-    Object.assign(ex,{name,phone:draft.phone,due:draft.due,paid:num(draft.paid),d:clone(draft),R:strip(R)});
-    if(wasUsed)useStock(ex,true);
-    saveJobs();saveStock();toast("انحفظ التعديل ✓");
-  }else{
-    const id=uid();draft.editId=id;
-    jobs.unshift({id,name,phone:draft.phone,due:draft.due,date:today(),st:"new",paid:num(draft.paid),d:clone(draft),R:strip(R)});
-    saveJobs();toast("انحفظ الطلب ✓","عرض الطلبات",()=>{location.hash="orders"});
+  const before=clone({jobs,spools,log,draft});
+  try{
+    if(ex){
+      const wasUsed=ex.used; if(wasUsed)restoreStock(ex,true);
+      Object.assign(ex,{name,phone:draft.phone,due:draft.due,paid:num(draft.paid),d:clone(draft),R:strip(R)});
+      if(wasUsed)useStock(ex,true);
+    }else{
+      const id=uid();draft.editId=id;
+      jobs.unshift({id,name,phone:draft.phone,due:draft.due,date:today(),st:"new",paid:num(draft.paid),d:clone(draft),R:strip(R)});
+    }
+    const entries=[[K.jobs,jobs],[K.draft,draft]];
+    if(ex&&ex.used)entries.push([K.spl,spools],[K.log,log]);
+    persistEntries(entries);
+  }catch(e){
+    ({jobs,spools,log,draft}=before);
+    if(!storageBlocked)toast("ما انحفظ الطلب — بياناتك السابقة بقيت كما هي. أعد المحاولة بعد توفير مساحة تخزين.");
+    return;
   }
-  saveDraft();fillTop();refreshAll();
+  if(ex)toast("انحفظ التعديل ✓");
+  else toast("انحفظ الطلب ✓","عرض الطلبات",()=>{location.hash="orders"});
+  fillTop();refreshAll();
 }
 function dueChip(j){
   if(!j.due||j.st==="done")return "";
@@ -1667,22 +1729,37 @@ function commitBackupStorage(storage,entries){
   const prepared=entries.map(([key,value])=>({key,previous:storage.getItem(key),next:JSON.stringify(value)}));
   const changed=[];
   function rollback(){
-    for(const x of changed)storage.removeItem(x.key);
-    for(const x of changed)if(x.previous!==null)storage.setItem(x.key,x.previous);
+    const failures=[];
+    for(const x of [...changed].reverse())try{
+      if(x.previous===null)storage.removeItem(x.key);
+      else storage.setItem(x.key,x.previous);
+    }catch(e){failures.push(x)}
+    // Retry after other keys have been restored/freed. Never delete original values.
+    let failed=false;
+    for(const x of failures)try{
+      if(x.previous===null)storage.removeItem(x.key);
+      else storage.setItem(x.key,x.previous);
+    }catch(e){failed=true}
+    if(failed){const err=new Error("تعذر التراجع عن الحفظ");err.rollbackFailed=true;throw err}
   }
   try{
-    for(const x of prepared){storage.setItem(x.key,x.next);changed.push(x)}
+    for(const x of prepared){if(x.next===x.previous)continue;storage.setItem(x.key,x.next);changed.push(x)}
   }catch(err){
-    try{rollback()}catch(rollbackError){throw new Error("تعذر الحفظ والتراجع؛ احتفظ بنسختك الاحتياطية ولا تعِد الاستيراد")}
+    rollback();
     throw err;
   }
   return rollback;
+}
+function persistEntries(entries){
+  if(storageBlocked)throw new Error("الحفظ متوقف لحماية البيانات");
+  try{return commitBackupStorage(localStorage,entries)}
+  catch(e){if(e.rollbackFailed)blockStorage("تعذر الحفظ واستعادة بعض القيم السابقة. احتفظ بنسخة إنقاذ الآن.");throw e}
 }
 /* END BACKUP SAFETY HELPERS */
 function captureBackupState(){return {S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs}}
 function assignBackupState(state){({S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs}=state)}
 function persistImportedState(){
-  return commitBackupStorage(localStorage,[[K.set,S],[K.mats,mats],[K.prn,printers],[K.spl,spools],[K.logo,logo],[K.draft,draft],[K.jobs,jobs],[K.log,log],[K.shop,shop],[K.prod,prods],[K.exp,exps],[K.inv,invs]]);
+  return persistEntries([[K.set,S],[K.mats,mats],[K.prn,printers],[K.spl,spools],[K.logo,logo],[K.draft,draft],[K.jobs,jobs],[K.log,log],[K.shop,shop],[K.prod,prods],[K.exp,exps],[K.inv,invs]]);
 }
 function renderImportedState(){fillSettings();fillTop();renderParts();recalc();refreshAll()}
 function applyImportedBackup(d){
@@ -1716,7 +1793,7 @@ function applyImportedBackup(d){
     try{if(rollback)rollback()}catch(e){rollbackFailed=true}
     assignBackupState(before);
     try{renderImportedState()}catch(e){}
-    if(rollbackFailed)throw new Error("تعذر التراجع عن الحفظ؛ لا تعِد الاستيراد قبل مراجعة النسخة الاحتياطية");
+    if(rollbackFailed){blockStorage("تعذر التراجع عن الحفظ. احتفظ بنسخة إنقاذ الآن.");throw new Error("تعذر التراجع عن الحفظ؛ لا تعِد الاستيراد قبل مراجعة النسخة الاحتياطية")}
     throw err;
   }
 }
@@ -1755,6 +1832,7 @@ $("reset").onclick=()=>{
 
 /* ============ routing ============ */
 function route(){
+  if(storageBlocked)return;
   let v=location.hash.slice(1);
   if(/^s-/.test(v)){const s=codeToSpool("#"+v);history.replaceState(null,"","#stock");route();if(s){if(s.missing)toast("هالبكرة مو مسجلة في هالجهاز");else spoolSheet(s)}return}
   if(!TITLES[v])v="home";
@@ -1770,9 +1848,12 @@ function route(){
 window.addEventListener("hashchange",route);
 
 /* ============ start ============ */
-load();
-$("ver").textContent="v"+APP_VERSION;
-fillSettings();fillTop();renderParts();recalc();refreshAll();route();
+try{
+  load();
+  $("ver").textContent="v"+APP_VERSION;
+  fillSettings();fillTop();renderParts();recalc();refreshAll();route();
+  saveAll();
+}catch(e){blockStorage("تعذر قراءة أو تهيئة البيانات المحلية. أوقفنا التطبيق حتى لا يستبدل بياناتك بقيم فارغة.")}
 
 /* ============ offline support ============ */
 if("serviceWorker" in navigator&&location.protocol!=="file:"){
