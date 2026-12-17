@@ -20,7 +20,14 @@ permissions:
 
 jobs:
   reply-with-gemini:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.comment.body, '@gemini')
+    # Only the repository owner may invoke Gemini, including re-runs.
+    if: >-
+      ${{ github.actor == github.repository_owner &&
+          github.triggering_actor == github.repository_owner &&
+          (github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'issue_comment' &&
+            github.event.comment.user.login == github.repository_owner &&
+            contains(github.event.comment.body, '@gemini'))) }}
     runs-on: ubuntu-latest
 
     steps:
