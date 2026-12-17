@@ -44,11 +44,38 @@ test("older stock snapshot is rejected when a newer consumed order would survive
   assert.throws(()=>x.sandbox.apply(d),/لا يمكن استعادة مخزون أقدم/);
 });
 test("matching inventory footprint permits a consistent snapshot restore",()=>{
-  const x=setup(),current={id:"same-job",name:"Same order",st:"done",used:true,ded:[{id:"s2",g:120}],R:{total:60},date:"2026-01-02"};
+  const x=setup(),current={id:"same-job",name:"Same order",st:"done",used:true,ded:[{id:"s1",g:20}],R:{total:60},date:"2026-01-02"};
   x.sandbox.jobs.push(current);
-  const d=fixture();d.jobs=[JSON.parse(JSON.stringify(current))];
+  const d=fixture();d.spools=JSON.parse(JSON.stringify(x.sandbox.spools));d.log=[];d.jobs=[JSON.parse(JSON.stringify(current))];
   assert.equal(x.sandbox.inventoryConflict(d),null);
   assert.doesNotThrow(()=>x.sandbox.apply(d));
+});
+test("matching used order cannot hide an older full spool snapshot",()=>{
+  const x=setup(),current={id:"same-job",name:"Delivered",st:"done",used:true,ded:[{id:"s1",g:20}],R:{total:60},date:"2026-01-02"};
+  x.sandbox.jobs.push(current);
+  const d=fixture();d.jobs=[JSON.parse(JSON.stringify(current))];d.spools=[{id:"s1",mat:"PLA",left:120}];d.log=[];
+  assert.equal(x.sandbox.inventoryConflict(d).name,"المخزون الحالي");
+  assert.throws(()=>x.sandbox.apply(d),/لا يمكن استعادة مخزون أقدم/);
+});
+test("legacy backup cannot replace a newer inventory movement log",()=>{
+  const x=setup(),current={id:"same-job",name:"Printing",st:"printing",used:true,ded:[{id:"s1",g:20}],R:{total:60},date:"2026-01-02"};
+  x.sandbox.jobs.push(current);x.sandbox.log.push({id:"move",type:"use",spool:"s1",g:20,job:"same-job"});
+  const d={app:"print3d-calc",v:3,settings:{cur:"AED"},jobs:[JSON.parse(JSON.stringify(current))],log:[]};
+  assert.equal(x.sandbox.inventoryConflict(d).name,"سجل المخزون الحالي");
+  assert.throws(()=>x.sandbox.apply(d),/لا يمكن استعادة مخزون أقدم/);
+});
+test("status-only lifecycle progress is safe when stock deductions and snapshots match",()=>{
+  const x=setup(),current={id:"same-job",name:"Delivered",st:"done",used:true,ded:[{id:"s1",g:20}],R:{total:60},date:"2026-01-02"};
+  x.sandbox.jobs.push(current);
+  const saved={...JSON.parse(JSON.stringify(current)),st:"printing"};
+  const d=fixture();d.spools=JSON.parse(JSON.stringify(x.sandbox.spools));d.log=[];d.jobs=[saved];
+  assert.equal(x.sandbox.inventoryConflict(d),null);
+});
+test("consumed backup order cannot reference a spool absent from its snapshot",()=>{
+  const x=setup(),saved={id:"saved-job",name:"Broken",st:"done",used:true,ded:[{id:"missing",g:20}],R:{total:60},date:"2026-01-02"};
+  const d=fixture();d.jobs=[saved];
+  assert.equal(x.sandbox.inventoryConflict(d),saved);
+  assert.throws(()=>x.sandbox.apply(d),/لا يمكن استعادة مخزون أقدم/);
 });
 test("failed storage write rolls back every previously changed key and memory",()=>{const x=setup();const a=snap(x),b=stored(x);x.storage.failKey="spl";assert.throws(()=>x.sandbox.apply(fixture()));assert.equal(snap(x),a);assert.equal(stored(x),b)});
 test("rendering failure after storage commit restores prior storage and memory",()=>{const x=setup();const a=snap(x),b=stored(x);x.sandbox.refreshAll=()=>{throw new Error("synthetic render fault")};assert.throws(()=>x.sandbox.apply(fixture()));assert.equal(snap(x),a);assert.equal(stored(x),b)});
