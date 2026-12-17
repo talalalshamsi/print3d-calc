@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.5.3";
+const APP_VERSION="7.5.4";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -507,7 +507,8 @@ function recalc(){
   const q=quoteState(), R=q.R;
   $("price").textContent=quoteMoney(R,R.total);
   const pricingNote=q.preserved?"السعر المحفوظ — لا يتغير بتعديل بيانات العميل":q.existing?`السعر السابق ${quoteMoney(q.existing.R,q.existing.R.total)} — راجع التعديل قبل الحفظ`:"";
-  $("priceSub").textContent=[R.q>1?`${R.q} قطع · متوسط القطعة ${quoteMoney(R,R.total/R.q)}`:"",pricingNote].filter(Boolean).join(" · ");
+  const catalogNote=!q.existing&&draft.catalogEstimate?`تقدير الكتالوج المحلي وقت الاستيراد: ${quoteMoney(draft.catalogEstimate,draft.catalogEstimate.total)} — راجع الفرق`:"";
+  $("priceSub").textContent=[R.q>1?`${R.q} قطع · متوسط القطعة ${quoteMoney(R,R.total/R.q)}`:"",pricingNote,catalogNote].filter(Boolean).join(" · ");
   $("reprice").hidden=!q.existing||!q.same;
   $("reprice").textContent=draft.reprice?"الرجوع للسعر المحفوظ":"إعادة حساب السعر الحالي";
   $("cost").textContent=fmt(R.totalCost,2);
@@ -1171,15 +1172,39 @@ $("scanBtn").onclick=()=>scanSheet();
 function b64enc(s){const b=new TextEncoder().encode(s);let bin="";b.forEach(x=>bin+=String.fromCharCode(x));return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
 function b64dec(s){s=s.replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";const bin=atob(s);return new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)))}
 const shopColors=()=>[...new Set(spools.filter(s=>s.left>50&&s.color).map(s=>s.color.trim()))].slice(0,12);
-function orderLink(){
-  const base=+((num(draft.labMin)/60*num(S.labRate)+num(draft.extra))*(1+num(draft.margin)/100)).toFixed(2);
-  const C={n:S.shopName,l:S.shopLine,w:waNumber(S.shopWa),c:S.cur,f:num(S.customFee),b:Math.round(base),m:num(S.minOrder),r:[num(S.rushPct),num(S.rushDays)],
-    t:[[S.q1,S.d1],[S.q2,S.d2],[S.q3,S.d3]].map(([a,b])=>[num(a),num(b)]).filter(([a,b])=>a>0&&b>0),
-    p:prods.map(p=>[p.name,+unitPrice(p,base).toFixed(1),p.mat]),k:shopColors()};
-  return new URL("order.html#c="+b64enc(JSON.stringify(C)),location.href).href;
+/* BEGIN CATALOG PRICING */
+// The public catalog always uses the primary printer and established quote defaults.
+// Changing the active customer's margin, labor, extras or selected printer cannot change it.
+function catalogProfile(){return {printer:printers[0]?.id||"",...QUOTE_DEFAULTS,due:""}}
+function catalogConfig(){
+  const profile=catalogProfile();
+  const base=CatalogPricing.cents((num(profile.labMin)/60*num(S.labRate)+num(profile.extra))*(1+num(profile.margin)/100));
+  return {v:2,f:num(S.customFee),b:base,m:num(S.minOrder),round:num(S.round,1),r:[num(S.rushPct),num(S.rushDays)],
+    t:[[S.q1,S.d1],[S.q2,S.d2],[S.q3,S.d3]].map(([a,b])=>[num(a),num(b)]).filter(([a,b])=>a>0&&b>0)};
 }
+function catalogPart(p){
+  return {name:String(p.name||""),mat:Math.max(0,mats.findIndex(m=>m.n===p.mat)),w:String(p.w),h:String(p.h),qty:1};
+}
+function unitPrice(p,base=catalogConfig().b,manual=true){
+  const raw=compute({...catalogProfile(),parts:[catalogPart(p)],labMin:"0",extra:"0"},true).total;
+  // Manual list price is a one-piece target; preserve the existing calculated selling floor.
+  return CatalogPricing.cents(manual&&num(p.price)>0?Math.max(raw,num(p.price)-base):raw);
+}
+function catalogProductTotal(p,n=1,manual=true){
+  const c=catalogConfig();
+  return CatalogPricing.total(c,[{unit:unitPrice(p,c.b,manual),qty:n}],null).s;
+}
+function buildCatalog(){
+  const c=catalogConfig();
+  return {...c,n:S.shopName,l:S.shopLine,w:waNumber(S.shopWa),c:S.cur,
+    p:prods.map(p=>[p.name,unitPrice(p,c.b),p.mat]),k:shopColors()};
+}
+function orderLink(){
+  return new URL("order.html#c="+b64enc(JSON.stringify(buildCatalog())),location.href).href;
+}
+/* END CATALOG PRICING */
 function renderOL(){
-  const miss=[!prods.length&&"احفظ منتجاتك أول (من الحاسبة: «حفظ كمنتج»)",!waNumber(S.shopWa)&&"اكتب رقم واتساب المحل فوق"].filter(Boolean);
+  const miss=[!globalThis.CatalogPricing&&"وحدة التسعير غير متاحة. أعد فتح التطبيق بعد تحديثه",!prods.length&&"احفظ منتجاتك أول (من الحاسبة: «حفظ كمنتج»)",!waNumber(S.shopWa)&&"اكتب رقم واتساب المحل فوق"].filter(Boolean);
   $("olInfo").innerHTML=miss.length?`<span class="bad">${miss.map(esc).join(" · ")}</span>`:`فيه <b class="num">${prods.length}</b> منتج${shopColors().length?` و<b class="num">${shopColors().length}</b> لون من بكراتك`:""}.`;
   ["olShare","olCopy"].forEach(id=>$(id).disabled=!!miss.length);
   if(!miss.length)$("olOpen").href=orderLink();else $("olOpen").removeAttribute("href");
@@ -1188,21 +1213,23 @@ $("olCopy").onclick=()=>copyText(orderLink());
 $("olShare").onclick=async()=>{const url=orderLink(),text=`اطلب من ${S.shopName||"محلنا"} 👇 اختر القطع والألوان والكمية:`;try{if(navigator.share){await navigator.share({title:S.shopName||"اطلب طباعة",text,url});return}}catch(e){if(e&&e.name==="AbortError")return}copyText(text+"\n"+url)};
 
 function pasteSheet(){
-  sheet("لصق طلب من واتساب",`<p class="note">انسخ رسالة الطلب كاملة من واتساب والصقها هنا. التطبيق يقرأ القطع والكميات والألوان، ويحسب السعر.</p><div class="in"><textarea name="t" rows="6" placeholder="الصق الرسالة هنا" style="width:100%;border:0;background:transparent;color:var(--ink);font:inherit;padding:10px;min-height:140px"></textarea></div><button type="button" class="btn2 pri2 full" data-o="ok" style="margin-top:10px">احسب الطلب</button>`,body=>{
+  sheet("لصق طلب من واتساب",`<p class="note">انسخ رسالة الطلب كاملة من واتساب والصقها هنا. التطبيق يقرأ القطع والكميات والألوان ويعيد الحساب من تكاليفك الحالية. سعر رابط العميل تقديري، لا تعتمد سعر الرسالة دون مراجعته.</p><div class="in"><textarea name="t" rows="6" placeholder="الصق الرسالة هنا" style="width:100%;border:0;background:transparent;color:var(--ink);font:inherit;padding:10px;min-height:140px"></textarea></div><button type="button" class="btn2 pri2 full" data-o="ok" style="margin-top:10px">احسب الطلب</button>`,body=>{
     body.querySelector('[data-o="ok"]').onclick=()=>{
       const t=body.querySelector('[name="t"]').value, m=t.match(/#P3D:([A-Za-z0-9_-]+)/);
       let d=null;try{if(m)d=JSON.parse(b64dec(m[1]))}catch(e){}
-      if(!d||!Array.isArray(d.i)){toast("ما لقيت رمز الطلب. انسخ الرسالة كاملة");return}
-      const prev=clone(draft);draft=newDraft();draft.name=String(d.n||"").slice(0,80);draft.due=d.d||"";
-      const parts=[];let custom=false,miss=[];
+      if(!d||!Array.isArray(d.i)||!d.i.length||d.i.length>100||!d.i.every(x=>Array.isArray(x)&&typeof x[0]==="string"&&Number.isInteger(+x[1])&&+x[1]>=1&&+x[1]<=999&&typeof x[2]==="string"&&typeof x[3]==="string")){toast("رمز الطلب غير صالح. انسخ رسالة الطلب كاملة");return}
+      const prev=clone(draft);draft=newDraft();draft.printer=printers[0]?.id||draft.printer;draft.name=String(d.n||"").slice(0,80);draft.due=d.d||"";
+      const parts=[],catalogSelection=[];let custom=false,miss=[];
       for(const [name,q,color,txt] of d.i){
         const pr=prods.find(p=>p.name===name), mi=Math.max(0,mats.findIndex(x=>x.n===(pr?pr.mat:"")));
         if(!pr)miss.push(name);
+        else if(globalThis.CatalogPricing)catalogSelection.push({unit:unitPrice(pr),qty:Math.max(1,+q||1),custom:!!txt});
         if(txt)custom=true;
         const sp=pr&&color?spools.find(s=>s.mat===pr.mat&&s.color.trim()===String(color).trim()):null;
         parts.push({...newPart(mi),name:`${name}${color?" "+color:""}${txt?` «${txt}»`:""}`,w:pr?String(pr.w):"",h:pr?String(pr.h):"",qty:Math.max(1,+q||1),spool:sp?sp.id:""});
       }
       if(parts.length)draft.parts=parts;draft.custom=custom;
+      if(!miss.length&&catalogSelection.length){const estimate=CatalogPricing.total(catalogConfig(),catalogSelection,daysTo(draft.due));if(estimate.n)draft.catalogEstimate={total:estimate.s,cur:S.cur}}
       saveDraft();fillTop();renderParts();recalc();closeSheet();location.hash="calc";
       toast(miss.length?`انحسب الطلب · ما لقيت «${miss[0]}» في منتجاتك، اكتب وزنه ووقته`:"انحسب الطلب ✓ اكتب رقم الزبون وأرسل له السعر","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()});
     };
@@ -1273,7 +1300,7 @@ $("revList").addEventListener("click",e=>{const b=e.target.closest("button[data-
 async function corpBlob(){
   try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"عرض")))}catch(e){}
   const qs=[1,...[S.q1,S.q2,S.q3].map(Number).filter(n=>n>1)].filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>a-b).slice(0,4);
-  const list=prods.slice(0,12), unit=(p,n)=>{const mi=Math.max(0,mats.findIndex(m=>m.n===p.mat));const R=compute({parts:[{...newPart(mi),w:String(p.w),h:String(p.h),qty:n}],printer:draft.printer,labMin:draft.labMin,extra:draft.extra,margin:draft.margin,due:""});return R.total/n};
+  const list=prods.slice(0,12), unit=(p,n)=>catalogProductTotal(p,n)/n;
   const W=1240,F='"Plex Ar", system-ui, sans-serif',P=72,rowH=84,H=420+list.length*rowH+330;
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");x.direction="rtl";
   x.fillStyle="#fff";x.fillRect(0,0,W,H);x.fillStyle="#1f2a31";x.fillRect(0,0,W,230);
@@ -1289,7 +1316,7 @@ async function corpBlob(){
   for(const p of list){
     y+=54;x.textAlign="right";x.fillStyle="#172026";x.font=`600 32px ${F}`;x.fillText(p.name,W-P,y);
     x.fillStyle="#5f6b72";x.font=`400 22px ${F}`;x.fillText(p.mat,W-P,y+26);
-    qs.forEach((n,i)=>{x.textAlign="center";x.fillStyle=i===qs.length-1?"#e85a0c":"#172026";x.font=`700 30px ${F}`;x.fillText(fmt(unit(p,n),n>=10?1:0),P+colW*(qs.length-i-0.5),y+6)});
+    qs.forEach((n,i)=>{x.textAlign="center";x.fillStyle=i===qs.length-1?"#e85a0c":"#172026";x.font=`700 30px ${F}`;x.fillText(fmt(unit(p,n),2),P+colW*(qs.length-i-0.5),y+6)});
     y+=30;x.beginPath();x.moveTo(P,y);x.lineTo(W-P,y);x.stroke();
   }
   y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 28px ${F}`;
@@ -1299,7 +1326,7 @@ async function corpBlob(){
   x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام tarafdesign9",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
-$("corpBtn").onclick=async()=>{if(!prods.length){toast("احفظ منتجاتك أول");return}try{shareBlob(await corpBlob(),`corporate-offer-${today()}.png`)}catch(e){toast("ما قدرت أسوي العرض")}};
+$("corpBtn").onclick=async()=>{if(!globalThis.CatalogPricing){toast("أعد فتح التطبيق لتحميل وحدة التسعير");return}if(!prods.length){toast("احفظ منتجاتك أول");return}try{shareBlob(await corpBlob(),`corporate-offer-${today()}.png`)}catch(e){toast("ما قدرت أسوي العرض")}};
 
 /* social content: "how much does it really cost to print X?" */
 async function contentBlob(){
@@ -1446,20 +1473,17 @@ function renderMats(){
 $("matRows").addEventListener("input",e=>{const i=e.target.dataset.mi;if(i==null)return;mats[+i][e.target.dataset.f]=num(e.target.value);writeLS(K.mats,mats);document.querySelectorAll(".part").forEach((el,k)=>partInfo(el,draft.parts[k]));recalc();renderBadges()});
 $("matRows").addEventListener("change",()=>refreshAll());
 function prodCalc(p){
-  const mi=Math.max(0,mats.findIndex(m=>m.n===p.mat));
-  return compute({parts:[{...newPart(mi),name:p.name,w:String(p.w),h:String(p.h),qty:1}],printer:draft.printer,labMin:draft.labMin,extra:draft.extra,margin:draft.margin,due:""});
+  const R=compute({...catalogProfile(),parts:[catalogPart(p)]});
+  return {...R,total:catalogProductTotal(p,1,false)};
 }
-const prodPrice=p=>num(p.price)>0?num(p.price):prodCalc(p).total;
-function unitPrice(p,base){ // price of one more piece, without the once-per-order work and extras
-  const mi=Math.max(0,mats.findIndex(m=>m.n===p.mat));
-  const raw=compute({parts:[{...newPart(mi),w:String(p.w),h:String(p.h),qty:1}],printer:draft.printer,labMin:"0",extra:"0",margin:draft.margin,due:""},true).total;
-  return num(p.price)>0?Math.max(raw,num(p.price)-base):raw;
-}
+const prodPrice=p=>catalogProductTotal(p,1,true);
 function renderProds(){
-  $("prodList").innerHTML=prods.length?`<ul class="plist static">`+prods.map(p=>{const R=prodCalc(p),pph=R.h>0?(R.total-R.totalCost)/R.h:0;return `<li data-id="${esc(p.id)}"><div><b>${esc(p.name)}</b><span>${esc(p.mat)} · <span class="num">${esc(fmt(p.w,0))}g · ${esc(hm(p.h))}</span> · التكلفة <span class="num">${esc(fmt(R.totalCost,1))}</span> · مقترح <span class="num">${esc(fmt(R.total,0))}</span></span></div><div class="in pprice"><input type="number" inputmode="decimal" min="0" step="any" data-pp="1" value="${p.price?esc(p.price):""}" placeholder="${esc(fmt(R.total,0))}" aria-label="سعر القائمة لـ ${esc(p.name)}"><span>${esc(S.cur)}</span></div><button type="button" class="delx" data-act="rmProd">حذف</button></li>`}).join("")+`</ul><p class="note">سعر القائمة اختياري. إذا تركته فاضي ينحسب المقترح من أسعارك الحالية.</p>`:`<p class="note">ما فيه منتجات محفوظة للحين.</p>`;
+  if(!globalThis.CatalogPricing){$("prodList").textContent="وحدة التسعير غير متاحة حالياً؛ أعد فتح التطبيق بعد التحديث.";$("priceListBtn").hidden=true;return}
+  $("prodList").innerHTML=prods.length?`<ul class="plist static">`+prods.map(p=>{const R=prodCalc(p),pph=R.h>0?(R.total-R.totalCost)/R.h:0;return `<li data-id="${esc(p.id)}"><div><b>${esc(p.name)}</b><span>${esc(p.mat)} · <span class="num">${esc(fmt(p.w,0))}g · ${esc(hm(p.h))}</span> · التكلفة <span class="num">${esc(fmt(R.totalCost,1))}</span> · مقترح <span class="num">${esc(fmt(R.total,2))}</span> · سعر الكتالوج <span class="num">${esc(fmt(prodPrice(p),2))}</span></span></div><div class="in pprice"><input type="number" inputmode="decimal" min="0" step="any" data-pp="1" value="${p.price?esc(p.price):""}" placeholder="${esc(fmt(R.total,2))}" aria-label="سعر القائمة لـ ${esc(p.name)}"><span>${esc(S.cur)}</span></div><button type="button" class="delx" data-act="rmProd">حذف</button></li>`}).join("")+`</ul><p class="note">سعر القائمة هدف لطلب قطعة واحدة قبل خصومات الكمية؛ يطبق الحد المحسوب والحد الأدنى والتقريب وفق الإعدادات الحالية. الكتالوج يعتمد الطابعة الأساسية وقيم التسعير الافتراضية، وليس الطلب المفتوح.</p>`:`<p class="note">ما فيه منتجات محفوظة للحين.</p>`;
   $("priceListBtn").hidden=!prods.length;
 }
 $("prodList").addEventListener("input",e=>{if(!e.target.dataset.pp)return;const p=prods.find(x=>x.id===e.target.closest("li").dataset.id);if(!p)return;p.price=num(e.target.value)||"";writeLS(K.prod,prods)});
+$("prodList").addEventListener("change",e=>{if(e.target.dataset.pp){renderProds();renderOL()}});
 async function priceListBlob(){
   try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"عرض")))}catch(e){}
   const W=1080,F='"Plex Ar", system-ui, sans-serif',P=72,list=prods.slice().sort((a,b)=>prodPrice(a)-prodPrice(b));
@@ -1474,7 +1498,7 @@ async function priceListBlob(){
   for(const p of list){
     y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 34px ${F}`;x.fillText(p.name,W-P,y);
     x.fillStyle="#5f6b72";x.font=`400 22px ${F}`;x.fillText(p.mat,W-P,y+28);
-    x.textAlign="left";x.fillStyle="#e85a0c";x.font=`700 38px ${F}`;x.fillText(`${fmt(prodPrice(p),0)} ${S.cur}`,P,y+6);
+    x.textAlign="left";x.fillStyle="#e85a0c";x.font=`700 38px ${F}`;x.fillText(`${fmt(prodPrice(p),2)} ${S.cur}`,P,y+6);
     y+=32;x.beginPath();x.moveTo(P,y+10);x.lineTo(W-P,y+10);x.stroke();
   }
   x.textAlign="center";x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;x.fillText("الأسعار للقطعة الوحدة، وتختلف حسب الحجم والكمية واللون",W/2,H-(S.shopLine?120:80));
