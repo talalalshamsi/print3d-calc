@@ -1,0 +1,69 @@
+name: Gemini Issue Assistant
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "رقم الـ Issue (مثال: 5)"
+        required: true
+        default: "5"
+      prompt:
+        description: "المهمة المطلوبة من Gemini"
+        required: true
+        default: "اقرأ تفاصيل الـ Issue واقترح ملخصاً تقنياً بالخطوات القادمة."
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  reply-with-gemini:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.comment.body, '@gemini')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Call Gemini API & Post Comment
+        uses: actions/github-script@v7
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        with:
+          script: |
+            const issueNumber = context.eventName === 'workflow_dispatch'
+              ? Number(context.payload.inputs.issue_number)
+              : context.issue.number;
+
+            const userPrompt = context.eventName === 'workflow_dispatch'
+              ? context.payload.inputs.prompt
+              : context.payload.comment.body;
+
+            const { data: issue } = await github.rest.issues.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber
+            });
+
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`;
+            const response = await fetch(apiUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{
+                  parts: [{
+                    text: `أنت مساعد تقني لمشروع INCIRA 3D. عنوان الـ Issue: ${issue.title}\n\nالتفاصيل:\n${issue.body}\n\nالطلب:\n${userPrompt}\n\nاكتب رداً مختصراً ومنظماً ومفيداً.`
+                  }]
+                }]
+              })
+            });
+
+            const result = await response.json();
+            const replyText = result?.candidates?.[0]?.content?.parts?.[0]?.text
+              || `تعذر استخراج رد من Gemini API. التفاصيل: ${JSON.stringify(result).slice(0, 300)}`;
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body: `**رد Gemini التلقائي:**\n\n${replyText}`
+            });
