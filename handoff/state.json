@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "caseId": "INCIRA-HANDOFF-20261217",
+  "project": "INCIRA 3D",
+  "issue": "https://github.com/talalalshamsi/print3d-calc/issues/25",
+  "mode": "free-route-documentation-only",
+  "fixture": {
+    "materialRateFilsPerKg": 12000,
+    "massGrams": 75,
+    "operatingCostFils": 250,
+    "materialCostFils": 900,
+    "partialTotalFils": 1150,
+    "excludes": ["electricity", "labor", "other expenses", "profit", "tax"]
+  },
+  "rules": {
+    "noPaidApi": true,
+    "noProductionChange": true,
+    "syntheticDataOnly": true,
+    "dotPersonalOnly": true
+  },
+  "stages": [
+    {
+      "id": "H0",
+      "actor": "ChatGPT",
+      "status": "REPORT_READY",
+      "report": {
+        "previous": null,
+        "evidence": "https://github.com/talalalshamsi/print3d-calc/issues/25",
+        "result": "75 g × 120 AED/kg = 9 AED; plus 2.50 AED operating cost gives 11.50 AED.",
+        "limits": "Synthetic partial cost only; not a sale price.",
+        "next": "Claude independently checks the fixture and one edge case."
+      }
+    },
+    { "id": "H1", "actor": "Claude", "status": "QUEUED" },
+    { "id": "H2", "actor": "Muse", "status": "QUEUED" },
+    { "id": "H3", "actor": "Gemini", "status": "QUEUED" },
+    { "id": "H4", "actor": "ChatGPT", "status": "QUEUED" }
+  ]
+}
