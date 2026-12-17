@@ -62,7 +62,7 @@ async function run(){
   await call("Page.setDownloadBehavior",{behavior:"allow",downloadPath:downloads});
   const version=await call("Browser.getVersion");console.log("REAL BROWSER:",version.product,"| mobile viewport 430 × 932 | synthetic profile");
   await go(origin+"/__fixture",'document.title==="INCIRA synthetic fixture"');
-  const fixtures={[key.set]:{shopName:"Synthetic shop",shopWa:"",cur:"AED",labRate:0,kwh:0,fail:0,vat:5,minOrder:0,rushPct:0},[key.mats]:[{n:"PLA",p:120,d:1.24}],[key.prn]:[{id:"p",name:"Synthetic",watt:0,price:0,life:1,maint:0}],[key.spl]:[{id:"blue",mat:"PLA",color:"Blue",left:1000,size:1000,empty:250}],[key.prod]:[{name:"Synthetic charm",mat:"PLA",w:40,h:.5}]};
+  const fixtures={[key.set]:{shopName:"Synthetic shop",shopWa:"",cur:"AED",labRate:0,kwh:0,fail:0,vat:5,minOrder:0,rushPct:0},[key.mats]:[{n:"PLA",p:120,d:1.24}],[key.prn]:[{id:"p",name:"Synthetic",watt:0,price:0,life:1,maint:0}],[key.spl]:[{id:"blue",mat:"PLA",color:"Blue",left:1000,size:1000,empty:250},{id:"red",mat:"PLA",color:"Red",left:1000,size:1000,empty:250}],[key.prod]:[{name:"Synthetic charm",mat:"PLA",w:40,h:.5}]};
   await evalJS(`Object.entries(${js(fixtures)}).forEach(([k,v])=>localStorage.setItem(k,JSON.stringify(v)));true`);
   await go(origin+"/index.html#settings",appReady);
   assert.equal(await evalJS('innerWidth'),430);
@@ -97,8 +97,46 @@ async function run(){
   await set('#sheetBody [name="amt"]',"12");before=await snapshot();await fault(key.jobs);await click('#sheetBody [data-o="rcp"]');
   assert.equal(await snapshot(),before);await click('#sheetBody [data-o="rcp"]');
   assert.equal((await read("jobs"))[0].paid,12);assert.equal(Number((await read("draft")).paid),12);assert.equal((await read("inv")).length,2);
+  // Download both PDF documents through the real UI, verify PDF xref and embedded JPEG.
+  const docs=await read("inv");
+  for(const d of docs){
+    await click(`#sheetBody [data-doc="${d.id}"] [data-act="dpdf"]`);
+    const name=await until(()=>fs.readdirSync(downloads).find(f=>f.startsWith(d.no+"-")&&f.endsWith(".pdf")),d.no+" PDF download");
+    const buffer=fs.readFileSync(path.join(downloads,name)),pdf=buffer.toString("latin1");
+    assert.ok(buffer.length>10000&&pdf.startsWith("%PDF-1.4"),"real PDF produced");
+    assert.match(pdf,/\/Type \/Page\b/);assert.match(pdf,/\/Filter \/DCTDecode/);
+    const offset=Number(pdf.match(/startxref\s+(\d+)\s+%%EOF/)[1]);assert.equal(pdf.slice(offset,offset+4),"xref");
+    const rows=pdf.slice(offset).split("\n").slice(3,8);
+    assert.equal(rows.length,5);
+    for(let i=0;i<rows.length;i++)assert.equal(pdf.slice(Number(rows[i].slice(0,10)),Number(rows[i].slice(0,10))+7),`${i+1} 0 obj`);
+    const jpeg=pdf.indexOf("stream\n",pdf.indexOf("/DCTDecode"))+7;assert.equal(buffer[jpeg],0xff);assert.equal(buffer[jpeg+1],0xd8);
+    const info=spawnSync("pdfinfo",[path.join(downloads,name)],{encoding:"utf8"});
+    if(!info.error){assert.equal(info.status,0,info.stderr);assert.match(info.stdout,/Pages:\s+1/);console.log("PDF parser:",d.no,"one page")}
+  }
+  mark("actual invoice and receipt PDF downloads, PDF object references and embedded image validated");
   await click("#sheetX");await route("calc");assert.equal(await evalJS('document.querySelector("#paid").value'),"12");
   await click("#save");assert.equal((await read("jobs"))[0].paid,12);mark("invoice + receipt quota rollback, retry and draft payment persistence");
+  await route("stock");await click('[data-sid="blue"] [data-act="label"]');
+  await wait('document.querySelector("#sheetBody img.lbl")?.naturalWidth>0',"actual spool label image");
+  // Rasterize the exact generated label. Load the same shipped QR decoder used on Safari.
+  const qr=await evalJS(`(async()=>{const im=document.querySelector("#sheetBody img.lbl");const c=document.createElement("canvas");c.width=im.naturalWidth;c.height=im.naturalHeight;c.getContext("2d").drawImage(im,0,0);window.__labelCanvas=c;
+    if(!window.jsQR)await new Promise((ok,no)=>{const s=document.createElement("script");s.src="jsqr.min.js";s.onload=ok;s.onerror=no;document.head.append(s)});
+    const x=c.getContext("2d");return jsQR(x.getImageData(0,0,c.width,c.height).data,c.width,c.height)?.data})()`);
+  assert.match(qr,/#s-blue$/);await click("#sheetX");
+  // No physical camera. Feed the original label through an actual MediaStream into the
+  // app's video/canvas decoder, then verify the scanner releases its track.
+  await evalJS(`(()=>{Object.defineProperty(window,"BarcodeDetector",{value:undefined,configurable:true});const c=document.createElement("canvas");c.width=640;c.height=Math.round(640*window.__labelCanvas.height/window.__labelCanvas.width);
+    const x=c.getContext("2d");const draw=()=>x.drawImage(window.__labelCanvas,0,0,c.width,c.height);draw();window.__syntheticTimer=setInterval(draw,75);const stream=c.captureStream(15);window.__fixtureStream=stream;
+    Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>stream,configurable:true});return true})()`);
+  await click("#scanBtn");await wait('document.querySelector("#sheetTitle").textContent==="PLA · Blue"&&!document.querySelector("#sheet").hidden',"QR scanner recognized actual label via synthetic camera");
+  assert.equal(await evalJS('window.__fixtureStream.getTracks().every(t=>t.readyState==="ended")'),true);await evalJS("clearInterval(window.__syntheticTimer);true");
+  await click("#sheetX");
+  await evalJS(`Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>{throw new DOMException("synthetic denial","NotAllowedError")},configurable:true});true`);
+  await click("#scanBtn");await wait('document.querySelector("#sheetBody [data-o=msg]")?.textContent.includes("اسمح للتطبيق")',"camera permission denied message");await click("#sheetX");
+  mark("actual QR label decoded by shipped jsQR and scanner via synthetic camera stream; tracks released; permission denial handled");
+  await click("#allLabels");await wait('!document.querySelector("#imgModal").hidden&&document.querySelector("#imgOut").naturalWidth>0',"batch labels image");
+  const batch=await evalJS(`(()=>{const img=document.querySelector("#imgOut"),c=document.createElement("canvas");c.width=900;c.height=400;const x=c.getContext("2d");return [0,1].map(i=>{x.clearRect(0,0,900,400);x.drawImage(img,24+i*924,24,900,400,0,0,900,400);return jsQR(x.getImageData(0,0,900,400).data,900,400)?.data})})()`);
+  assert.equal(batch.length,2);assert.match(batch[0],/#s-blue$/);assert.match(batch[1],/#s-red$/);await click("#imgClose");mark("two QR labels generated in batch and independently decoded");
   await route("settings");await click("#expJson");
   const file=await until(()=>fs.readdirSync(downloads).find(x=>x.endsWith(".json")),"real backup download");const backupPath=path.join(downloads,file);
   const data=JSON.parse(fs.readFileSync(backupPath,"utf8"));assert.equal(data.jobs[0].paid,12);assert.equal(data.spools[0].left,880);assert.equal(data.invs.length,2);
@@ -116,6 +154,6 @@ async function run(){
   unavailable=true;await reload();assert.equal((await read("jobs"))[0].paid,12);assert.equal((await read("spl"))[0].left,880);
   mark("PWA reload with localhost server unavailable retained restored records");
   assert.deepEqual(cdp.errors,[],"no uncaught page JS errors");
-  console.log("REAL BROWSER SMOKE: ALL 7 CHECKPOINTS PASSED");
+  console.log("REAL BROWSER SMOKE: ALL 10 CHECKPOINTS PASSED");
 }
 run().catch(e=>{console.error("REAL BROWSER SMOKE FAILED:",e.stack||e);if(cdp?.errors.length)console.error("PAGE EXCEPTIONS:",cdp.errors);process.exitCode=1}).finally(async()=>{cdp?.ws.close();if(browser){browser.kill("SIGTERM");await pause(500);if(browser.exitCode===null)browser.kill("SIGKILL")}server.close();fs.rmSync(tmp,{recursive:true,force:true})});
