@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="7.5.7";
+const APP_VERSION="7.5.8";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA · حاسبة 3D مجانية من ترف";
 /* ============ constants ============ */
@@ -1910,6 +1910,45 @@ function inspectBackup(d){
   if(!replaces.length&&!merges.length)fail("ملف النسخة ما يحتوي أقسام قابلة للاستعادة");
   return {version:v,replaces,merges};
 }
+function backupInventoryConflict(d){
+  // Replacing an older stock snapshot while keeping newer local orders would
+  // disconnect delivered/printing orders from the grams they consumed.
+  if(!Array.isArray(d.spools)&&!Array.isArray(d.log))return null;
+  const incoming=new Map((Array.isArray(d.jobs)?d.jobs:[]).map(j=>[String(j.id),j]));
+  const footprint=j=>JSON.stringify({
+    used:!!j.used,
+    ded:(Array.isArray(j.ded)?j.ded:[])
+      .filter(x=>x&&x.id&&num(x.g)>0)
+      .map(x=>[String(x.id),+num(x.g).toFixed(3)])
+      .sort((a,b)=>a[0].localeCompare(b[0])||a[1]-b[1])
+  });
+  const hasHistory=j=>!!j.used||Array.isArray(j.ded)&&j.ded.some(x=>num(x&&x.g)>0);
+  const stockSignature=list=>JSON.stringify((Array.isArray(list)?list:[])
+    .map(s=>[String(s.id),String(s.mat||""),+num(s.left).toFixed(3)])
+    .sort((a,b)=>a[0].localeCompare(b[0])));
+  const logSignature=list=>JSON.stringify(Array.isArray(list)?list:[]);
+  const incomingSpoolIds=new Set((Array.isArray(d.spools)?d.spools:spools).map(s=>String(s.id)));
+  for(const saved of incoming.values())if(hasHistory(saved)){
+    if(!Array.isArray(saved.ded)||!saved.ded.length)return saved;
+    if(saved.ded.some(x=>!incomingSpoolIds.has(String(x&&x.id))))return saved;
+  }
+  for(const current of jobs){
+    if(!hasHistory(current))continue;
+    const saved=incoming.get(String(current.id));
+    if(!saved||footprint(saved)!==footprint(current))return current;
+  }
+  // When local consumed orders survive the merge, replacing their stock or
+  // movement snapshot is safe only if the inventory-critical values match.
+  if(jobs.some(hasHistory)){
+    if(Array.isArray(d.spools)&&stockSignature(d.spools)!==stockSignature(spools))return {name:"المخزون الحالي"};
+    if(Array.isArray(d.log)&&logSignature(d.log)!==logSignature(log))return {name:"سجل المخزون الحالي"};
+  }
+  return null;
+}
+function assertBackupInventoryTimeline(d){
+  const conflict=backupInventoryConflict(d);
+  if(conflict)throw new Error(`لا يمكن استعادة مخزون أقدم مع وجود طلب أحدث (${conflict.name||"طلب محفوظ"}). صدّر نسخة حالية أو استعد النسخة على جهاز فارغ.`);
+}
 // Prepare all serialized values before writing. If a write fails, restore keys changed so far.
 function commitBackupStorage(storage,entries){
   const prepared=entries.map(([key,value])=>({key,previous:storage.getItem(key),next:JSON.stringify(value)}));
@@ -1950,6 +1989,7 @@ function persistImportedState(){
 function renderImportedState(){fillSettings();fillTop();renderParts();recalc();refreshAll()}
 function applyImportedBackup(d){
   inspectBackup(d);
+  assertBackupInventoryTimeline(d);
   const before=captureBackupState();
   let rollback=null;
   try{
@@ -1986,7 +2026,7 @@ function applyImportedBackup(d){
 $("impFile").addEventListener("change",async e=>{
   const f=e.target.files&&e.target.files[0];e.target.value="";if(!f)return;
   let d,summary;
-  try{d=JSON.parse(await f.text());summary=inspectBackup(d)}
+  try{d=JSON.parse(await f.text());summary=inspectBackup(d);assertBackupInventoryTimeline(d)}
   catch(err){toast(err instanceof SyntaxError?"الملف ليس نسخة JSON صالحة":(err.message||"النسخة غير صالحة"));return}
   const row=(title,items)=>items.length?`<p class="note"><b>${esc(title)}</b> ${esc(items.join("، "))}</p>`:"";
   sheet("معاينة استعادة النسخة",`

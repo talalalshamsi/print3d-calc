@@ -17,7 +17,7 @@ function setup(){
   const events=[];
   const sandbox={storageBlocked:false,blockStorage(){sandbox.storageBlocked=true;events.push(["blocked"])},...JSON.parse(JSON.stringify(state)),SET_DEF:JSON.parse(JSON.stringify(state.S)),K:Object.fromEntries(keys.map(k=>[k,k])),localStorage:storage,clone:x=>JSON.parse(JSON.stringify(x)),num:(x,def=0)=>Number.isFinite(parseFloat(x))&&parseFloat(x)>=0?parseFloat(x):def,today:()=>"2026-01-01",EXP_CATS:[],migrateJob:()=>{},esc:x=>String(x).replace(/</g,"&lt;"),fillSettings(){},fillTop(){},renderParts(){},recalc(){},refreshAll(){},toast:(x)=>events.push(["toast",x]),closeSheet:()=>events.push(["close"]),sheet:(title,html,mount)=>{events.push(["sheet",title,html]);mount({querySelector(selector){return buttons[selector.match(/data-o="([^"]+)"/)[1]]}})},$:(id)=>elements[id]??(elements[id]={addEventListener(type,fn){this.listener=fn},click(){events.push(["click",id])}})};
   vm.createContext(sandbox);
-  vm.runInContext(block+"\nthis.inspect=inspectBackup;this.commit=commitBackupStorage;this.apply=applyImportedBackup;this.capture=captureBackupState;",sandbox);
+  vm.runInContext(block+"\nthis.inspect=inspectBackup;this.commit=commitBackupStorage;this.apply=applyImportedBackup;this.capture=captureBackupState;this.inventoryConflict=backupInventoryConflict;",sandbox);
   const map={set:"S",mats:"mats",prn:"printers",spl:"spools",logo:"logo",draft:"draft",jobs:"jobs",log:"log",shop:"shop",prod:"prods",exp:"exps",inv:"invs"};
   for(const [k,v] of Object.entries(map))storage.setItem(k,JSON.stringify(state[v]));
   return {sandbox,storage,values,events,buttons,elements,state};
@@ -33,6 +33,50 @@ test("invalid application, future format, null record and empty materials are re
 test("choosing a file only previews it; cancelling changes neither state nor storage",async()=>{const x=setup();const a=snap(x),b=stored(x);await choose(x,fixture());assert.equal(x.events[0][0],"sheet");assert.equal(snap(x),a);assert.equal(stored(x),b);x.buttons.cancel.onclick();assert.equal(snap(x),a);assert.equal(stored(x),b)});
 test("invalid input does not open preview or change storage",async()=>{const x=setup();const a=snap(x),b=stored(x);await choose(x,{app:"wrong"});assert.equal(x.events[0][0],"toast");assert.equal(snap(x),a);assert.equal(stored(x),b)});
 test("confirm replaces intended data and merges jobs; re-import does not duplicate",async()=>{const x=setup();await choose(x,fixture());x.buttons.apply.onclick();assert.equal(x.sandbox.spools[0].id,"s2");assert.equal(x.sandbox.jobs.length,1);assert.equal(x.sandbox.draft.printer,"p2");assert.equal(JSON.parse(x.storage.getItem("spl"))[0].id,"s2");assert.equal(x.sandbox.apply(fixture()),0);assert.equal(x.sandbox.jobs.length,1)});
+test("older stock snapshot is rejected when a newer consumed order would survive the merge",async()=>{
+  const x=setup(),current={id:"newer-job",name:"Delivered order",st:"done",used:true,ded:[{id:"s1",g:120}],R:{total:60},date:"2026-01-02"};
+  x.sandbox.jobs.push(current);x.storage.setItem("jobs",JSON.stringify(x.sandbox.jobs));
+  const d=fixture(),a=snap(x),b=stored(x);
+  await choose(x,d);
+  assert.equal(x.events.at(-1)[0],"toast");
+  assert.match(x.events.at(-1)[1],/لا يمكن استعادة مخزون أقدم/);
+  assert.equal(snap(x),a);assert.equal(stored(x),b);
+  assert.throws(()=>x.sandbox.apply(d),/لا يمكن استعادة مخزون أقدم/);
+});
+test("matching inventory footprint permits a consistent snapshot restore",()=>{
+  const x=setup(),current={id:"same-job",name:"Same order",st:"done",used:true,ded:[{id:"s1",g:20}],R:{total:60},date:"2026-01-02"};
+  x.sandbox.jobs.push(current);
+  const d=fixture();d.spools=JSON.parse(JSON.stringify(x.sandbox.spools));d.log=[];d.jobs=[JSON.parse(JSON.stringify(current))];
+  assert.equal(x.sandbox.inventoryConflict(d),null);
+  assert.doesNotThrow(()=>x.sandbox.apply(d));
+});
+test("matching used order cannot hide an older full spool snapshot",()=>{
+  const x=setup(),current={id:"same-job",name:"Delivered",st:"done",used:true,ded:[{id:"s1",g:20}],R:{total:60},date:"2026-01-02"};
+  x.sandbox.jobs.push(current);
+  const d=fixture();d.jobs=[JSON.parse(JSON.stringify(current))];d.spools=[{id:"s1",mat:"PLA",left:120}];d.log=[];
+  assert.equal(x.sandbox.inventoryConflict(d).name,"المخزون الحالي");
+  assert.throws(()=>x.sandbox.apply(d),/لا يمكن استعادة مخزون أقدم/);
+});
+test("legacy backup cannot replace a newer inventory movement log",()=>{
+  const x=setup(),current={id:"same-job",name:"Printing",st:"printing",used:true,ded:[{id:"s1",g:20}],R:{total:60},date:"2026-01-02"};
+  x.sandbox.jobs.push(current);x.sandbox.log.push({id:"move",type:"use",spool:"s1",g:20,job:"same-job"});
+  const d={app:"print3d-calc",v:3,settings:{cur:"AED"},jobs:[JSON.parse(JSON.stringify(current))],log:[]};
+  assert.equal(x.sandbox.inventoryConflict(d).name,"سجل المخزون الحالي");
+  assert.throws(()=>x.sandbox.apply(d),/لا يمكن استعادة مخزون أقدم/);
+});
+test("status-only lifecycle progress is safe when stock deductions and snapshots match",()=>{
+  const x=setup(),current={id:"same-job",name:"Delivered",st:"done",used:true,ded:[{id:"s1",g:20}],R:{total:60},date:"2026-01-02"};
+  x.sandbox.jobs.push(current);
+  const saved={...JSON.parse(JSON.stringify(current)),st:"printing"};
+  const d=fixture();d.spools=JSON.parse(JSON.stringify(x.sandbox.spools));d.log=[];d.jobs=[saved];
+  assert.equal(x.sandbox.inventoryConflict(d),null);
+});
+test("consumed backup order cannot reference a spool absent from its snapshot",()=>{
+  const x=setup(),saved={id:"saved-job",name:"Broken",st:"done",used:true,ded:[{id:"missing",g:20}],R:{total:60},date:"2026-01-02"};
+  const d=fixture();d.jobs=[saved];
+  assert.equal(x.sandbox.inventoryConflict(d),saved);
+  assert.throws(()=>x.sandbox.apply(d),/لا يمكن استعادة مخزون أقدم/);
+});
 test("failed storage write rolls back every previously changed key and memory",()=>{const x=setup();const a=snap(x),b=stored(x);x.storage.failKey="spl";assert.throws(()=>x.sandbox.apply(fixture()));assert.equal(snap(x),a);assert.equal(stored(x),b)});
 test("rendering failure after storage commit restores prior storage and memory",()=>{const x=setup();const a=snap(x),b=stored(x);x.sandbox.refreshAll=()=>{throw new Error("synthetic render fault")};assert.throws(()=>x.sandbox.apply(fixture()));assert.equal(snap(x),a);assert.equal(stored(x),b)});
 
