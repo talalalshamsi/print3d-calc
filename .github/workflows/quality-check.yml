@@ -33,3 +33,5 @@ jobs:
           node --check sw.js
       - name: Run all repository tests
         run: node --test tests/*.test.cjs
+      - name: Real browser mobile-viewport verification (localhost only)
+        run: node qa/browser-smoke.cjs
