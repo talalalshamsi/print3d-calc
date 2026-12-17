@@ -47,7 +47,7 @@ async function run(){
   const evalJS=async(expression)=>{const r=await call("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true,userGesture:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value};
   const js=JSON.stringify;
   const wait=(expr,label)=>until(()=>evalJS(expr),label);
-  const click=async selector=>evalJS(`(()=>{const el=document.querySelector(${js(selector)});if(!el||el.disabled||!el.getClientRects().length)throw Error("not interactable: "+${js(selector)});el.scrollIntoView({block:"center"});el.click();return true})()`);
+  const click=async selector=>evalJS(`(()=>{const el=[...document.querySelectorAll(${js(selector)})].find(x=>!x.disabled&&x.getClientRects().length&&getComputedStyle(x).visibility!=="hidden");if(!el)throw Error("not interactable: "+${js(selector)});el.scrollIntoView({block:"center"});el.click();return true})()`);
   const set=async(selector,value,event="input")=>evalJS(`(()=>{const el=document.querySelector(${js(selector)});if(!el||el.disabled)throw Error("not available: "+${js(selector)});el.value=${js(value)};el.dispatchEvent(new Event(${js(event)},{bubbles:true}));return el.value})()`);
   const read=k=>evalJS(`JSON.parse(localStorage.getItem(${js(key[k])})||"null")`);
   const go=async(url,ready)=>{await call("Page.navigate",{url});await wait(`location.href===${js(url)}&&document.readyState==="complete"&&(${ready})`,"navigate "+url)};
