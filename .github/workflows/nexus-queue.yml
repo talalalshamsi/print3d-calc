@@ -1,0 +1,104 @@
+name: INCIRA Nexus Task Queue
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: incira-nexus-queue
+  cancel-in-progress: false
+
+jobs:
+  queue:
+    if: >-
+      ${{ github.repository == 'talalalshamsi/print3d-calc' &&
+          github.actor == github.repository_owner &&
+          github.triggering_actor == github.repository_owner &&
+          github.event.issue.number == 5 &&
+          github.event.comment.user.login == github.repository_owner &&
+          startsWith(github.event.comment.body, '/nexus ') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Create or inspect role tickets (GitHub only)
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const hub = 5;
+            const payload = context.payload;
+            const command = String(payload.comment?.body || '');
+            // Fixed grammar: no arbitrary prompt, mentions, customer data or links.
+            const match = /^\/nexus (queue|status) pr:([1-9][0-9]{0,5})$/.exec(command);
+            if (owner !== 'talalalshamsi' || repo !== 'print3d-calc' ||
+                context.eventName !== 'issue_comment' || payload.action !== 'created' ||
+                payload.issue?.number !== hub || payload.issue.pull_request ||
+                payload.comment?.user?.login !== owner || context.actor !== owner ||
+                !Number.isSafeInteger(payload.comment?.id) || payload.comment.id <= 0 ||
+                !match) {
+              core.notice('Ignored: only the owner may issue an exact command in Issue #5.');
+              return;
+            }
+            const number = Number(match[2]);
+            const pr = (await github.rest.pulls.get({owner, repo, pull_number: number})).data;
+            if (pr.number !== number || pr.state !== 'open' || pr.merged ||
+                pr.head?.repo?.full_name !== owner + '/' + repo ||
+                !/^[a-f0-9]{40}$/.test(pr.head.sha)) {
+              throw new Error('Open same-repository PR with an immutable SHA required.');
+            }
+            const sha = pr.head.sha;
+            const roles = [
+              ['ChatGPT','coordination','Coordinate findings, reproduce regressions and propose minimal draft fixes.'],
+              ['Claude','review','Independently review code, data integrity, security and compatibility; report evidence.'],
+              ['Gemini','compatibility','Check technical compatibility and document sources; distinguish evidence from estimates.'],
+              ['Muse','qa','Test in an isolated browser using synthetic data only; include mobile/PWA limitations.']
+            ];
+            const root = 'https://github.com/' + owner + '/' + repo;
+            const items = await github.paginate(github.rest.issues.listForRepo,
+              {owner, repo, state: 'all', per_page: 100});
+            const summaries = await github.paginate(github.rest.issues.listComments,
+              {owner, repo, issue_number: hub, per_page: 100});
+            const sourceMarker = '<!-- incira-nexus-command:' + payload.comment.id + ' -->';
+            const trusted = item => item.user?.login === owner || item.user?.login === 'github-actions[bot]';
+            if (summaries.some(item => trusted(item) && String(item.body || '').startsWith(sourceMarker))) {
+              core.notice('Command already summarized; no duplicate work.');
+              return;
+            }
+            const results = [];
+            for (const [role, key, scope] of roles) {
+              const marker = '<!-- incira-nexus:v1:pr' + number + ':' + sha + ':' + key + ' -->';
+              const title = '[Nexus] ' + role + ' | PR #' + number + ' | ' + sha.slice(0,12);
+              const matches = items.filter(item => !item.pull_request && trusted(item) &&
+                item.title === title && String(item.body || '').startsWith(marker + '\n'));
+              if (matches.length > 1) throw new Error('Duplicate role tickets: owner reconciliation needed.');
+              let ticket = matches[0];
+              if (!ticket && match[1] === 'queue') {
+                const body = [
+                  marker,
+                  'Role: **' + role + '** (logical owner; not a GitHub account assignment).',
+                  'Delivery: **QUEUED — agent receipt not confirmed**.',
+                  'Hub: ' + root + '/issues/' + hub,
+                  'Review target: ' + root + '/pull/' + number,
+                  'Immutable revision: `' + sha + '`',
+                  '',
+                  scope,
+                  '',
+                  'Reply here with role, revision, status (CLAIMED / BLOCKED / REPORT_READY), findings, evidence, tests and limitations. A human owner verifies evidence before closure.',
+                  'Synthetic data only. No credentials, customers, external AI requests, production deployment, permission changes or merge. Do not claim completion without evidence.'
+                ].join('\n');
+                ticket = (await github.rest.issues.create({owner, repo, title, body})).data;
+                items.push(ticket);
+              }
+              results.push(ticket
+                ? '- ' + role + ': #' + ticket.number + ' — ' + (ticket.state === 'closed' ? 'closed (verify evidence)' : 'open (receipt unverified)')
+                : '- ' + role + ': no ticket for this revision');
+            }
+            await github.rest.issues.createComment({
+              owner, repo, issue_number: hub,
+              body: [sourceMarker, '**INCIRA Nexus | PR #' + number + '**', 'Revision: `' + sha + '`',
+                ...results, '', 'GitHub queue only. No AI endpoint was called. Open/closed does not certify delivery, testing or approval.'].join('\n')
+            });
