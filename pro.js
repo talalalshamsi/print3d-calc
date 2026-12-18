@@ -176,5 +176,21 @@
   }
   function skuTaken(prods,sku,exceptId){return !!sku&&(prods||[]).some(p=>p.id!==exceptId&&String(p.sku||"").toUpperCase()===sku)}
 
-  return {OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  /* ---------- invoices (spec §8) ---------- */
+  // Two looks of the same document: ivory for sharing on phones, white for printing (low ink).
+  const INVOICE_THEMES={
+    ivory:{bg:"#FCF5EE",hd:"#F9EAE1",line:"#F2C4AA",ink:"#7A1322",text:"#2a1418",mut:"#76585c",box:"#F9EAE1",tot:"#7A1322",gold:"#b8955a"},
+    print:{bg:"#FFFFFF",hd:"#FFFFFF",line:"#7A1322",ink:"#7A1322",text:"#111111",mut:"#555555",box:"#FFFFFF",tot:"#111111",gold:"#7A1322"}
+  };
+  // Plain text in the QR so any phone camera can read and check it; no link, no tracking.
+  function invoiceQRText(d,shop){
+    const money=v=>(Math.round((+v||0)*100)/100).toFixed(2);
+    const parts=[String(shop||"INCIRA").slice(0,40),d.no,d.t,`${d.cur||""} ${money(d.kind==="rcp"?d.amt:d.total)}`.trim()];
+    if(d.kind!=="rcp"&&+d.vat>0)parts.push(`VAT ${money(d.vat)}`);
+    if(d.kind!=="rcp"&&d.trn)parts.push(`TRN ${d.trn}`);
+    if(d.void)parts.push("VOID");
+    return parts.join(" | ");
+  }
+
+  return {INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });

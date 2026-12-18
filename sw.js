@@ -1,8 +1,8 @@
 // غيّر رقم النسخة كل ما تعدّل ملفات التطبيق عشان الجوال ينزّل التحديث
-const VERSION = "v28";
+const VERSION = "v29";
 const CACHE = "p3dcalc-" + VERSION;
 const CORE = [
-  "./", "./index.html", "./styles.css", "./app.js", "./catalog-pricing.js", "./pro.js", "./manifest.webmanifest",
+  "./", "./index.html", "./styles.css", "./app.js", "./catalog-pricing.js", "./pro.js", "./i18n.js", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png",
   "./apple-touch-icon.png", "./favicon-32.png", "./logo-incira.webp",
   "./plex-ar-400.woff2", "./plex-ar-600.woff2", "./plex-ar-700.woff2",

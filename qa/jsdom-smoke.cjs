@@ -1,19 +1,22 @@
 // Run: npm i jsdom (anywhere), then: JSDOM_PATH=/path/node_modules/jsdom node qa/jsdom-smoke.cjs .
 // Simulation only: it does not replace a real iPhone/Safari test.
 // jsdom smoke: load the real index.html with its real scripts, click through the v8 features.
-const {JSDOM,VirtualConsole}=require(process.env.JSDOM_PATH||"jsdom");
+const {JSDOM,VirtualConsole,ResourceLoader}=require(process.env.JSDOM_PATH||"jsdom");
+// Serve the repo's own files for scripts the app loads on demand (QR generator); nothing from the network.
+class LocalLoader extends ResourceLoader{fetch(url,opts){const m=url.match(/\/print3d-calc\/([\w.-]+\.js)$/);if(!m)return Promise.resolve(Buffer.from(""));return Promise.resolve(fs.readFileSync(path.join(process.argv[2],m[1])))}}
 const fs=require("fs"),path=require("path");
 const root=process.argv[2];
 const errors=[];
-const vc=new VirtualConsole();vc.on("jsdomError",e=>errors.push("jsdom: "+(e.message||e)));vc.on("error",e=>errors.push("console.error: "+e));
+const vc=new VirtualConsole();vc.on("jsdomError",e=>{const m=String(e.message||e);if(/Not implemented: navigation/.test(m))return; /* download links: jsdom limit */errors.push("jsdom: "+m)});vc.on("error",e=>errors.push("console.error: "+e));
 const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link rel="stylesheet" href="styles.css">',()=>"<style>"+fs.readFileSync(path.join(root,"styles.css"),"utf8").replace(/@font-face\{[^}]*\}/g,"")+"</style>").replace(/<script src="([^"]+)"><\/script>/g,(m,src)=>`<script>${fs.readFileSync(path.join(root,src),"utf8")}<\/script>`);
-const dom=new JSDOM(html,{url:"https://talalalshamsi.github.io/print3d-calc/#home",runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc,
-  beforeParse(w){w.scrollTo=()=>{};w.matchMedia=()=>({matches:false,addEventListener(){}});w.HTMLCanvasElement.prototype.getContext=()=>null;w.URL.createObjectURL=()=>"blob:x";w.URL.revokeObjectURL=()=>{};w.open=()=>({});w.localStorage.setItem("p3dcalc_spools_v1",JSON.stringify([{id:"s1",mat:"PLA",color:"أبيض",left:1000,size:1000,empty:250,price:120}]));}});
+const dom=new JSDOM(html,{url:"https://talalalshamsi.github.io/print3d-calc/#home",runScripts:"dangerously",resources:new LocalLoader(),pretendToBeVisual:true,virtualConsole:vc,
+  beforeParse(w){w.scrollTo=()=>{};w.matchMedia=()=>({matches:false,addEventListener(){}});w.__draw={text:[],rects:0};w.HTMLCanvasElement.prototype.getContext=function(){const rec=w.__draw;return new Proxy({},{get(t,k){if(k==="measureText")return s=>({width:String(s).length*10});if(k==="fillText")return s=>rec.text.push(String(s));if(k==="fillRect")return ()=>{rec.rects++};if(k in t)return t[k];return ()=>{}},set(t,k,v){t[k]=v;return true}})};w.HTMLCanvasElement.prototype.toBlob=function(cb){cb({arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer})};w.document.fonts={load:async()=>[]};w.TextEncoder=TextEncoder;w.navigator.canShare=()=>false;w.URL.createObjectURL=()=>"blob:x";w.URL.revokeObjectURL=()=>{};w.open=()=>({});w.localStorage.setItem("p3dcalc_spools_v1",JSON.stringify([{id:"s1",mat:"PLA",color:"أبيض",left:1000,size:1000,empty:250,price:120}]));}});
 const w=dom.window,d=w.document,$=id=>d.getElementById(id);
+(async()=>{
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.0","version shows v8.0");
+ok($("ver").textContent==="v8.1","version shows v8.1");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -72,5 +75,33 @@ ok(JSON.parse(w.localStorage.getItem("p3dcalc_audit_v1")).some(a=>/Synthetic mag
 nav("calc");d.querySelector('.part [data-k="name"]').value="Synthetic keychain";d.querySelector('.part [data-k="name"]').dispatchEvent(new w.Event("input",{bubbles:true}));d.querySelector('.part [data-act="saveProd"]').click();
 nav("settings");d.querySelector('#prodList [data-act="prodMeta"]').click();d.querySelector('#sheetBody [name="sku"]').value="kc-1";d.querySelector('#sheetBody [name="occ"]').value="العيد";d.querySelector('#sheetBody [data-o="ok"]').click();
 const prods=JSON.parse(w.localStorage.getItem("p3dcalc_products_v1"));ok(prods[0].sku==="KC-1"&&prods[0].occ==="العيد","product details saved");
+// invoices: issue, void is logged and owner-only, two PDF buttons
+nav("orders");d.querySelector('#saved [data-act="inv"]').click();d.querySelector('#sheetBody [data-o="inv"]').click();
+ok(d.querySelector('#sheetBody [data-act="dpdf"]')&&d.querySelector('#sheetBody [data-act="dprint"]'),"invoice has ivory PDF and print PDF buttons");
+w.__draw.text=[];w.__draw.rects=0;d.querySelector('#sheetBody [data-act="dpdf"]').click();
+await new Promise(r=>setTimeout(r,300));
+if(process.env.DEBUG)console.log("DRAW",w.__draw.rects,JSON.stringify(w.__draw.text),"SHEET",!!d.querySelector('#sheetBody [data-act="dprint"]'),$("sheet").hidden,errors);
+ok(w.__draw.text.includes("INCIRA")&&w.__draw.text.includes("ختم إلكتروني")&&w.__draw.rects>200,"ivory invoice draws stamp and QR ("+w.__draw.rects+" rects)");
+if($("sheet").hidden){d.querySelector('#saved [data-act="inv"]').click()} // jsdom treats the download link as a navigation
+w.__draw.text=[];d.querySelector('#sheetBody [data-act="dprint"]').click();await new Promise(r=>setTimeout(r,300));
+ok(w.__draw.text.some(t=>/INV-0001/.test(t)),"print invoice draws the document number");
+if($("sheet").hidden){d.querySelector('#saved [data-act="inv"]').click()}
+d.querySelector('#sheetBody [data-act="dvoid"]').click();
+const invs=JSON.parse(w.localStorage.getItem("p3dcalc_invoices_v1"));ok(invs[0].void&&invs[0].hist.length===1,"void is stored with its own log");
+ok(JSON.parse(w.localStorage.getItem("p3dcalc_audit_v1")).some(a=>/INV-0001: إلغاء المستند/.test(a.text)),"void in activity log");
+$("sheetX").click();
+// English pass on a fresh page with the same storage
+const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
+store.p3dcalc_lang_v1="en";
+const dom2=new JSDOM(html,{url:"https://talalalshamsi.github.io/print3d-calc/#orders",runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc,
+  beforeParse(w2){w2.scrollTo=()=>{};w2.matchMedia=()=>({matches:false,addEventListener(){}});w2.HTMLCanvasElement.prototype.getContext=()=>null;for(const k in store)w2.localStorage.setItem(k,store[k])}});
+const w2=dom2.window,d2=w2.document;
+ok(d2.documentElement.dir==="ltr"&&d2.documentElement.lang==="en","English switches to LTR");
+ok(d2.querySelector('.tabbar [data-v="orders"]').textContent.includes("Orders"),"tab bar in English");
+const st=d2.querySelector("#saved select.st");ok(st&&[...st.options].some(o=>o.textContent==="In production"),"dynamic status list in English");
+d2.querySelector('#fChips [data-f="all"]').click();
+ok(!/[\u0600-\u06FF]/.test(d2.querySelector("#fChips").textContent),"filter chips fully English after re-render");
+ok(d2.querySelector("#saved").textContent.includes("Synthetic smoke"),"user data unchanged");
 console.log(errors.length?"\n"+errors.join("\n"):"\nALL OK");
 process.exit(errors.length?1:0);
+})().catch(e=>{console.error(e);process.exit(1)});

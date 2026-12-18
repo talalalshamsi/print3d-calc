@@ -103,3 +103,33 @@ test("product meta is cleaned, SKU unique, accessories alert when low",()=>{
   const t=P.assistantTips({jobs:[{name:"x",st:"done",paid:5,R:{total:5,totalCost:1}}],today:"2026-12-18",acc:[{name:"مغناطيس",qty:5,min:10},{name:"علب",qty:50,min:10}]});
   assert.ok(t.some(x=>x.id==="acc"&&/مغناطيس/.test(x.text)&&!/علب/.test(x.text)));
 });
+test("invoice QR: the code the invoice draws decodes back to the same facts (qrcode + jsQR, Arabic shop name)",()=>{
+  const ctx={};vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,"..","qrcode.min.js"),"utf8"),ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,"..","jsqr.min.js"),"utf8"),ctx);
+  const d={kind:"inv",no:"INV-0007",t:"2026-12-19",cur:"AED",total:157.5,vat:7.5,trn:"100000000000003"};
+  const text=P.invoiceQRText(d,"إنسيرا INCIRA");
+  assert.equal(text,"إنسيرا INCIRA | INV-0007 | 2026-12-19 | AED 157.50 | VAT 7.50 | TRN 100000000000003");
+  ctx.text=text;
+  const out=vm.runInContext(`(()=>{const q=qrcode(0,"M");q.addData(unescape(encodeURIComponent(text)),"Byte");q.make();const n=q.getModuleCount(),cell=6,size=(n+8)*cell;
+    const data=new Uint8ClampedArray(size*size*4).fill(255);
+    for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(q.isDark(r,c))for(let y=0;y<cell;y++)for(let x=0;x<cell;x++){const i=(((r+4)*cell+y)*size+(c+4)*cell+x)*4;data[i]=data[i+1]=data[i+2]=0}
+    const res=(typeof jsQR!=="undefined"?jsQR:this.jsQR)(data,size,size);return res&&res.data})()`,ctx);
+  assert.equal(out,text);
+  assert.match(P.invoiceQRText({...d,void:true}),/VOID$/);
+  assert.equal(P.invoiceQRText({kind:"rcp",no:"RCP-0001",t:"2026-12-19",cur:"AED",amt:20}),"INCIRA | RCP-0001 | 2026-12-19 | AED 20.00");
+  for(const k of ["ivory","print"])assert.ok(P.INVOICE_THEMES[k].bg&&P.INVOICE_THEMES[k].ink==="#7A1322");
+  assert.equal(P.INVOICE_THEMES.print.bg,"#FFFFFF");assert.equal(P.INVOICE_THEMES.ivory.bg,"#FCF5EE");
+});
+test("English interface: every Arabic text and label in index.html has a translation; user text is left alone",()=>{
+  const I=require("../i18n.js");
+  const html=fs.readFileSync(path.join(__dirname,"..","index.html"),"utf8");
+  const body=html.slice(html.indexOf("<body>")).replace(/<script[\s\S]*?<\/script>/g,"").replace(/<[^>]*data-noi18n[^>]*>[^<]*<\/[^>]+>/g,"");
+  const texts=[...body.matchAll(/>([^<]+)</g)].map(m=>m[1].replace(/\s+/g," ").trim()).filter(t=>/[\u0600-\u06FF]/.test(t));
+  const attrs=[...body.matchAll(/(?:placeholder|aria-label|title)="([^"]*[\u0600-\u06FF][^"]*)"/g)].map(m=>m[1].trim());
+  const missing=[...new Set([...texts,...attrs])].filter(t=>I.translate(t)==null);
+  assert.deepEqual(missing,[]);
+  assert.equal(I.translate("متأخر 4 يوم"),"Late 4 days");assert.equal(I.translate("55.00 درهم"),"55.00 AED");
+  assert.equal(I.translate("محمد"),null);assert.equal(I.translate("Keychain"),null);
+  for(const k of Object.keys(P.STATUS))assert.ok(I.translate(P.STATUS[k]),k);
+});

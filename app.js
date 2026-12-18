@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.0";
+const APP_VERSION="8.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -1839,13 +1839,14 @@ function docText(d){
   return L.join("\n");
 }
 function docWA(d){const n=waNumber(d.phone);openUrl(`https://wa.me/${n}?text=${encodeURIComponent(docText(d))}`);if(!n)toast("ما فيه رقم — اختر الزبون من واتساب")}
-async function docCanvas(d){
-  try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"فاتورة")))}catch(e){}
-  const W=1240,P=90,F='"Plex Ar", system-ui, sans-serif',isR=d.kind==="rcp";
+async function docCanvas(d,style="ivory"){
+  try{await Promise.all([...[400,500,700].map(w=>document.fonts.load(`${w} 20px "Tajawal"`,"فاتورة")),document.fonts.load('700 20px "Amiri"',"فاتورة")])}catch(e){}
+  const B=PRO.INVOICE_THEMES[style]||PRO.INVOICE_THEMES.ivory;
+  const W=1240,P=90,F='"Tajawal","Plex Ar", system-ui, sans-serif',isR=d.kind==="rcp";
   const rows=isR?0:d.lines.length*86+d.adj.length*56;
-  const H=Math.max(1754,(isR?1180:900+rows+(d.vatPct>0?120:0)+(d.paid>0?120:0))+(S.invNote?60:0)+180);
+  const H=Math.max(1754,(isR?1180:900+rows+(d.vatPct>0?120:0)+(d.paid>0?120:0))+(S.invNote?60:0)+180+300);
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
-  const T=(s,X,Y,o={})=>{x.font=`${o.w||400} ${o.s||26}px ${F}`;x.fillStyle=o.c||"#172026";x.textAlign=o.a||"right";x.direction=o.ltr?"ltr":"rtl";const sg=o.ltr?[]:String(s).split(/(@[\w.]+)/).filter(Boolean);
+  const T=(s,X,Y,o={})=>{x.font=`${o.w||400} ${o.s||26}px ${o.f||F}`;x.fillStyle=o.c||B.text;x.textAlign=o.a||"right";x.direction=o.ltr?"ltr":"rtl";const sg=o.ltr?[]:String(s).split(/(@[\w.]+)/).filter(Boolean);
     if(sg.length<2){x.fillText(String(s),X,Y);x.direction="rtl";return}
     const ws=sg.map(g=>x.measureText(g).width),tw=ws.reduce((a,b)=>a+b,0);let r=x.textAlign==="right"?X:x.textAlign==="center"?X+tw/2:X+tw;
     x.textAlign="right";sg.forEach((g,i)=>{x.direction=g[0]==="@"?"ltr":"rtl";x.fillText(g,r,Y);r-=ws[i]});x.direction="rtl"};
@@ -1853,21 +1854,22 @@ async function docCanvas(d){
   const M=v=>`${fmt(v,2)} ${d.cur}`;
   const lg=await loadImg(logo),ink=logoInk(lg),tint=logoTint(lg)||ink,wide=lg&&lg.width>lg.height*1.25;
   const mix=(c,t)=>`rgb(${c.map(v=>Math.round(v*t+255*(1-t))).join(",")})`;
-  const th=ink?{hd:mix(tint,.09),name:`rgb(${ink})`,sub:"#7a6f6a",title:`rgb(${ink})`,no:`rgb(${ink})`,dt:"#7a6f6a",box:mix(ink,.07),tot:`rgb(${ink})`,line:mix(ink,.25)}
-    :{hd:"#1f2a31",name:"#fff",sub:"#9fb0b8",title:"#ff8a45",no:"#fff",dt:"#9fb0b8",box:"#fff4ec",tot:"#e85a0c",line:null};
-  x.fillStyle="#fff";x.fillRect(0,0,W,H);
+  void mix;void tint;
+  // INCIRA brand palette (spec §8, §11) whatever the logo colours are.
+  const th={hd:B.hd,name:B.ink,sub:B.mut,title:B.ink,no:B.ink,dt:B.mut,box:B.box,tot:B.tot,line:B.line};
+  x.fillStyle=B.bg;x.fillRect(0,0,W,H);
+  if(style==="print"){x.strokeStyle=B.line;x.lineWidth=3;x.strokeRect(30,30,W-60,H-60)}
   const HH=ink&&wide?290:250;x.fillStyle=th.hd;x.fillRect(0,0,W,HH);
   if(th.line){x.fillStyle=th.line;x.fillRect(0,HH,W,4)}
   let tx=W-P;
   if(lg){const bw=ink?330:130,bh=ink?170:130,r=Math.min(bw/lg.width,bh/lg.height),w=lg.width*r,h=lg.height*r;
     if(ink&&wide){const r2=Math.min(420/lg.width,200/lg.height),w2=lg.width*r2,h2=lg.height*r2;x.drawImage(lg,W-P-w2,22+(200-h2)/2,w2,h2)}
-    else if(ink){x.drawImage(lg,W-P-w,125-h/2,w,h);tx=W-P-w-36}
-    else{x.fillStyle="#fff";roundRect(x,W-P-150,55,150,140,22);x.fill();x.drawImage(lg,W-P-150+(150-w)/2,55+(140-h)/2,w,h);tx=W-P-178}}
+    else{x.drawImage(lg,W-P-w,125-h/2,w,h);tx=W-P-w-36}}
   let hy=160;
   if(ink&&wide)hy=262;else T(S.shopName||"طباعة ثلاثية الأبعاد",tx,115,{w:700,s:44,c:th.name});
 T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,{s:24,c:th.sub});hy+=38;
   if(!isR&&d.trn)T(`الرقم الضريبي: ${d.trn}`,tx,hy,{s:24,c:th.sub});
-  T(docTitle(d),P,115,{w:700,s:44,c:th.title,a:"left"});
+  T(docTitle(d),P,115,{w:700,s:48,c:th.title,a:"left",f:'"Amiri","Tajawal",serif'});
   T(d.no,P,165,{w:600,s:30,c:th.no,a:"left",ltr:true});
   T(d.t,P,205,{s:24,c:th.dt,a:"left",ltr:true});
   let y=HH+80;
@@ -1903,12 +1905,33 @@ T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,
     if(d.paid>0){y+=56;T("المدفوع",bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.paid,2),bx,y,{w:600,s:28,a:"left",ltr:true});
       y+=52;T("الباقي",bx+bw,y,{w:600,s:28});T(d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع ✓",bx,y,{w:700,s:30,a:"left",c:d.total-d.paid>0.005?"#172026":"#1a8a5a"})}
   }
+  await docStampQR(x,d,B,W,H,P,T);
   if(d.void){x.save();x.translate(W/2,H/2);x.rotate(-0.35);x.strokeStyle="rgba(210,59,59,.75)";x.lineWidth=8;roundRect(x,-260,-90,520,180,24);x.stroke();T("ملغاة",0,40,{w:700,s:110,c:"rgba(210,59,59,.75)",a:"center"});x.restore()}
   let fy=H-150;
   if(S.invNote){T(S.invNote,W/2,fy,{s:24,c:"#5f6b72",a:"center"});fy+=46}
   if(S.shopLine)T(S.shopLine,W/2,fy,{s:24,c:"#5f6b72",a:"center"});
   T(isR?"شكراً لتعاملكم معنا":"شكراً لطلبكم 🙏",W/2,H-50,{s:22,c:"#9aa6ac",a:"center"});
   return c;
+}
+// E-stamp (drawn, not a legal seal) + a QR that carries the document facts as plain text.
+async function docStampQR(x,d,B,W,H,P,T){
+  const cy=H-360,qs=220;
+  try{
+    await loadScript("qrcode.min.js");
+    const qr=qrcode(0,"M");qr.addData(unescape(encodeURIComponent(PRO.invoiceQRText(d,S.shopName||"INCIRA"))),"Byte");qr.make(); // UTF-8 bytes, same as the test
+    const n=qr.getModuleCount(),cell=Math.floor(qs/(n+8)),size=cell*(n+8),qx=P,qy=cy-size/2;
+    x.fillStyle="#fff";x.fillRect(qx,qy,size,size);x.fillStyle="#111";
+    for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(qr.isDark(r,c))x.fillRect(qx+(c+4)*cell,qy+(r+4)*cell,cell,cell);
+    T("امسح للتحقق من الرقم والمبلغ",qx+size/2,qy+size+34,{s:20,c:B.mut,a:"center"});
+  }catch(e){}
+  const sx=W-P-130,r=118;
+  x.save();x.globalAlpha=d.void?0.35:0.85;x.strokeStyle=B.ink;x.lineWidth=5;x.beginPath();x.arc(sx,cy,r,0,Math.PI*2);x.stroke();
+  x.lineWidth=2;x.beginPath();x.arc(sx,cy,r-14,0,Math.PI*2);x.stroke();
+  T("INCIRA",sx,cy-18,{w:700,s:40,c:B.ink,a:"center",ltr:true,f:'"Amiri",serif'});
+  T(String(S.shopName&&S.shopName!=="INCIRA"?S.shopName:"فخامة التفاصيل").slice(0,18),sx,cy+22,{s:22,c:B.ink,a:"center"});
+  T(d.t,sx,cy+58,{w:600,s:22,c:B.ink,a:"center",ltr:true});
+  x.restore();
+  T("ختم إلكتروني",sx,cy+r+36,{s:20,c:B.mut,a:"center"});
 }
 function jpegPdf(jpg,w,h){
   const pw=595.28,ph=+(pw*h/w).toFixed(2),enc=new TextEncoder(),parts=[],offs=[];let len=0;
@@ -1924,14 +1947,14 @@ function jpegPdf(jpg,w,h){
   push(`xref\n0 6\n0000000000 65535 f \n${[1,2,3,4,5].map(n=>String(offs[n]).padStart(10,"0")+" 00000 n \n").join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(parts,{type:"application/pdf"});
 }
-async function docPdf(d){
-  const c=await docCanvas(d);
+async function docPdf(d,style){
+  const c=await docCanvas(d,style);
   const jb=await new Promise(r=>c.toBlob(r,"image/jpeg",0.92));if(!jb)return null;
   return jpegPdf(new Uint8Array(await jb.arrayBuffer()),c.width,c.height);
 }
-async function shareDoc(d){
-  const blob=await docPdf(d);if(!blob){toast("ما قدرت أسوي الـ PDF");return}
-  const name=`${d.no}-${String(d.name||"").replace(/[^\p{L}\p{N}]+/gu,"-").slice(0,30)}.pdf`.replace(/-+\.pdf$/,".pdf");
+async function shareDoc(d,style="ivory"){
+  const blob=await docPdf(d,style);if(!blob){toast("ما قدرت أسوي الـ PDF");return}
+  const name=`${d.no}-${String(d.name||"").replace(/[^\p{L}\p{N}]+/gu,"-").slice(0,30)}${style==="print"?"-print":""}.pdf`.replace(/-+(-print)?\.pdf$/,"$1.pdf");
   const file=new File([blob],name,{type:"application/pdf"});
   try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:`${docTitle(d)} ${d.no}`});return}}catch(e){if(e&&e.name==="AbortError")return}
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
@@ -1941,14 +1964,22 @@ function docRow(d,withName){
   const amt=d.kind==="rcp"?d.amt:d.total, rest=d.kind==="inv"&&!d.void?(j?restOf(j):d.total-d.paid):0;
   const chip=d.void?`<span class="due late">ملغاة</span>`:d.kind==="rcp"?`<span class="due ok">${esc(d.for)}</span>`:rest>0.005?`<span class="due soon">باقي <b class="num">${esc(fmt(rest,2))}</b></span>`:`<span class="due paid">مدفوعة ✓</span>`;
   return `<li data-doc="${esc(d.id)}"${d.void?' class="void"':""}><div><b><span class="num" dir="ltr">${esc(d.no)}</span> · ${esc(docTitle(d))}</b><small>${withName?esc(d.name)+" · ":""}<span class="num">${esc(d.t)}</span> · <b class="num">${esc(fmt(amt,2))}</b> ${esc(d.cur)}${d.kind==="inv"&&d.vat>0?` · ضريبة <span class="num">${esc(fmt(d.vat,2))}</span>`:""}</small><span>${chip}</span></div>
-    <button type="button" class="btn2 sm" data-act="dpdf">PDF</button><button type="button" class="ib" data-act="dwa" aria-label="واتساب">${ICON.wa}</button>${d.void?"":`<button type="button" class="ib del" data-act="dvoid" aria-label="إلغاء">✕</button>`}</li>`;
+    <button type="button" class="btn2 sm" data-act="dpdf" aria-label="PDF عاجي للمشاركة">PDF</button><button type="button" class="btn2 sm" data-act="dprint" aria-label="PDF أبيض للطباعة">طباعة</button><button type="button" class="ib" data-act="dwa" aria-label="واتساب">${ICON.wa}</button>${d.void?"":`<button type="button" class="ib del" data-act="dvoid" aria-label="إلغاء">✕</button>`}</li>`;
 }
 function onDocClick(e,after){
   const b=e.target.closest("button[data-act]");if(!b)return;const li=b.closest("[data-doc]");if(!li)return;
   const d=invs.find(x=>x.id===li.dataset.doc);if(!d)return;
-  if(b.dataset.act==="dpdf")shareDoc(d);
+  if(b.dataset.act==="dpdf")shareDoc(d,"ivory");
+  if(b.dataset.act==="dprint")shareDoc(d,"print");
   if(b.dataset.act==="dwa")docWA(d);
-  if(b.dataset.act==="dvoid"){d.void=true;saveInvs();after();renderInvs();renderJobs();toast(`انلغت \u2066${d.no}\u2069 (الرقم ما يتكرر)`,"تراجع",()=>{d.void=false;saveInvs();after();renderInvs();renderJobs()})}
+  if(b.dataset.act==="dvoid"){
+    if(!allowed("void.invoice","إلغاء فاتورة"))return;
+    // Approved documents never change silently: a void is logged with who and when, and the number is never reused.
+    const logDoc=t=>{d.hist=[...(Array.isArray(d.hist)?d.hist:[]),{t:Date.now(),by:(curUser()||{}).name||"",text:t}];audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${d.no}: ${t}`})};
+    const before=clone({invs,audit});
+    try{d.void=true;logDoc("إلغاء المستند");persistEntries([[K.inv,invs],[K.audit,audit]])}catch(err){({invs,audit}=before);return}
+    after();renderInvs();renderJobs();
+    toast(`انلغت \u2066${d.no}\u2069 (الرقم ما يتكرر)`,"تراجع",()=>{const live=invs.find(x=>x.id===d.id);if(!live)return;try{live.void=false;live.hist=[...(live.hist||[]),{t:Date.now(),by:(curUser()||{}).name||"",text:"تراجع عن الإلغاء"}];audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${live.no}: تراجع عن الإلغاء`});persistEntries([[K.inv,invs],[K.audit,audit]])}catch(err){return}after();renderInvs();renderJobs()})}
 }
 function invSheet(j){
   const docs=jobDocs(j), inv=activeInv(j), unrec=Math.max(0,num(j.paid)-rcpSum(j)), rest=restOf(j);
@@ -2428,12 +2459,20 @@ function route(){
 }
 window.addEventListener("hashchange",route);
 
+/* ---------- language (device preference, not part of backups) ---------- */
+const LANG_KEY="p3dcalc_lang_v1";
+function curLang(){try{return localStorage.getItem(LANG_KEY)==="en"?"en":"ar"}catch(e){return "ar"}}
+$("langSeg").addEventListener("click",e=>{const b=e.target.closest("button[data-lang]");if(!b)return;const next=b.dataset.lang;if(next===curLang())return;
+  try{localStorage.setItem(LANG_KEY,next)}catch(err){toast("ما قدرت أحفظ اختيار اللغة");return}
+  location.reload()});
 /* ============ start ============ */
 try{
   load();
   $("ver").textContent="v"+APP_VERSION;
   fillSettings();fillTop();renderParts();recalc();refreshAll();route();
   saveAll();
+  const lang=curLang();document.querySelectorAll("#langSeg button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.lang===lang)));
+  if(lang==="en"&&globalThis.IncI18n)IncI18n.start(document,"en");
 }catch(e){blockStorage("تعذر قراءة أو تهيئة البيانات المحلية. أوقفنا التطبيق حتى لا يستبدل بياناتك بقيم فارغة.")}
 
 /* ============ offline support ============ */
