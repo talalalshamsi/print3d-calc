@@ -469,35 +469,35 @@ async function copyText(txt){
 }
 function loadImg(src){return new Promise(r=>{if(!src)return r(null);const i=new Image();i.onload=()=>r(i);i.onerror=()=>r(null);i.src=src})}
 async function quoteImage(j){
-  try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"عرض")))}catch(e){}
-  const R=j.R, W=1080, F='"Plex Ar", system-ui, sans-serif', P=72, paid=num(j.paid);
+  try{await Promise.all([400,500,700].map(w=>document.fonts.load(`${w} 20px "Tajawal"`,"عرض")))}catch(e){}
+  const R=j.R, W=1080, F='"Tajawal", system-ui, sans-serif', P=72, paid=num(j.paid);
   const rows=R.items.length, H=588+rows*84+(j.due?60:0)+(paid>0?60:0)+(S.shopLine?44:0)+80;
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
   x.direction="rtl";x.textBaseline="alphabetic";
   x.fillStyle="#ffffff";x.fillRect(0,0,W,H);
-  x.fillStyle="#1f2a31";x.fillRect(0,0,W,210);
+  x.fillStyle="#4A0E17";x.fillRect(0,0,W,210);
   const lg=await loadImg(logo); let tx=W-P;
   if(lg){const s=120,r=Math.min(s/lg.width,s/lg.height),w=lg.width*r,h=lg.height*r;x.fillStyle="#ffffff";roundRect(x,W-P-136,45,136,120,22);x.fill();x.drawImage(lg,W-P-136+(136-w)/2,45+(120-h)/2,w,h);tx=W-P-136-28}
   x.textAlign="right";x.fillStyle="#ffffff";x.font=`700 46px ${F}`;x.fillText(S.shopName||"عرض سعر",tx,112);
-  x.fillStyle="#9fb0b8";x.font=`400 28px ${F}`;x.fillText(S.shopName?"عرض سعر · طباعة ثلاثية الأبعاد":"طباعة ثلاثية الأبعاد",tx,158);
-  x.textAlign="left";x.fillStyle="#9fb0b8";x.font=`400 26px ${F}`;x.direction="ltr";x.fillText(j.date||today(),P,112);x.direction="rtl";
-  let y=290;x.textAlign="right";x.fillStyle="#172026";x.font=`700 40px ${F}`;x.fillText(j.name||"طلب طباعة",W-P,y);
-  y+=36;x.strokeStyle="#e2e7ea";x.lineWidth=2;
-  x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;y+=40;x.fillText("القطعة",W-P,y);x.textAlign="left";x.fillText("الكمية",P,y);
+  x.fillStyle="#D9C4B8";x.font=`400 28px ${F}`;x.fillText(S.shopName?"عرض سعر · طباعة ثلاثية الأبعاد":"طباعة ثلاثية الأبعاد",tx,158);
+  x.textAlign="left";x.fillStyle="#D9C4B8";x.font=`400 26px ${F}`;x.direction="ltr";x.fillText(j.date||today(),P,112);x.direction="rtl";
+  let y=290;x.textAlign="right";x.fillStyle="#2B2B2B";x.font=`700 40px ${F}`;x.fillText(j.name||"طلب طباعة",W-P,y);
+  y+=36;x.strokeStyle="#E9DFD9";x.lineWidth=2;
+  x.fillStyle="#6B6B6B";x.font=`400 24px ${F}`;y+=40;x.fillText("القطعة",W-P,y);x.textAlign="left";x.fillText("الكمية",P,y);
   y+=22;x.beginPath();x.moveTo(P,y);x.lineTo(W-P,y);x.stroke();
   for(const it of R.items){
-    y+=56;x.textAlign="right";x.fillStyle="#172026";x.font=`600 32px ${F}`;x.fillText(it.name||"قطعة",W-P,y);
-    x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;x.fillText(it.mat,W-P,y+30);
-    x.textAlign="left";x.direction="ltr";x.fillStyle="#172026";x.font=`600 32px ${F}`;x.fillText("× "+it.q,P,y);x.direction="rtl";
+    y+=56;x.textAlign="right";x.fillStyle="#2B2B2B";x.font=`600 32px ${F}`;x.fillText(it.name||"قطعة",W-P,y);
+    x.fillStyle="#6B6B6B";x.font=`400 24px ${F}`;x.fillText(it.mat,W-P,y+30);
+    x.textAlign="left";x.direction="ltr";x.fillStyle="#2B2B2B";x.font=`600 32px ${F}`;x.fillText("× "+it.q,P,y);x.direction="rtl";
     y+=28;x.beginPath();x.moveTo(P,y+12);x.lineTo(W-P,y+12);x.stroke();
   }
-  y+=70;x.fillStyle="#fff4ec";roundRect(x,P,y,W-2*P,130,24);x.fill();
-  x.textAlign="right";x.fillStyle="#5f6b72";x.font=`400 28px ${F}`;x.fillText("الإجمالي",W-P-32,y+76);
-  x.textAlign="left";x.fillStyle="#e85a0c";x.font=`700 60px ${F}`;x.fillText(`${fmt(R.total,2)} ${R.cur}`,P+32,y+86);
+  y+=70;x.fillStyle="#FDFBF7";roundRect(x,P,y,W-2*P,130,24);x.fill();
+  x.textAlign="right";x.fillStyle="#6B6B6B";x.font=`400 28px ${F}`;x.fillText("الإجمالي",W-P-32,y+76);
+  x.textAlign="left";x.fillStyle="#4A0E17";x.font=`700 60px ${F}`;x.fillText(`${fmt(R.total,2)} ${R.cur}`,P+32,y+86);
   y+=130;
-  if(paid>0){y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 28px ${F}`;x.fillText(paid>=R.total-0.005?"مدفوع بالكامل ✓":`المدفوع ${fmt(paid,2)} · الباقي ${fmt(R.total-paid,2)} ${R.cur}`,W-P,y)}
-  if(j.due){y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 28px ${F}`;x.fillText("موعد التسليم: "+j.due,W-P,y)}
-  if(S.shopLine){x.textAlign="center";x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;x.fillText(S.shopLine,W/2,H-80)}
+  if(paid>0){y+=60;x.textAlign="right";x.fillStyle="#2B2B2B";x.font=`600 28px ${F}`;x.fillText(paid>=R.total-0.005?"مدفوع بالكامل ✓":`المدفوع ${fmt(paid,2)} · الباقي ${fmt(R.total-paid,2)} ${R.cur}`,W-P,y)}
+  if(j.due){y+=60;x.textAlign="right";x.fillStyle="#2B2B2B";x.font=`600 28px ${F}`;x.fillText("موعد التسليم: "+j.due,W-P,y)}
+  if(S.shopLine){x.textAlign="center";x.fillStyle="#6B6B6B";x.font=`400 24px ${F}`;x.fillText(S.shopLine,W/2,H-80)}
   x.textAlign="center";x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام tarafdesign9",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
@@ -957,21 +957,21 @@ const spoolCode=s=>APP_URL+"#s-"+s.id;
 const codeToSpool=t=>{const m=String(t||"").match(/#s-([a-z0-9]+)/i);return m?spools.find(s=>s.id===m[1])||{missing:true}:null};
 async function drawLabel(x,s,ox,oy,W,H){
   await loadScript("qrcode.min.js");
-  const F='"Plex Ar", system-ui, sans-serif';
+  const F='"Tajawal", system-ui, sans-serif';
   x.fillStyle="#fff";x.fillRect(ox,oy,W,H);x.strokeStyle="#cfd6da";x.lineWidth=2;x.setLineDash([10,8]);x.strokeRect(ox+1,oy+1,W-2,H-2);x.setLineDash([]);
   const qr=qrcode(0,"M");qr.addData(spoolCode(s));qr.make();
   const n=qr.getModuleCount(),q=H-60,cell=Math.floor(q/(n+2)),qs=cell*(n+2),qx=ox+30,qy=oy+(H-qs)/2;
   x.fillStyle="#fff";x.fillRect(qx,qy,qs,qs);x.fillStyle="#111";
   for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(qr.isDark(r,c))x.fillRect(qx+(c+1)*cell,qy+(r+1)*cell,cell,cell);
   x.direction="rtl";x.textAlign="right";const R=ox+W-34;let y=oy+H*0.3;
-  x.fillStyle="#172026";x.font=`700 ${Math.round(H*0.17)}px ${F}`;x.fillText(s.mat,R,y);
+  x.fillStyle="#2B2B2B";x.font=`700 ${Math.round(H*0.17)}px ${F}`;x.fillText(s.mat,R,y);
   y+=H*0.17;x.font=`600 ${Math.round(H*0.1)}px ${F}`;x.fillStyle="#3a464d";x.fillText(s.color||"—",R,y);
-  y+=H*0.14;x.font=`400 ${Math.round(H*0.075)}px ${F}`;x.fillStyle="#5f6b72";x.direction="ltr";x.fillText(`${s.bought?s.bought+"  ·  ":""}${gtxt(s.size)}`,R,y);x.direction="rtl";
+  y+=H*0.14;x.font=`400 ${Math.round(H*0.075)}px ${F}`;x.fillStyle="#6B6B6B";x.direction="ltr";x.fillText(`${s.bought?s.bought+"  ·  ":""}${gtxt(s.size)}`,R,y);x.direction="rtl";
   y+=H*0.12;x.font=`400 ${Math.round(H*0.06)}px ${F}`;x.fillStyle="#9aa6ac";x.fillText(S.shopName||"حاسبة 3D",R,y);
   x.direction="ltr";
 }
 async function labelBlob(list){
-  try{await document.fonts.load('700 40px "Plex Ar"',"عرض")}catch(e){}
+  try{await document.fonts.load('700 40px "Tajawal"',"عرض")}catch(e){}
   const W=900,H=400,cols=list.length>1?2:1,rows=Math.ceil(list.length/cols),G=24;
   const c=document.createElement("canvas");c.width=cols*W+(cols+1)*G;c.height=rows*H+(rows+1)*G;const x=c.getContext("2d");
   x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);
@@ -1156,31 +1156,31 @@ $("revList").addEventListener("click",e=>{const b=e.target.closest("button[data-
 
 /* corporate offer image: unit price per quantity tier */
 async function corpBlob(){
-  try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"عرض")))}catch(e){}
+  try{await Promise.all([400,500,700].map(w=>document.fonts.load(`${w} 20px "Tajawal"`,"عرض")))}catch(e){}
   const qs=[1,...[S.q1,S.q2,S.q3].map(Number).filter(n=>n>1)].filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>a-b).slice(0,4);
   const list=prods.slice(0,12), unit=(p,n)=>{const mi=Math.max(0,mats.findIndex(m=>m.n===p.mat));const R=compute({parts:[{...newPart(mi),w:String(p.w),h:String(p.h),qty:n}],printer:draft.printer,labMin:draft.labMin,extra:draft.extra,margin:draft.margin,due:""});return R.total/n};
-  const W=1240,F='"Plex Ar", system-ui, sans-serif',P=72,rowH=84,H=420+list.length*rowH+330;
+  const W=1240,F='"Tajawal", system-ui, sans-serif',P=72,rowH=84,H=420+list.length*rowH+330;
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");x.direction="rtl";
-  x.fillStyle="#fff";x.fillRect(0,0,W,H);x.fillStyle="#1f2a31";x.fillRect(0,0,W,230);
+  x.fillStyle="#fff";x.fillRect(0,0,W,H);x.fillStyle="#4A0E17";x.fillRect(0,0,W,230);
   const lg=await loadImg(logo);let tx=W-P;
   if(lg){const s=130,r=Math.min(s/lg.width,s/lg.height),w=lg.width*r,h=lg.height*r;x.fillStyle="#fff";roundRect(x,W-P-146,50,146,130,22);x.fill();x.drawImage(lg,W-P-146+(146-w)/2,50+(130-h)/2,w,h);tx=W-P-146-30}
   x.textAlign="right";x.fillStyle="#fff";x.font=`700 50px ${F}`;x.fillText(S.shopName||"طباعة ثلاثية الأبعاد",tx,122);
-  x.fillStyle="#ff8a45";x.font=`600 32px ${F}`;x.fillText("عرض أسعار للشركات والمناسبات",tx,176);
-  x.textAlign="left";x.direction="ltr";x.fillStyle="#9fb0b8";x.font=`400 26px ${F}`;x.fillText(today(),P,122);x.direction="rtl";
+  x.fillStyle="#D4AF37";x.font=`600 32px ${F}`;x.fillText("عرض أسعار للشركات والمناسبات",tx,176);
+  x.textAlign="left";x.direction="ltr";x.fillStyle="#D9C4B8";x.font=`400 26px ${F}`;x.fillText(today(),P,122);x.direction="rtl";
   let y=300;const colW=(W-2*P-420)/qs.length;
-  x.fillStyle="#5f6b72";x.font=`600 26px ${F}`;x.textAlign="right";x.fillText("المنتج",W-P,y);
+  x.fillStyle="#6B6B6B";x.font=`600 26px ${F}`;x.textAlign="right";x.fillText("المنتج",W-P,y);
   qs.forEach((n,i)=>{x.textAlign="center";x.fillText(n===1?"قطعة":`${n}+ قطعة`,P+colW*(qs.length-i-0.5),y)});
-  y+=24;x.strokeStyle="#e2e7ea";x.lineWidth=2;x.beginPath();x.moveTo(P,y);x.lineTo(W-P,y);x.stroke();
+  y+=24;x.strokeStyle="#E9DFD9";x.lineWidth=2;x.beginPath();x.moveTo(P,y);x.lineTo(W-P,y);x.stroke();
   for(const p of list){
-    y+=54;x.textAlign="right";x.fillStyle="#172026";x.font=`600 32px ${F}`;x.fillText(p.name,W-P,y);
-    x.fillStyle="#5f6b72";x.font=`400 22px ${F}`;x.fillText(p.mat,W-P,y+26);
-    qs.forEach((n,i)=>{x.textAlign="center";x.fillStyle=i===qs.length-1?"#e85a0c":"#172026";x.font=`700 30px ${F}`;x.fillText(fmt(unit(p,n),n>=10?1:0),P+colW*(qs.length-i-0.5),y+6)});
+    y+=54;x.textAlign="right";x.fillStyle="#2B2B2B";x.font=`600 32px ${F}`;x.fillText(p.name,W-P,y);
+    x.fillStyle="#6B6B6B";x.font=`400 22px ${F}`;x.fillText(p.mat,W-P,y+26);
+    qs.forEach((n,i)=>{x.textAlign="center";x.fillStyle=i===qs.length-1?"#4A0E17":"#2B2B2B";x.font=`700 30px ${F}`;x.fillText(fmt(unit(p,n),n>=10?1:0),P+colW*(qs.length-i-0.5),y+6)});
     y+=30;x.beginPath();x.moveTo(P,y);x.lineTo(W-P,y);x.stroke();
   }
-  y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 28px ${F}`;
+  y+=60;x.textAlign="right";x.fillStyle="#2B2B2B";x.font=`600 28px ${F}`;
   const notes=[`الأسعار بـ${S.cur} للقطعة الوحدة، وتنزل كل ما زادت الكمية`,num(S.customFee)?`الطباعة بشعاركم أو أسمائكم: +${fmt(num(S.customFee),0)} ${S.cur} للطلب`:"نطبع بشعاركم أو أسماء موظفينكم",`الألوان: ${shopColors().join("، ")||"حسب الطلب"}`,"عربون 50% لتأكيد الطلب، ومدة التنفيذ حسب الكمية"];
   for(const n of notes){x.fillText("• "+n,W-P,y);y+=46}
-  x.textAlign="center";if(S.shopLine){x.fillStyle="#172026";x.font=`600 28px ${F}`;x.fillText(S.shopLine,W/2,H-80)}
+  x.textAlign="center";if(S.shopLine){x.fillStyle="#2B2B2B";x.font=`600 28px ${F}`;x.fillText(S.shopLine,W/2,H-80)}
   x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام tarafdesign9",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
@@ -1188,26 +1188,26 @@ $("corpBtn").onclick=async()=>{if(!prods.length){toast("احفظ منتجاتك 
 
 /* social content: "how much does it really cost to print X?" */
 async function contentBlob(){
-  try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"عرض")))}catch(e){}
+  try{await Promise.all([400,500,700].map(w=>document.fonts.load(`${w} 20px "Tajawal"`,"عرض")))}catch(e){}
   const R=compute(), item=((draft.parts.find(p=>p.name.trim())||{}).name||draft.name.trim()||"قطعة").replace(/«.*?»/g,"").trim();
   const nParts=R.parts.filter(p=>p[1]>0.005).length;
-  const W=1080,H=Math.max(1350,420+nParts*104+20+150+260),F='"Plex Ar", system-ui, sans-serif',P=80;
+  const W=1080,H=Math.max(1350,420+nParts*104+20+150+260),F='"Tajawal", system-ui, sans-serif',P=80;
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");x.direction="rtl";
-  x.fillStyle="#1f2a31";x.fillRect(0,0,W,H);
-  x.textAlign="right";x.fillStyle="#ff8a45";x.font=`600 34px ${F}`;x.fillText("كم تكلفة طباعة",W-P,150);
+  x.fillStyle="#4A0E17";x.fillRect(0,0,W,H);
+  x.textAlign="right";x.fillStyle="#D4AF37";x.font=`600 34px ${F}`;x.fillText("كم تكلفة طباعة",W-P,150);
   x.fillStyle="#fff";x.font=`700 78px ${F}`;x.fillText(`${item.slice(0,22)}؟`,W-P,250);
-  x.fillStyle="#9fb0b8";x.font=`400 30px ${F}`;x.direction="ltr";x.textAlign="right";x.fillText(`${fmt(R.w,0)} g  ·  ${hm(R.h)}  ·  ${R.q} pcs`,W-P,310);x.direction="rtl";
-  const parts=R.parts.filter(p=>p[1]>0.005), mx=Math.max(...parts.map(p=>p[1]),1), cols=["#ff6a13","#2fa6a0","#f2b630","#8a949a","#5a8de0","#a06ad8","#e05a6a"];
+  x.fillStyle="#D9C4B8";x.font=`400 30px ${F}`;x.direction="ltr";x.textAlign="right";x.fillText(`${fmt(R.w,0)} g  ·  ${hm(R.h)}  ·  ${R.q} pcs`,W-P,310);x.direction="rtl";
+  const parts=R.parts.filter(p=>p[1]>0.005), mx=Math.max(...parts.map(p=>p[1]),1), cols=["#4A0E17","#2fa6a0","#D4AF37","#8a949a","#5a8de0","#a06ad8","#8E1B2C"];
   let y=420;
   parts.forEach(([n,v])=>{const i=R.parts.findIndex(p=>p[0]===n);
     x.textAlign="right";x.fillStyle="#eef2f4";x.font=`600 34px ${F}`;x.fillText(n,W-P,y);
     x.textAlign="left";x.fillStyle="#fff";x.font=`700 34px ${F}`;x.fillText(`${fmt(v,2)}`,P,y);
-    const bw=(W-2*P)*v/mx;x.fillStyle="#2b3a43";roundRect(x,P,y+18,W-2*P,18,9);x.fill();x.fillStyle=cols[i%cols.length];roundRect(x,W-P-bw,y+18,Math.max(18,bw),18,9);x.fill();
+    const bw=(W-2*P)*v/mx;x.fillStyle="#5E1622";roundRect(x,P,y+18,W-2*P,18,9);x.fill();x.fillStyle=cols[i%cols.length];roundRect(x,W-P-bw,y+18,Math.max(18,bw),18,9);x.fill();
     y+=104});
-  y+=20;x.fillStyle="#2b3a43";roundRect(x,P,y,W-2*P,150,28);x.fill();
-  x.textAlign="right";x.fillStyle="#9fb0b8";x.font=`400 30px ${F}`;x.fillText("التكلفة الحقيقية",W-P-36,y+64);x.fillText("سعره",W-P-36,y+116);
-  x.textAlign="left";x.fillStyle="#fff";x.font=`700 42px ${F}`;x.fillText(`${fmt(R.totalCost,2)} ${R.cur}`,P+36,y+66);x.fillStyle="#ff8a45";x.fillText(`${fmt(R.total,0)} ${R.cur}`,P+36,y+120);
-  x.textAlign="center";x.fillStyle="#9fb0b8";x.font=`400 26px ${F}`;x.fillText("الطباعة الثلاثية مو بس بلاستيك: كهرباء، وقت، فشل، وتشطيب يدوي",W/2,H-150);
+  y+=20;x.fillStyle="#5E1622";roundRect(x,P,y,W-2*P,150,28);x.fill();
+  x.textAlign="right";x.fillStyle="#D9C4B8";x.font=`400 30px ${F}`;x.fillText("التكلفة الحقيقية",W-P-36,y+64);x.fillText("سعره",W-P-36,y+116);
+  x.textAlign="left";x.fillStyle="#fff";x.font=`700 42px ${F}`;x.fillText(`${fmt(R.totalCost,2)} ${R.cur}`,P+36,y+66);x.fillStyle="#D4AF37";x.fillText(`${fmt(R.total,0)} ${R.cur}`,P+36,y+120);
+  x.textAlign="center";x.fillStyle="#D9C4B8";x.font=`400 26px ${F}`;x.fillText("الطباعة الثلاثية مو بس بلاستيك: كهرباء، وقت، فشل، وتشطيب يدوي",W/2,H-150);
   x.fillStyle="#fff";x.font=`600 30px ${F}`;x.fillText(S.shopName||"",W/2,H-96);
   x.fillStyle="#6f7f87";x.font=`400 22px ${F}`;x.fillText("انحسبت بـ "+CREDIT+" — tarafdesign9",W/2,H-50);
   return await new Promise(r=>c.toBlob(r,"image/png"));
@@ -1346,24 +1346,24 @@ function renderProds(){
 }
 $("prodList").addEventListener("input",e=>{if(!e.target.dataset.pp)return;const p=prods.find(x=>x.id===e.target.closest("li").dataset.id);if(!p)return;p.price=num(e.target.value)||"";writeLS(K.prod,prods)});
 async function priceListBlob(){
-  try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"عرض")))}catch(e){}
-  const W=1080,F='"Plex Ar", system-ui, sans-serif',P=72,list=prods.slice().sort((a,b)=>prodPrice(a)-prodPrice(b));
+  try{await Promise.all([400,500,700].map(w=>document.fonts.load(`${w} 20px "Tajawal"`,"عرض")))}catch(e){}
+  const W=1080,F='"Tajawal", system-ui, sans-serif',P=72,list=prods.slice().sort((a,b)=>prodPrice(a)-prodPrice(b));
   const H=330+list.length*92+(S.shopLine?50:0)+130;
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");x.direction="rtl";
-  x.fillStyle="#fff";x.fillRect(0,0,W,H);x.fillStyle="#1f2a31";x.fillRect(0,0,W,210);
+  x.fillStyle="#fff";x.fillRect(0,0,W,H);x.fillStyle="#4A0E17";x.fillRect(0,0,W,210);
   const lg=await loadImg(logo);let tx=W-P;
   if(lg){const s=120,r=Math.min(s/lg.width,s/lg.height),w=lg.width*r,h=lg.height*r;x.fillStyle="#fff";roundRect(x,W-P-136,45,136,120,22);x.fill();x.drawImage(lg,W-P-136+(136-w)/2,45+(120-h)/2,w,h);tx=W-P-136-28}
   x.textAlign="right";x.fillStyle="#fff";x.font=`700 46px ${F}`;x.fillText(S.shopName||"طباعة ثلاثية الأبعاد",tx,112);
-  x.fillStyle="#ff8a45";x.font=`600 30px ${F}`;x.fillText("قائمة الأسعار",tx,160);
-  let y=250;x.strokeStyle="#e2e7ea";x.lineWidth=2;
+  x.fillStyle="#D4AF37";x.font=`600 30px ${F}`;x.fillText("قائمة الأسعار",tx,160);
+  let y=250;x.strokeStyle="#E9DFD9";x.lineWidth=2;
   for(const p of list){
-    y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 34px ${F}`;x.fillText(p.name,W-P,y);
-    x.fillStyle="#5f6b72";x.font=`400 22px ${F}`;x.fillText(p.mat,W-P,y+28);
-    x.textAlign="left";x.fillStyle="#e85a0c";x.font=`700 38px ${F}`;x.fillText(`${fmt(prodPrice(p),0)} ${S.cur}`,P,y+6);
+    y+=60;x.textAlign="right";x.fillStyle="#2B2B2B";x.font=`600 34px ${F}`;x.fillText(p.name,W-P,y);
+    x.fillStyle="#6B6B6B";x.font=`400 22px ${F}`;x.fillText(p.mat,W-P,y+28);
+    x.textAlign="left";x.fillStyle="#4A0E17";x.font=`700 38px ${F}`;x.fillText(`${fmt(prodPrice(p),0)} ${S.cur}`,P,y+6);
     y+=32;x.beginPath();x.moveTo(P,y+10);x.lineTo(W-P,y+10);x.stroke();
   }
-  x.textAlign="center";x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;x.fillText("الأسعار للقطعة الوحدة، وتختلف حسب الحجم والكمية واللون",W/2,H-(S.shopLine?120:80));
-  if(S.shopLine){x.fillStyle="#172026";x.font=`600 26px ${F}`;x.fillText(S.shopLine,W/2,H-76)}
+  x.textAlign="center";x.fillStyle="#6B6B6B";x.font=`400 24px ${F}`;x.fillText("الأسعار للقطعة الوحدة، وتختلف حسب الحجم والكمية واللون",W/2,H-(S.shopLine?120:80));
+  if(S.shopLine){x.fillStyle="#2B2B2B";x.font=`600 26px ${F}`;x.fillText(S.shopLine,W/2,H-76)}
   x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام tarafdesign9",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
@@ -1451,21 +1451,21 @@ function docText(d){
 }
 function docWA(d){const n=waNumber(d.phone);openUrl(`https://wa.me/${n}?text=${encodeURIComponent(docText(d))}`);if(!n)toast("ما فيه رقم — اختر الزبون من واتساب")}
 async function docCanvas(d){
-  try{await Promise.all([400,600,700].map(w=>document.fonts.load(`${w} 20px "Plex Ar"`,"فاتورة")))}catch(e){}
-  const W=1240,P=90,F='"Plex Ar", system-ui, sans-serif',isR=d.kind==="rcp";
+  try{await Promise.all([400,500,700].map(w=>document.fonts.load(`${w} 20px "Tajawal"`,"فاتورة")))}catch(e){}
+  const W=1240,P=90,F='"Tajawal", system-ui, sans-serif',isR=d.kind==="rcp";
   const rows=isR?0:d.lines.length*86+d.adj.length*56;
   const H=Math.max(1754,(isR?1180:900+rows+(d.vatPct>0?120:0)+(d.paid>0?120:0))+(S.invNote?60:0)+180);
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
-  const T=(s,X,Y,o={})=>{x.font=`${o.w||400} ${o.s||26}px ${F}`;x.fillStyle=o.c||"#172026";x.textAlign=o.a||"right";x.direction=o.ltr?"ltr":"rtl";const sg=o.ltr?[]:String(s).split(/(@[\w.]+)/).filter(Boolean);
+  const T=(s,X,Y,o={})=>{x.font=`${o.w||400} ${o.s||26}px ${F}`;x.fillStyle=o.c||"#2B2B2B";x.textAlign=o.a||"right";x.direction=o.ltr?"ltr":"rtl";const sg=o.ltr?[]:String(s).split(/(@[\w.]+)/).filter(Boolean);
     if(sg.length<2){x.fillText(String(s),X,Y);x.direction="rtl";return}
     const ws=sg.map(g=>x.measureText(g).width),tw=ws.reduce((a,b)=>a+b,0);let r=x.textAlign==="right"?X:x.textAlign==="center"?X+tw/2:X+tw;
     x.textAlign="right";sg.forEach((g,i)=>{x.direction=g[0]==="@"?"ltr":"rtl";x.fillText(g,r,Y);r-=ws[i]});x.direction="rtl"};
-  const hr=(Y,col="#e2e7ea")=>{x.strokeStyle=col;x.lineWidth=2;x.beginPath();x.moveTo(P,Y);x.lineTo(W-P,Y);x.stroke()};
+  const hr=(Y,col="#E9DFD9")=>{x.strokeStyle=col;x.lineWidth=2;x.beginPath();x.moveTo(P,Y);x.lineTo(W-P,Y);x.stroke()};
   const M=v=>`${fmt(v,2)} ${d.cur}`;
   const lg=await loadImg(logo),ink=logoInk(lg),tint=logoTint(lg)||ink,wide=lg&&lg.width>lg.height*1.25;
   const mix=(c,t)=>`rgb(${c.map(v=>Math.round(v*t+255*(1-t))).join(",")})`;
   const th=ink?{hd:mix(tint,.09),name:`rgb(${ink})`,sub:"#7a6f6a",title:`rgb(${ink})`,no:`rgb(${ink})`,dt:"#7a6f6a",box:mix(ink,.07),tot:`rgb(${ink})`,line:mix(ink,.25)}
-    :{hd:"#1f2a31",name:"#fff",sub:"#9fb0b8",title:"#ff8a45",no:"#fff",dt:"#9fb0b8",box:"#fff4ec",tot:"#e85a0c",line:null};
+    :{hd:"#4A0E17",name:"#fff",sub:"#D9C4B8",title:"#D4AF37",no:"#fff",dt:"#D9C4B8",box:"#FDFBF7",tot:"#4A0E17",line:null};
   x.fillStyle="#fff";x.fillRect(0,0,W,H);
   const HH=ink&&wide?290:250;x.fillStyle=th.hd;x.fillRect(0,0,W,HH);
   if(th.line){x.fillStyle=th.line;x.fillRect(0,HH,W,4)}
@@ -1482,42 +1482,42 @@ T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,
   T(d.no,P,165,{w:600,s:30,c:th.no,a:"left",ltr:true});
   T(d.t,P,205,{s:24,c:th.dt,a:"left",ltr:true});
   let y=HH+80;
-  T(isR?"استلمنا من":"إلى",W-P,y,{s:24,c:"#5f6b72"});
+  T(isR?"استلمنا من":"إلى",W-P,y,{s:24,c:"#6B6B6B"});
   T(d.name||"—",W-P,y+48,{w:700,s:38});
-  if(d.phone)T(d.phone,W-P,y+92,{s:26,c:"#5f6b72",ltr:true,a:"right"});
-  if(!isR&&d.due){T("موعد التسليم",P,y,{s:24,c:"#5f6b72",a:"left"});T(d.due,P,y+48,{w:600,s:30,a:"left",ltr:true})}
+  if(d.phone)T(d.phone,W-P,y+92,{s:26,c:"#6B6B6B",ltr:true,a:"right"});
+  if(!isR&&d.due){T("موعد التسليم",P,y,{s:24,c:"#6B6B6B",a:"left"});T(d.due,P,y+48,{w:600,s:30,a:"left",ltr:true})}
   y+=150;
   if(isR){
     x.fillStyle=th.box;roundRect(x,P,y,W-2*P,190,26);x.fill();
-    T("مبلغ وقدره",W-P-40,y+70,{s:28,c:"#5f6b72"});
+    T("مبلغ وقدره",W-P-40,y+70,{s:28,c:"#6B6B6B"});
     T(M(d.amt),P+40,y+125,{w:700,s:72,c:th.tot,a:"left",ltr:true});
     T(d.for,W-P-40,y+140,{w:600,s:32});
     y+=260;
     const kv=[["طريقة الدفع",d.method],["عن",`طلب: ${d.name}`],["إجمالي الطلب",M(d.total)],["المدفوع لحد الحين",M(d.paid)],["الباقي",d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع بالكامل ✓"]];
-    for(const [k,v] of kv){T(k,W-P,y,{s:28,c:"#5f6b72"});T(v,P,y,{w:600,s:30,a:"left"});y+=26;hr(y);y+=54}
-    y+=70;T("التوقيع",W-P,y,{s:26,c:"#5f6b72"});x.strokeStyle="#9aa6ac";x.lineWidth=2;x.beginPath();x.moveTo(W-P-120,y+4);x.lineTo(W-P-520,y+4);x.stroke();
+    for(const [k,v] of kv){T(k,W-P,y,{s:28,c:"#6B6B6B"});T(v,P,y,{w:600,s:30,a:"left"});y+=26;hr(y);y+=54}
+    y+=70;T("التوقيع",W-P,y,{s:26,c:"#6B6B6B"});x.strokeStyle="#9aa6ac";x.lineWidth=2;x.beginPath();x.moveTo(W-P-120,y+4);x.lineTo(W-P-520,y+4);x.stroke();
   }else{
     const cQ=560,cU=380;
-    T("الوصف",W-P,y,{s:24,c:"#5f6b72"});T("الكمية",cQ,y,{s:24,c:"#5f6b72",a:"center"});T("سعر الوحدة",cU,y,{s:24,c:"#5f6b72",a:"center"});T("المبلغ",P,y,{s:24,c:"#5f6b72",a:"left"});
+    T("الوصف",W-P,y,{s:24,c:"#6B6B6B"});T("الكمية",cQ,y,{s:24,c:"#6B6B6B",a:"center"});T("سعر الوحدة",cU,y,{s:24,c:"#6B6B6B",a:"center"});T("المبلغ",P,y,{s:24,c:"#6B6B6B",a:"left"});
     y+=24;hr(y,"#c9d1d6");
     for(const l of d.lines){
-      y+=50;T(l.d.length>34?l.d.slice(0,33)+"…":l.d,W-P,y,{w:600,s:30});T(l.m,W-P,y+32,{s:22,c:"#5f6b72"});
+      y+=50;T(l.d.length>34?l.d.slice(0,33)+"…":l.d,W-P,y,{w:600,s:30});T(l.m,W-P,y+32,{s:22,c:"#6B6B6B"});
       T(l.q,cQ,y,{w:600,s:30,a:"center",ltr:true});T(fmt(l.amt/l.q,2),cU,y,{s:28,a:"center",ltr:true});T(fmt(l.amt,2),P,y,{w:600,s:30,a:"left",ltr:true});
       y+=36;hr(y);
     }
-    for(const a of d.adj){y+=40;T(a.d,W-P,y,{s:26,c:"#5f6b72"});T((a.amt<0?"− ":"+ ")+fmt(Math.abs(a.amt),2),P,y,{s:28,a:"left",ltr:true,c:a.amt<0?"#1a8a5a":"#172026"});y+=16;hr(y)}
+    for(const a of d.adj){y+=40;T(a.d,W-P,y,{s:26,c:"#6B6B6B"});T((a.amt<0?"− ":"+ ")+fmt(Math.abs(a.amt),2),P,y,{s:28,a:"left",ltr:true,c:a.amt<0?"#1a8a5a":"#2B2B2B"});y+=16;hr(y)}
     y+=60;const bx=P,bw=560;
-    if(d.vatPct>0){T("المبلغ قبل الضريبة",bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.sub,2),bx,y,{w:600,s:28,a:"left",ltr:true});y+=52;
-      T(`ضريبة القيمة المضافة ${fmt(d.vatPct,0)}%`,bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.vat,2),bx,y,{w:600,s:28,a:"left",ltr:true});y+=30}
+    if(d.vatPct>0){T("المبلغ قبل الضريبة",bx+bw,y,{s:26,c:"#6B6B6B"});T(fmt(d.sub,2),bx,y,{w:600,s:28,a:"left",ltr:true});y+=52;
+      T(`ضريبة القيمة المضافة ${fmt(d.vatPct,0)}%`,bx+bw,y,{s:26,c:"#6B6B6B"});T(fmt(d.vat,2),bx,y,{w:600,s:28,a:"left",ltr:true});y+=30}
     x.fillStyle=th.box;roundRect(x,bx-24,y,bw+48,110,22);x.fill();
     T(d.vatPct>0?"الإجمالي شامل الضريبة":"الإجمالي",bx+bw,y+66,{w:600,s:28});T(M(d.total),bx,y+72,{w:700,s:46,c:th.tot,a:"left",ltr:true});y+=110;
-    if(d.paid>0){y+=56;T("المدفوع",bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.paid,2),bx,y,{w:600,s:28,a:"left",ltr:true});
-      y+=52;T("الباقي",bx+bw,y,{w:600,s:28});T(d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع ✓",bx,y,{w:700,s:30,a:"left",c:d.total-d.paid>0.005?"#172026":"#1a8a5a"})}
+    if(d.paid>0){y+=56;T("المدفوع",bx+bw,y,{s:26,c:"#6B6B6B"});T(fmt(d.paid,2),bx,y,{w:600,s:28,a:"left",ltr:true});
+      y+=52;T("الباقي",bx+bw,y,{w:600,s:28});T(d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع ✓",bx,y,{w:700,s:30,a:"left",c:d.total-d.paid>0.005?"#2B2B2B":"#1a8a5a"})}
   }
   if(d.void){x.save();x.translate(W/2,H/2);x.rotate(-0.35);x.strokeStyle="rgba(210,59,59,.75)";x.lineWidth=8;roundRect(x,-260,-90,520,180,24);x.stroke();T("ملغاة",0,40,{w:700,s:110,c:"rgba(210,59,59,.75)",a:"center"});x.restore()}
   let fy=H-150;
-  if(S.invNote){T(S.invNote,W/2,fy,{s:24,c:"#5f6b72",a:"center"});fy+=46}
-  if(S.shopLine)T(S.shopLine,W/2,fy,{s:24,c:"#5f6b72",a:"center"});
+  if(S.invNote){T(S.invNote,W/2,fy,{s:24,c:"#6B6B6B",a:"center"});fy+=46}
+  if(S.shopLine)T(S.shopLine,W/2,fy,{s:24,c:"#6B6B6B",a:"center"});
   T(isR?"شكراً لتعاملكم معنا":"شكراً لطلبكم 🙏",W/2,H-50,{s:22,c:"#9aa6ac",a:"center"});
   return c;
 }
