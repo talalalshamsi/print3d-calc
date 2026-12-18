@@ -1,0 +1,180 @@
+/* INCIRA PRO — pure business rules (no DOM, no storage).
+   Loaded by index.html before app.js and by the node tests.
+   Everything here runs on the device: no network, no AI service. */
+"use strict";
+(function(root,factory){
+  const api=factory();
+  if(typeof module==="object"&&module.exports)module.exports=api;
+  else root.IncProCore=api;
+})(typeof self!=="undefined"?self:this,function(){
+  const n=(v,d=0)=>{const x=parseFloat(v);return isFinite(x)?x:d};
+  const pos=(v,d=0)=>Math.max(0,n(v,d));
+
+  /* ---------- order statuses (spec §6) ---------- */
+  // Keys new/printing/done are kept from v7 so stored orders keep working.
+  const STATUS={new:"جديد",await:"بانتظار الموافقة",confirmed:"مؤكد",design:"قيد التصميم",printing:"قيد الإنتاج",ready:"جاهز",done:"تم التسليم",cancel:"ملغى"};
+  const STATUS_EN={new:"New",await:"Awaiting approval",confirmed:"Confirmed",design:"In design",printing:"In production",ready:"Ready",done:"Delivered",cancel:"Cancelled"};
+  const NEXT={new:["confirmed","تأكيد الطلب"],await:["confirmed","العميل وافق"],confirmed:["printing","ابدأ الإنتاج"],design:["printing","ابدأ الإنتاج"],printing:["ready","جاهز"],ready:["done","تم التسليم"]};
+  const PRE=new Set(["new","await","confirmed","design"]);       // filament reserved, not deducted
+  const MADE=new Set(["printing","ready","done"]);               // filament deducted once
+  const isOpen=st=>st!=="done"&&st!=="cancel";
+  const isPre=st=>PRE.has(st);
+  const consumes=st=>MADE.has(st);
+  /* What a status change must do to stock. Never deducts twice, never returns twice.
+     printed: for a cancel after production started, did material really get used? */
+  function stockMove(prev,next,used,printed){
+    if(next==="cancel"){
+      if(!used)return "none";
+      if(prev==="printing")return printed===false?"restore":printed===true?"keep":"ask";
+      return "keep";                     // ready/delivered: the material is gone
+    }
+    if(consumes(next)&&!used)return "use";
+    if(isPre(next)&&used)return "restore";
+    return "none";
+  }
+
+  /* ---------- multicolour 3MF (spec §3) ---------- */
+  // Merge per-plate filament slots into one entry per slot, keep colour.
+  function mergeFilaments(plates){
+    const by=new Map();
+    for(const p of plates||[])for(const f of p.fil||[]){
+      const key=String(f.id||"")+"|"+String(f.color||"").toLowerCase()+"|"+String(f.type||"");
+      const cur=by.get(key)||{id:f.id||"",type:f.type||"",color:f.color||"",g:0};
+      cur.g+=pos(f.g);by.set(key,cur);
+    }
+    return [...by.values()].filter(f=>f.g>0).map(f=>({...f,g:+f.g.toFixed(2)}));
+  }
+  const hexRgb=h=>{const m=String(h||"").trim().match(/^#?([0-9a-f]{6})/i);if(!m)return null;const v=parseInt(m[1],16);return [v>>16&255,v>>8&255,v&255]};
+  function colorDistance(a,b){const x=hexRgb(a),y=hexRgb(b);if(!x||!y)return Infinity;return Math.hypot(x[0]-y[0],x[1]-y[1],x[2]-y[2])}
+  // Pick the spool whose colour is closest; only when it is clearly the same colour.
+  function nearestSpool(hex,list,colorOf,max=90){
+    let best=null,bd=Infinity;
+    for(const s of list||[]){
+      const c=s.hex||colorOf(s.color);const d=colorDistance(hex,c);
+      if(d<bd&&pos(s.left)>0){bd=d;best=s}
+    }
+    return bd<=max?best:null;
+  }
+  // Colour-change waste: grams per change × changes per piece × pieces.
+  const purgeGrams=(changes,perChange,qty)=>pos(changes)*pos(perChange)*Math.max(1,Math.round(pos(qty,1))||1);
+
+  /* ---------- pricing guard (spec §3, §9) ---------- */
+  function priceWarnings(total,cost,minMarginPct){
+    const w=[];
+    if(cost>0&&total+0.005<cost)w.push({level:"bad",text:"السعر أقل من التكلفة: هذا الطلب خسارة"});
+    else if(total>0&&cost>0){const m=(total-cost)/total*100;if(m<pos(minMarginPct))w.push({level:"warn",text:`هامش الربح ${Math.round(m)}% أقل من الحد اللي حددته (${Math.round(pos(minMarginPct))}%)`})}
+    return w;
+  }
+
+  /* ---------- production queue (spec §15) ---------- */
+  const PRIO={high:0,normal:1,low:2};
+  function productionQueue(jobs,printers,nowMs){
+    const live=(jobs||[]).filter(j=>j&&["confirmed","design","printing"].includes(j.st));
+    const byP=new Map();
+    const sorted=live.slice().sort((a,b)=>
+      (a.st==="printing"?0:1)-(b.st==="printing"?0:1)||
+      (PRIO[a.prio]??1)-(PRIO[b.prio]??1)||
+      String(a.due||"9999").localeCompare(String(b.due||"9999"))||
+      String(a.date||"").localeCompare(String(b.date||"")));
+    const pids=(printers||[]).map(p=>p.id);
+    const out=[];
+    for(const j of sorted){
+      const pid=pids.includes(j.d&&j.d.printer)?j.d.printer:(pids[0]||"");
+      const start=byP.get(pid)??0;
+      const h=pos(j.R&&j.R.h);
+      const left=j.st==="printing"&&j.startedAt?Math.max(0,h-(nowMs-j.startedAt)/36e5):h;
+      byP.set(pid,start+left);
+      out.push({id:j.id,pid,startH:start,hours:left,endH:start+left,eta:nowMs+(start+left)*36e5,late:!!(j.due&&new Date(j.due+"T23:59:59").getTime()<nowMs+(start+left)*36e5)});
+    }
+    return out;
+  }
+
+  /* ---------- reports (spec §2, §9) ---------- */
+  function periodRange(kind,now){
+    const d=new Date(now);d.setHours(0,0,0,0);
+    const ymd=x=>`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,"0")}-${String(x.getDate()).padStart(2,"0")}`;
+    let from=new Date(d);
+    if(kind==="week")from.setDate(d.getDate()-6);
+    else if(kind==="month")from=new Date(d.getFullYear(),d.getMonth(),1);
+    const len=Math.round((d-from)/864e5)+1;
+    const pTo=new Date(from);pTo.setDate(pTo.getDate()-1);const pFrom=new Date(pTo);pFrom.setDate(pTo.getDate()-len+1);
+    return {from:ymd(from),to:ymd(d),prevFrom:ymd(pFrom),prevTo:ymd(pTo)};
+  }
+  // Revenue = delivered/active orders by order date; real profit = revenue − order cost − other expenses.
+  function report(jobs,exps,from,to,cur){
+    const inR=s=>String(s||"")>=from&&String(s||"")<=to;
+    const sold=(jobs||[]).filter(j=>j.st!=="cancel"&&inR(j.date)&&(!cur||!j.R.cur||j.R.cur===cur));
+    const revenue=sold.reduce((a,j)=>a+pos(j.R.total),0);
+    const cost=sold.reduce((a,j)=>a+pos(j.R.totalCost),0);
+    const expenses=(exps||[]).filter(e=>inR(e.t||e.date)&&(!cur||!e.cur||e.cur===cur)).reduce((a,e)=>a+pos(e.amt),0);
+    const received=sold.reduce((a,j)=>a+Math.min(pos(j.paid),pos(j.R.total)),0);
+    const items=new Map();
+    for(const j of sold){
+      const its=j.R.items||[];const share=its.length?1/its.length:1;
+      for(const it of its){const k=String(it.name||"").trim()||"بدون اسم";const r=items.get(k)||{name:k,q:0,revenue:0,profit:0};
+        r.q+=pos(it.q,1);r.revenue+=pos(j.R.total)*share;r.profit+=(pos(j.R.total)-pos(j.R.totalCost))*share;items.set(k,r)}
+    }
+    const best=[...items.values()].sort((a,b)=>b.profit-a.profit).slice(0,5);
+    return {orders:sold.length,revenue,cost,grossProfit:revenue-cost,expenses,netProfit:revenue-cost-expenses,received,receivable:revenue-received,best};
+  }
+  function toCSV(rows){return "\ufeff"+rows.map(r=>r.map(c=>{const s=String(c??"");return /[",\n;]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(",")).join("\r\n")}
+
+  /* ---------- local assistant (spec §14): only facts from local data ---------- */
+  function assistantTips(st){
+    const tips=[],{jobs=[],spools=[],mats=[],settings={},need={},stock={},today:td}=st;
+    const daysTo=s=>s?Math.round((new Date(s+"T00:00:00")-new Date(td+"T00:00:00"))/864e5):null;
+    const open=jobs.filter(j=>isOpen(j.st));
+    const late=open.filter(j=>j.due&&daysTo(j.due)<0);
+    if(late.length)tips.push({id:"late",level:"bad",text:`${late.length} طلب متأخر عن موعد التسليم: ${late.slice(0,3).map(j=>j.name).join("، ")}`,task:`تواصل مع العملاء المتأخرة طلباتهم (${late.length})`});
+    const soon=open.filter(j=>j.due&&daysTo(j.due)>=0&&daysTo(j.due)<=1&&isPre(j.st));
+    if(soon.length)tips.push({id:"soon",level:"warn",text:`${soon.length} طلب تسليمه اليوم أو بكرة وما بدأ إنتاجه`,task:`ابدأ إنتاج: ${soon.map(j=>j.name).join("، ")}`});
+    const loss=open.filter(j=>pos(j.R.totalCost)>0&&pos(j.R.total)+0.005<pos(j.R.totalCost));
+    if(loss.length)tips.push({id:"loss",level:"bad",text:`${loss.length} طلب سعره أقل من تكلفته: ${loss.slice(0,3).map(j=>j.name).join("، ")}`,task:"راجع أسعار الطلبات الخاسرة"});
+    const minM=pos(settings.minMargin);
+    const thin=minM?open.filter(j=>pos(j.R.total)>0&&pos(j.R.total)>=pos(j.R.totalCost)&&(j.R.total-j.R.totalCost)/j.R.total*100<minM):[];
+    if(thin.length)tips.push({id:"thin",level:"warn",text:`${thin.length} طلب هامشه أقل من ${Math.round(minM)}%`,task:"راجع الطلبات قليلة الهامش"});
+    const zero=jobs.filter(j=>j.st!=="cancel"&&pos(j.R.total)>0&&!(pos(j.R.totalCost)>0));
+    if(zero.length)tips.push({id:"nocost",level:"warn",text:`${zero.length} طلب تكلفته صفر، غالباً الوزن أو سعر المادة ناقص`,task:"صحّح تكلفة الطلبات اللي تكلفتها صفر"});
+    for(const m of Object.keys(need)){
+      const have=pos(stock[m]),want=pos(need[m]);
+      if(want>have+0.5)tips.push({id:"short-"+m,level:"bad",text:`${m}: الطلبات المحجوزة تحتاج ${Math.round(want)} غ والمخزون ${Math.round(have)} غ`,task:`اشترِ ${m} (ناقص ${Math.ceil(want-have)} غ)`});
+    }
+    const low=pos(settings.lowG,300);
+    for(const m of mats){const have=spools.filter(s=>s.mat===m.n).reduce((a,s)=>a+pos(s.left),0);
+      if(spools.some(s=>s.mat===m.n)&&have<low&&!need[m.n])tips.push({id:"low-"+m.n,level:"warn",text:`${m.n} قرب يخلص: باقي ${Math.round(have)} غ`,task:`أعد طلب ${m.n}`})}
+    const owed=jobs.filter(j=>j.st!=="cancel"&&pos(j.R.total)-pos(j.paid)>0.005&&(j.st==="done"||j.st==="ready"));
+    if(owed.length){const sum=owed.reduce((a,j)=>a+pos(j.R.total)-pos(j.paid),0);tips.push({id:"owed",level:"warn",text:`${owed.length} طلب جاهز أو مسلّم وعليه ${Math.round(sum)} ${settings.cur||""} غير محصّلة`,task:"حصّل المبالغ المتبقية من العملاء"})}
+    const lowAcc=(st.acc||[]).filter(a=>pos(a.min)>0&&pos(a.qty)<=pos(a.min));
+    if(lowAcc.length)tips.push({id:"acc",level:"warn",text:`إكسسوارات قربت تخلص: ${lowAcc.slice(0,4).map(a=>`${a.name} (${Math.round(pos(a.qty))})`).join("، ")}`,task:`اشترِ: ${lowAcc.map(a=>a.name).join("، ")}`});
+    const qd=jobs.filter(j=>j.st==="done").length;
+    if(!tips.length)tips.push({id:"ok",level:"ok",text:qd?"كل شي تمام: ما فيه تأخير ولا نقص مخزون ولا طلبات خاسرة.":"ما فيه بيانات كافية بعد. أضف طلبات ومخزون وتطلع النصائح هنا."});
+    return tips;
+  }
+
+  /* ---------- users & roles (spec §16) ----------
+     Local profiles on ONE device. This hides screens and blocks buttons to avoid mistakes;
+     it is NOT security: anyone holding the device or a backup file can read all data. */
+  const ROLES={owner:"المالك",orders:"الطلبات",production:"الإنتاج",finance:"المالية"};
+  const PERMS={
+    owner:["*"],
+    orders:["view.orders","edit.orders","view.calc","view.stock","view.customers","status.pre","status.done","pay"],
+    production:["view.orders","view.stock","view.queue","status.production","edit.stock"],
+    finance:["view.orders","view.finance","view.invoices","pay","issue.invoice","view.customers"]
+  };
+  function can(role,action){const p=PERMS[role]||[];return p.includes("*")||p.includes(action)}
+  function statusPerm(st){return isPre(st)||st==="cancel"?"status.pre":st==="done"?"status.done":"status.production"}
+  const sensitive=new Set(["delete.order","delete.spool","restore.backup","edit.settings","void.invoice","edit.roles"]);
+  function canDo(role,action){if(sensitive.has(action))return role==="owner";return can(role,action)}
+
+  /* ---------- products & designs library (spec §5) ---------- */
+  const OCCASIONS=["رمضان","العيد","حق الليلة","اليوم الوطني","مواليد","تخرج","زواج","أعياد ميلاد","شركات","عام"];
+  const PTYPES=["ميدالية","تعليقة جوال","تعليقة سيارة","مغناطيس","ختم","هدية توزيعات","ديكور","أخرى"];
+  function cleanProductMeta(m){
+    const s=(v,l)=>String(v??"").trim().slice(0,l);
+    return {en:s(m.en,60),sku:s(m.sku,32).toUpperCase().replace(/[^A-Z0-9_-]/g,""),type:PTYPES.includes(m.type)?m.type:"",occ:OCCASIONS.includes(m.occ)?m.occ:"",
+      stage:m.stage==="exp"?"exp":"ready",ver:s(m.ver,20),files:s(m.files,200),dims:s(m.dims,40),colors:s(m.colors,80),good:s(m.good,200),test:s(m.test,200)};
+  }
+  function skuTaken(prods,sku,exceptId){return !!sku&&(prods||[]).some(p=>p.id!==exceptId&&String(p.sku||"").toUpperCase()===sku)}
+
+  return {OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+});

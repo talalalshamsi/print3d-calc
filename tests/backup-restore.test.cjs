@@ -8,17 +8,17 @@ const app=fs.readFileSync(path.join(__dirname,"..","app.js"),"utf8");
 const block=app.slice(app.indexOf("/* BEGIN BACKUP SAFETY HELPERS */"),app.indexOf('\n$("reset").onclick='));
 assert.ok(block.includes("function applyImportedBackup"));
 function setup(){
-  const keys=["set","mats","prn","spl","logo","draft","jobs","log","shop","prod","exp","inv"];
+  const keys=["set","mats","prn","spl","logo","draft","jobs","log","shop","prod","exp","inv","pro","audit"];
   const elements={};
   const values=new Map();
   const storage={failKey:null,getItem:k=>values.has(k)?values.get(k):null,setItem(k,v){if(k===this.failKey){this.failKey=null;throw new Error("simulated quota failure")}values.set(k,v)},removeItem:k=>values.delete(k)};
-  const state={S:{emptyG:250,cur:"AED"},mats:[{n:"PLA",d:1.24,p:100}],printers:[{id:"p",name:"Test"}],spools:[{id:"s1",mat:"PLA",left:100}],logo:"",draft:{printer:"p",parts:[]},jobs:[],log:[],shop:[],prods:[],exps:[],invs:[]};
+  const state={S:{emptyG:250,cur:"AED"},mats:[{n:"PLA",d:1.24,p:100}],printers:[{id:"p",name:"Test"}],spools:[{id:"s1",mat:"PLA",left:100}],logo:"",draft:{printer:"p",parts:[]},jobs:[],log:[],shop:[],prods:[],exps:[],invs:[],pro:{users:[],cur:"",tasks:[]},audit:[]};
   const buttons=Object.fromEntries(["save","cancel","apply"].map(x=>[x,{disabled:false,onclick:null}]));
   const events=[];
-  const sandbox={storageBlocked:false,blockStorage(){sandbox.storageBlocked=true;events.push(["blocked"])},...JSON.parse(JSON.stringify(state)),SET_DEF:JSON.parse(JSON.stringify(state.S)),K:Object.fromEntries(keys.map(k=>[k,k])),localStorage:storage,clone:x=>JSON.parse(JSON.stringify(x)),num:(x,def=0)=>Number.isFinite(parseFloat(x))&&parseFloat(x)>=0?parseFloat(x):def,today:()=>"2026-01-01",EXP_CATS:[],migrateJob:()=>{},esc:x=>String(x).replace(/</g,"&lt;"),fillSettings(){},fillTop(){},renderParts(){},recalc(){},refreshAll(){},toast:(x)=>events.push(["toast",x]),closeSheet:()=>events.push(["close"]),sheet:(title,html,mount)=>{events.push(["sheet",title,html]);mount({querySelector(selector){return buttons[selector.match(/data-o="([^"]+)"/)[1]]}})},$:(id)=>elements[id]??(elements[id]={addEventListener(type,fn){this.listener=fn},click(){events.push(["click",id])}})};
+  const sandbox={PRO:require("../pro.js"),storageBlocked:false,blockStorage(){sandbox.storageBlocked=true;events.push(["blocked"])},...JSON.parse(JSON.stringify(state)),SET_DEF:JSON.parse(JSON.stringify(state.S)),K:Object.fromEntries(keys.map(k=>[k,k])),localStorage:storage,clone:x=>JSON.parse(JSON.stringify(x)),num:(x,def=0)=>Number.isFinite(parseFloat(x))&&parseFloat(x)>=0?parseFloat(x):def,today:()=>"2026-01-01",EXP_CATS:[],migrateJob:()=>{},esc:x=>String(x).replace(/</g,"&lt;"),fillSettings(){},fillTop(){},renderParts(){},recalc(){},refreshAll(){},toast:(x)=>events.push(["toast",x]),closeSheet:()=>events.push(["close"]),sheet:(title,html,mount)=>{events.push(["sheet",title,html]);mount({querySelector(selector){return buttons[selector.match(/data-o="([^"]+)"/)[1]]}})},$:(id)=>elements[id]??(elements[id]={addEventListener(type,fn){this.listener=fn},click(){events.push(["click",id])}})};
   vm.createContext(sandbox);
   vm.runInContext(block+"\nthis.inspect=inspectBackup;this.commit=commitBackupStorage;this.apply=applyImportedBackup;this.capture=captureBackupState;this.inventoryConflict=backupInventoryConflict;",sandbox);
-  const map={set:"S",mats:"mats",prn:"printers",spl:"spools",logo:"logo",draft:"draft",jobs:"jobs",log:"log",shop:"shop",prod:"prods",exp:"exps",inv:"invs"};
+  const map={set:"S",mats:"mats",prn:"printers",spl:"spools",logo:"logo",draft:"draft",jobs:"jobs",log:"log",shop:"shop",prod:"prods",exp:"exps",inv:"invs",pro:"pro",audit:"audit"};
   for(const [k,v] of Object.entries(map))storage.setItem(k,JSON.stringify(state[v]));
   return {sandbox,storage,values,events,buttons,elements,state};
 }
@@ -29,7 +29,7 @@ const choose=async(x,data)=>x.elements.impFile.listener({target:{files:[{name:"s
 
 test("valid current backup describes replacement and merging",()=>{const x=setup();const s=x.sandbox.inspect(fixture());assert.equal(s.version,6);assert.ok(s.replaces.includes("البكرات (1)"));assert.ok(s.merges.includes("الطلبات (1)"))});
 test("legacy settings backup remains supported",()=>{const x=setup();assert.ok(x.sandbox.inspect({app:"print3d-calc",v:3,settings:{cur:"AED"}}).replaces.includes("الإعدادات"))});
-test("invalid application, future format, null record and empty materials are rejected",()=>{const x=setup();for(const d of [{app:"other"},{app:"print3d-calc",v:7,spools:[]},{app:"print3d-calc",v:6,spools:[null]},{app:"print3d-calc",v:6,mats:[]},{app:"print3d-calc",v:6}])assert.throws(()=>x.sandbox.inspect(d))});
+test("invalid application, future format, null record and empty materials are rejected",()=>{const x=setup();for(const d of [{app:"other"},{app:"print3d-calc",v:8,spools:[]},{app:"print3d-calc",v:6,spools:[null]},{app:"print3d-calc",v:6,mats:[]},{app:"print3d-calc",v:6}])assert.throws(()=>x.sandbox.inspect(d))});
 test("choosing a file only previews it; cancelling changes neither state nor storage",async()=>{const x=setup();const a=snap(x),b=stored(x);await choose(x,fixture());assert.equal(x.events[0][0],"sheet");assert.equal(snap(x),a);assert.equal(stored(x),b);x.buttons.cancel.onclick();assert.equal(snap(x),a);assert.equal(stored(x),b)});
 test("invalid input does not open preview or change storage",async()=>{const x=setup();const a=snap(x),b=stored(x);await choose(x,{app:"wrong"});assert.equal(x.events[0][0],"toast");assert.equal(snap(x),a);assert.equal(stored(x),b)});
 test("confirm replaces intended data and merges jobs; re-import does not duplicate",async()=>{const x=setup();await choose(x,fixture());x.buttons.apply.onclick();assert.equal(x.sandbox.spools[0].id,"s2");assert.equal(x.sandbox.jobs.length,1);assert.equal(x.sandbox.draft.printer,"p2");assert.equal(JSON.parse(x.storage.getItem("spl"))[0].id,"s2");assert.equal(x.sandbox.apply(fixture()),0);assert.equal(x.sandbox.jobs.length,1)});

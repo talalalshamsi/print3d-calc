@@ -1,0 +1,105 @@
+"use strict";
+// INCIRA PRO v8 business rules. Synthetic data only.
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const P=require("../pro.js");
+const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
+
+test("eight statuses exist and the next-step flow ends at delivered",()=>{
+  assert.deepEqual(Object.keys(P.STATUS),["new","await","confirmed","design","printing","ready","done","cancel"]);
+  let st="new",seen=[st];while(P.NEXT[st]){st=P.NEXT[st][0];seen.push(st)}
+  assert.deepEqual(seen,["new","confirmed","printing","ready","done"]);
+  assert.equal(P.isOpen("done"),false);assert.equal(P.isOpen("cancel"),false);assert.equal(P.isOpen("ready"),true);
+});
+test("stock moves never deduct twice and never return twice",()=>{
+  assert.equal(P.stockMove("confirmed","printing",false),"use");
+  assert.equal(P.stockMove("printing","ready",true),"none");
+  assert.equal(P.stockMove("ready","done",true),"none");
+  assert.equal(P.stockMove("done","printing",true),"none");
+  assert.equal(P.stockMove("printing","design",true),"restore");
+  assert.equal(P.stockMove("design","confirmed",false),"none");
+  assert.equal(P.stockMove("new","cancel",false),"none");
+  assert.equal(P.stockMove("printing","cancel",true),"ask");
+  assert.equal(P.stockMove("printing","cancel",true,false),"restore");
+  assert.equal(P.stockMove("printing","cancel",true,true),"keep");
+  assert.equal(P.stockMove("ready","cancel",true),"keep");
+  assert.equal(P.stockMove("cancel","printing",true),"none");
+  assert.equal(P.stockMove("cancel","printing",false),"use");
+});
+test("multicolour slots merge across plates and spool colours match only when close",()=>{
+  const f=P.mergeFilaments([{fil:[{id:"1",type:"PLA",color:"#FFFFFF",g:10},{id:"2",type:"PLA",color:"#7A1322",g:4}]},{fil:[{id:"1",type:"PLA",color:"#ffffff",g:5},{id:"3",type:"PLA",color:"#000000",g:0}]}]);
+  assert.deepEqual(f.map(x=>[x.id,x.g]),[["1",15],["2",4]]);
+  const colorOf=c=>({white:"#f4f4f4",red:"#d63b3b",black:"#1d1d1d"})[c]||"var(--mut)";
+  const spools=[{id:"w",color:"white",left:500},{id:"r",color:"red",left:0},{id:"k",color:"black",left:900}];
+  assert.equal(P.nearestSpool("#FFFFFF",spools,colorOf).id,"w");
+  assert.equal(P.nearestSpool("#d63b3b",spools,colorOf),null,"an empty spool is never picked");
+  assert.equal(P.nearestSpool("#00ff00",spools,colorOf),null,"no guess for a colour that isn't in stock");
+  assert.equal(P.purgeGrams(3,1.5,2),9);
+});
+test("loss and low margin warnings",()=>{
+  assert.equal(P.priceWarnings(9,10,25)[0].level,"bad");
+  assert.equal(P.priceWarnings(11,10,25)[0].level,"warn");
+  assert.deepEqual(P.priceWarnings(20,10,25),[]);
+});
+test("production queue: printing first, then priority, then due date; ETA stacks per printer",()=>{
+  const now=Date.parse("2026-12-18T08:00:00");
+  const jobs=[
+    {id:"a",st:"confirmed",due:"2026-12-25",date:"2026-12-01",R:{h:2},d:{printer:"p1"}},
+    {id:"b",st:"confirmed",due:"2026-12-19",date:"2026-12-02",R:{h:3},d:{printer:"p1"}},
+    {id:"c",st:"printing",startedAt:now-36e5,R:{h:4},d:{printer:"p1"}},
+    {id:"d",st:"design",prio:"high",due:"2026-12-30",R:{h:1},d:{printer:"p1"}},
+    {id:"e",st:"done",R:{h:9},d:{printer:"p1"}},{id:"f",st:"new",R:{h:9},d:{printer:"p1"}}];
+  const q=P.productionQueue(jobs,[{id:"p1"}],now);
+  assert.deepEqual(q.map(x=>x.id),["c","d","b","a"]);
+  assert.equal(q[0].hours,3);assert.equal(q[1].startH,3);assert.equal(q[3].endH,9);
+});
+test("report separates revenue from real profit and ignores cancelled orders",()=>{
+  const jobs=[{st:"done",date:"2026-12-10",paid:50,R:{total:100,totalCost:40,cur:"AED",items:[{name:"Keychain",q:10}]}},
+    {st:"ready",date:"2026-12-12",paid:0,R:{total:60,totalCost:70,cur:"AED",items:[{name:"Stamp",q:1}]}},
+    {st:"cancel",date:"2026-12-12",paid:0,R:{total:500,totalCost:10,cur:"AED",items:[]}},
+    {st:"done",date:"2026-11-30",paid:0,R:{total:999,totalCost:1,cur:"AED",items:[]}}];
+  const r=P.report(jobs,[{t:"2026-12-05",amt:15,cur:"AED"},{t:"2026-11-05",amt:99}],"2026-12-01","2026-12-31","AED");
+  assert.equal(r.orders,2);assert.equal(r.revenue,160);assert.equal(r.cost,110);assert.equal(r.expenses,15);
+  assert.equal(r.netProfit,35);assert.equal(r.receivable,110);assert.equal(r.best[0].name,"Keychain");
+  const w=P.periodRange("week",Date.parse("2026-12-18T10:00:00"));assert.equal(w.from,"2026-12-12");assert.equal(w.prevTo,"2026-12-11");assert.equal(w.prevFrom,"2026-12-05");
+  assert.match(P.toCSV([["a,b",'q"x']]),/^\ufeff"a,b","q""x"$/);
+});
+test("assistant uses only local facts and says so when there is nothing",()=>{
+  assert.equal(P.assistantTips({jobs:[],today:"2026-12-18"})[0].id,"ok");
+  const t=P.assistantTips({today:"2026-12-18",settings:{minMargin:25,lowG:300,cur:"AED"},
+    jobs:[{name:"Late",st:"confirmed",due:"2026-12-10",paid:0,R:{total:10,totalCost:12}},{name:"Owed",st:"done",paid:0,R:{total:30,totalCost:10}}],
+    spools:[{mat:"PETG",left:100}],mats:[{n:"PLA"},{n:"PETG"}],need:{PLA:500},stock:{PLA:200}});
+  const ids=t.map(x=>x.id);
+  for(const id of ["late","loss","short-PLA","low-PETG","owed"])assert.ok(ids.includes(id),id);
+  assert.ok(!ids.includes("low-PLA"),"no reorder tip for a material without spools");
+});
+test("roles: owner can do everything; staff cannot delete, restore or change settings",()=>{
+  assert.ok(P.canDo("owner","delete.order"));
+  for(const r of ["orders","production","finance"])for(const a of ["delete.order","restore.backup","edit.settings","edit.roles"])assert.equal(P.canDo(r,a),false,r+" "+a);
+  assert.ok(P.canDo("production",P.statusPerm("printing")));assert.equal(P.canDo("production",P.statusPerm("done")),false);
+  assert.ok(P.canDo("orders",P.statusPerm("cancel")));assert.equal(P.canDo("orders",P.statusPerm("ready")),false);
+});
+test("multicolour sliced 3MF returns one entry per colour",async()=>{
+  const zip=require("../fflate.min.js");const ctx={fflate:zip,TextDecoder,Uint8Array,Float64Array,Uint32Array,DataView,ArrayBuffer};
+  vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(__dirname,"..","model3d.js"),"utf8"),ctx);
+  const cfg='<config><plate><metadata key="index" value="1"/><metadata key="prediction" value="7200"/><metadata key="weight" value="30"/><filament id="1" type="PLA" color="#FFFFFF" used_m="8" used_g="20"/><filament id="2" type="PLA" color="#7A1322" used_m="4" used_g="10"/></plate></config>';
+  const bin=zip.zipSync({"Metadata/slice_info.config":zip.strToU8(cfg)});
+  const r=await ctx.Model3D.read3MF(bin.buffer.slice(bin.byteOffset,bin.byteOffset+bin.byteLength));
+  assert.equal(r.grams,30);assert.equal(r.hours,2);
+  assert.equal(JSON.stringify(r.filaments.map(f=>[f.color,f.g])),JSON.stringify([["#FFFFFF",20],["#7A1322",10]]));
+});
+test("brand: app name, fonts and colours are wired and cached offline",()=>{
+  const root=path.join(__dirname,"..");const html=fs.readFileSync(path.join(root,"index.html"),"utf8"),css=fs.readFileSync(path.join(root,"styles.css"),"utf8"),sw=fs.readFileSync(path.join(root,"sw.js"),"utf8");
+  assert.match(html,/<title>INCIRA PRO/);assert.match(css,/--acc:#7A1322/);assert.match(css,/#F2C4AA/);assert.match(css,/#F9EAE1/);assert.match(css,/#FCF5EE/);
+  for(const f of ["tajawal-400.woff2","tajawal-500.woff2","tajawal-700.woff2","amiri-700.woff2","pro.js"]){assert.ok(fs.existsSync(path.join(root,f)),f);assert.ok(sw.includes("./"+f),f+" cached")}
+  assert.ok(html.indexOf('src="pro.js"')<html.indexOf('src="app.js"'));
+  assert.ok(fs.existsSync(path.join(root,"logo-incira.webp")),"original logo kept");
+});
+test("product meta is cleaned, SKU unique, accessories alert when low",()=>{
+  const m=P.cleanProductMeta({sku:" kc-001 !",occ:"العيد",type:"ميدالية",stage:"exp",en:"Keychain",occFake:1});
+  assert.equal(m.sku,"KC-001");assert.equal(m.occ,"العيد");assert.equal(m.stage,"exp");
+  assert.equal(P.cleanProductMeta({occ:"غير موجود"}).occ,"");
+  assert.ok(P.skuTaken([{id:"a",sku:"KC-001"}],"KC-001","b"));assert.ok(!P.skuTaken([{id:"a",sku:"KC-001"}],"KC-001","a"));
+  const t=P.assistantTips({jobs:[{name:"x",st:"done",paid:5,R:{total:5,totalCost:1}}],today:"2026-12-18",acc:[{name:"مغناطيس",qty:5,min:10},{name:"علب",qty:50,min:10}]});
+  assert.ok(t.some(x=>x.id==="acc"&&/مغناطيس/.test(x.text)&&!/علب/.test(x.text)));
+});

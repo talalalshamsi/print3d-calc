@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>INCIRA · حاسبة الطباعة الثلاثية</title>
+<title>INCIRA PRO · نظام إدارة الطلبات والطباعة</title>
 <meta name="description" content="احسب تكلفة وسعر بيع طلبات الطباعة الثلاثية الأبعاد، وتابع الطلبات والمخزون والمشتريات والأرباح.">
-<meta name="theme-color" content="#f9eee5">
+<meta name="theme-color" content="#F9EAE1">
 <link rel="canonical" href="https://talalalshamsi.github.io/print3d-calc/">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="ar_AE">
-<meta property="og:site_name" content="INCIRA">
+<meta property="og:site_name" content="INCIRA PRO">
 <meta property="og:title" content="INCIRA · حاسبة الطباعة الثلاثية — مجانية">
 <meta property="og:description" content="احسب تكلفة وسعر بيع طلبات الطباعة الثلاثية الأبعاد من جوالك، وتابع المخزون والطلبات، وتشتغل بدون نت.">
 <meta property="og:url" content="https://talalalshamsi.github.io/print3d-calc/">
@@ -21,8 +21,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="INCIRA">
-<link rel="preload" href="plex-ar-400.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="apple-mobile-web-app-title" content="INCIRA PRO">
+<link rel="preload" href="tajawal-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -31,6 +31,7 @@
   <div class="bar-in">
     <img class="logo" src="logo-incira.webp" alt="INCIRA" width="102" height="46">
     <div class="bar-t"><b id="viewTitle">الرئيسية</b><small id="shopSub">طباعة ثلاثية الأبعاد</small></div>
+    <button type="button" class="userpill" id="userPill" hidden></button>
     <nav class="toptabs" aria-label="الأقسام">
       <a href="#home" data-v="home">الرئيسية</a><a href="#orders" data-v="orders">الطلبات</a><a href="#calc" data-v="calc">الحاسبة</a><a href="#stock" data-v="stock">المخزون</a><a href="#settings" data-v="settings">الإعدادات</a>
     </nav>
@@ -45,6 +46,21 @@
       <button type="button" class="bigbtn" id="startNew"><span>+</span>طلب جديد</button>
       <button type="button" class="resume" id="resumeBtn" hidden></button>
     </div>
+    <section class="card pro" id="assistCard">
+      <div class="ch"><h2>المساعد</h2><small class="note0">من بياناتك على الجهاز فقط</small></div>
+      <ul class="tips" id="tips"></ul>
+      <div id="tasksBox"></div>
+    </section>
+    <section class="card pro" id="queueCard" hidden>
+      <div class="ch"><h2>طابور الإنتاج</h2><small class="note0" id="queueSum"></small></div>
+      <ol class="queue" id="queue"></ol>
+    </section>
+    <section class="card pro fin" id="repCard">
+      <div class="ch"><h2>التقرير</h2><button type="button" class="lnk" id="repCsv">تصدير CSV</button></div>
+      <div class="seg" id="repSeg" role="group" aria-label="الفترة"><button type="button" data-r="day" aria-pressed="false">اليوم</button><button type="button" data-r="week" aria-pressed="false">آخر ٧ أيام</button><button type="button" data-r="month" aria-pressed="true">هالشهر</button></div>
+      <div class="stats" id="repStats"></div>
+      <div id="repBest"></div>
+    </section>
     <section class="card warnc" id="backupCard" hidden>
       <div class="ch"><h2>خذ نسخة احتياطية</h2></div>
       <p class="note" id="backupMsg"></p>
@@ -104,6 +120,7 @@
         <div><small>الوزن · الوقت</small><b class="num" id="wt">—</b></div>
       </div>
       <ul class="adj" id="adj"></ul>
+      <div class="pwarn" id="priceWarn" role="alert" hidden></div>
       <button type="button" class="btn2 sm" id="reprice" hidden>إعادة حساب السعر الحالي</button>
       <div class="stackbar" id="bar" aria-hidden="true"></div>
       <details class="brk">
@@ -147,7 +164,8 @@
         <h2>الشغل والربح</h2>
         <div class="grid">
           <div><label for="labMin">التجهيز والتشطيب</label><div class="in"><input id="labMin" type="number" inputmode="decimal" min="0" step="any" value="20"><span>دقيقة</span></div></div>
-          <div><label for="extra">إضافات (تغليف، توصيل)</label><div class="in"><input id="extra" type="number" inputmode="decimal" min="0" step="any" value="5"><span class="cur"></span></div></div>
+          <div><label for="purge">هدر تغيير اللون</label><div class="in"><input id="purge" type="number" inputmode="decimal" min="0" step="any" placeholder="0"><span>غرام</span></div></div>
+          <div><label for="extra">تغليف وإكسسوارات وتوصيل</label><div class="in"><input id="extra" type="number" inputmode="decimal" min="0" step="any" value="5"><span class="cur"></span></div></div>
           <div class="full"><label class="ck sm"><input type="checkbox" id="customOn"><span id="customTxt">تخصيص (اسم أو شعار)</span></label></div>
           <div><label for="disc">خصم خاص</label><div class="in"><input id="disc" type="number" inputmode="decimal" min="0" max="90" step="any" placeholder="0"><span>%</span></div></div>
           <div class="full"><label for="margin">نسبة الربح <b class="num" id="marginV"></b></label>
@@ -190,24 +208,24 @@
       <div class="chips" id="cChips"><button type="button" data-c="all" aria-pressed="true">الكل</button><button type="button" data-c="top" aria-pressed="false">الأكثر صرفاً</button><button type="button" data-c="idle" aria-pressed="false">ما طلبوا من شهرين</button></div>
       <ul class="clist" id="custList2"></ul>
     </details>
-    <details class="card rep" id="costCard">
+    <details class="card rep fin" id="costCard">
       <summary><h2>تكاليف التشغيل</h2><span class="note0" id="costSum"></span></summary>
       <div class="chips" id="pChips"><button type="button" data-p="month" aria-pressed="true">هالشهر</button><button type="button" data-p="d90" aria-pressed="false">آخر ٣ شهور</button><button type="button" data-p="all" aria-pressed="false">من البداية</button></div>
       <div id="costBody"></div>
     </details>
-    <details class="card rep" id="bestCard">
+    <details class="card rep fin" id="bestCard">
       <summary><h2>أربح المنتجات</h2><span class="note0" id="bestSum"></span></summary>
       <p class="note">ربح ساعة الطابعة = الربح ÷ ساعات الطباعة. هذا أهم رقم: يقول لك أي شغل يستاهل وقت طابعتك.</p>
       <div id="bestList"></div>
     </details>
-    <details class="card rep" id="rep">
+    <details class="card rep fin" id="rep">
       <summary><h2>الأداء الشهري</h2><span class="note0" id="repSum"></span></summary>
       <div class="chart" id="chart"></div>
       <div class="legend2"><span><i class="s"></i>المبيعات</span><span><i class="p"></i>الربح</span></div>
       <h3>أكثر المواد استخداماً</h3>
       <div id="matUse"></div>
     </details>
-    <details class="card rep" id="cashCard">
+    <details class="card rep fin" id="cashCard">
       <summary><h2>المصاريف والكاش</h2><span class="note0" id="cashSum"></span></summary>
       <p class="note">الكاش = مبيعات الشهر ناقص شراء الفلامنت والمصاريف الثانية. المبيعات تنحسب بتاريخ الطلب.</p>
       <div id="cashMonth"></div>
@@ -221,10 +239,12 @@
       <div class="in search"><input id="search" type="search" placeholder="بحث بالاسم أو الرقم" aria-label="بحث في الطلبات"></div>
       <div class="chips" id="fChips" role="group" aria-label="تصفية الطلبات">
         <button type="button" data-f="open" aria-pressed="true">المفتوحة</button>
-        <button type="button" data-f="new" aria-pressed="false">جديد</button>
-        <button type="button" data-f="printing" aria-pressed="false">قيد الطباعة</button>
+        <button type="button" data-f="pre" aria-pressed="false">قبل الإنتاج</button>
+        <button type="button" data-f="printing" aria-pressed="false">قيد الإنتاج</button>
+        <button type="button" data-f="ready" aria-pressed="false">جاهز</button>
         <button type="button" data-f="unpaid" aria-pressed="false">عليها فلوس</button>
         <button type="button" data-f="done" aria-pressed="false">تم التسليم</button>
+        <button type="button" data-f="cancel" aria-pressed="false">ملغى</button>
         <button type="button" data-f="all" aria-pressed="false">الكل</button>
       </div>
     </div>
@@ -259,6 +279,11 @@
       <div id="matGroups"></div>
     </section>
 
+    <section class="card pro" id="accCard">
+      <div class="ch"><h2>الإكسسوارات والتغليف</h2><button type="button" class="lnk" id="addAcc">+ صنف</button></div>
+      <p class="note">مغناطيس، حلقات ميداليات، علب، أكياس، كروت شكر… كل صنف بكميته وحدّه الأدنى.</p>
+      <div id="accList"></div>
+    </section>
     <details class="card rep" id="useCard">
       <summary><h2>الاستهلاك</h2><span class="note0" id="useSum"></span></summary>
       <div id="useMats"></div>
@@ -347,6 +372,8 @@
       <div class="grid">
         <div><label for="minOrder">أقل سعر للطلب</label><div class="in"><input id="minOrder" type="number" inputmode="decimal" min="0" step="any"><span class="cur"></span></div></div>
         <div><label for="targetPH">هدف ربح ساعة الطابعة</label><div class="in"><input id="targetPH" type="number" inputmode="decimal" min="0" step="any"><span class="cur-h"></span></div></div>
+        <div><label for="minMargin">أقل هامش ربح قبل التنبيه</label><div class="in"><input id="minMargin" type="number" inputmode="decimal" min="0" max="95" step="any"><span>%</span></div></div>
+        <div><label for="purgeG">هدر كل تغيير لون (للتذكير)</label><div class="in"><input id="purgeG" type="number" inputmode="decimal" min="0" step="any"><span>غرام</span></div></div>
         <div><label for="rushPct">رسوم الاستعجال</label><div class="in"><input id="rushPct" type="number" inputmode="decimal" min="0" step="any"><span>%</span></div></div>
         <div><label for="customFee">رسوم التخصيص للطلب</label><div class="in"><input id="customFee" type="number" inputmode="decimal" min="0" step="any"><span class="cur"></span></div></div>
         <div><label for="refPct">خصم التوصية</label><div class="in"><input id="refPct" type="number" inputmode="decimal" min="0" max="90" step="any"><span>%</span></div></div>
@@ -358,6 +385,13 @@
         <div><label for="q2">من</label><div class="in"><input id="q2" type="number" inputmode="numeric" min="0" step="1"><span>قطعة</span></div></div><div><label for="d2">خصم</label><div class="in"><input id="d2" type="number" inputmode="decimal" min="0" max="90" step="any"><span>%</span></div></div>
         <div><label for="q3">من</label><div class="in"><input id="q3" type="number" inputmode="numeric" min="0" step="1"><span>قطعة</span></div></div><div><label for="d3">خصم</label><div class="in"><input id="d3" type="number" inputmode="decimal" min="0" max="90" step="any"><span>%</span></div></div>
       </div>
+    </section>
+
+    <section class="card pro" id="usersCard">
+      <h2>المستخدمين والصلاحيات</h2>
+      <p class="note warnline">هذي ملفات استخدام على نفس الجهاز، تخفي الأقسام وتمنع الأخطاء. <b>ما هي حماية أمنية:</b> أي أحد معه الجهاز أو ملف النسخة الاحتياطية يقدر يشوف كل البيانات. الحماية الحقيقية بين أكثر من شخص تحتاج خادم، وهذا ما يصير إلا بعد موافقتك.</p>
+      <div id="usersBox"></div>
+      <div class="btnrow"><button type="button" class="btn2" id="addUser">+ مستخدم</button><button type="button" class="btn2" id="auditBtn">سجل العمليات</button></div>
     </section>
 
     <section class="card">
@@ -378,7 +412,8 @@
         <button type="button" class="btn2" id="shareWa">إرسال في واتساب</button>
       </div>
     </section>
-    <p class="note center">INCIRA · حاسبة الطباعة الثلاثية · <span class="num" id="ver"></span><br><a href="about.html" target="_blank" rel="noopener">عن الحاسبة</a> · من <a href="https://instagram.com/incira.ae" target="_blank" rel="noopener">INCIRA · @incira.ae</a> — دعوات رقمية وطباعة ثلاثية الأبعاد</p>
+    <p class="tagline">فخامة التفاصيل… تبدأ بهدوء.</p>
+    <p class="note center">INCIRA PRO · <span class="num" id="ver"></span> · <a href="https://wa.me/971507538825" target="_blank" rel="noopener">واتساب INCIRA</a><br><a href="about.html" target="_blank" rel="noopener">عن الحاسبة</a> · من <a href="https://instagram.com/incira.ae" target="_blank" rel="noopener">INCIRA · @incira.ae</a> — دعوات رقمية وطباعة ثلاثية الأبعاد</p>
   </div>
 </main>
 
@@ -405,6 +440,7 @@
 </div>
 <div class="toast" id="toast" role="status"></div>
 <script src="catalog-pricing.js"></script>
+<script src="pro.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

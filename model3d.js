@@ -146,12 +146,18 @@ function addObj(acc,objs,key,tf,depth){
   for(const c of o.comps)n=Math.max(n,addObj(acc,objs,c.key,mul(c.tf,tf),depth+1)?1:0);
   return n;
 }
+// One entry per AMS/CFS slot across all plates, with its colour (multicolour prints).
+function mergeSlots(plates){
+  const by=new Map();
+  for(const p of plates)for(const f of p.fil){if(!(f.g>0))continue;const k=f.id+"|"+f.color.toLowerCase()+"|"+f.type;const c=by.get(k)||{id:f.id,type:f.type,color:f.color,g:0};c.g+=f.g;by.set(k,c)}
+  return [...by.values()].map(f=>({...f,g:+f.g.toFixed(2)}));
+}
 function readSliceInfo(xml){
   const plates=[];const rp=/<plate\b[^>]*>([\s\S]*?)<\/plate>/g;let m;
   while((m=rp.exec(xml))){
     const b=m[1],meta=k=>{const r=b.match(new RegExp('<metadata\\s+key="'+k+'"\\s+value="([^"]*)"'));return r?r[1]:""};
     let g=parseFloat(meta("weight"))||0;const fil=[];const rf=/<filament\b([^>]*)\/?>/g;let f;
-    while((f=rf.exec(b))){const used=parseFloat(attr(f[1],"used_g"))||0;fil.push({type:attr(f[1],"type")||"",g:used});}
+    while((f=rf.exec(b))){const used=parseFloat(attr(f[1],"used_g"))||0;fil.push({id:attr(f[1],"id")||"",type:attr(f[1],"type")||"",color:attr(f[1],"color")||"",g:used});}
     if(!g)g=fil.reduce((a,x)=>a+x.g,0);
     const objects=(b.match(/<object\b[^>]*>/g)||[]).filter(o=>attr(o,"skipped")!=="true").length;
     plates.push({g,sec:parseFloat(meta("prediction"))||0,fil,objects});
@@ -179,7 +185,7 @@ async function read3MF(buf){
       const all=plates.flatMap(p=>p.fil), used=all.filter(f=>f.g>0);
       const types=[...new Set((used.length?used:all).map(f=>f.type).filter(Boolean))];
       return {kind:"sliced",format:"3MF مقطّع",grams:plates.reduce((a,p)=>a+p.g,0),hours:plates.reduce((a,p)=>a+p.sec,0)/3600,
-        plates:plates.length,objects:plates.reduce((a,p)=>a+p.objects,0),types:types.length?types:(type?[type]:[]),lengthM:0};
+        plates:plates.length,objects:plates.reduce((a,p)=>a+p.objects,0),types:types.length?types:(type?[type]:[]),lengthM:0,filaments:mergeSlots(plates)};
     }
   }
   // 2) مقطّع بدون slice_info: لا نحسب أول لوحة فقط.

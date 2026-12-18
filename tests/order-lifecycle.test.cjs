@@ -25,7 +25,7 @@ function setup(values=new Map(),initialize=true){
   const storage={getItem:k=>values.get(k)??null,setItem(k,v){if(fail&&k===fail.key&&(!fail.value||v===fail.value)){if(!fail.persistent)fail=null;const e=new Error("synthetic full storage");e.name="QuotaExceededError";throw e}values.set(k,v)},removeItem:k=>values.delete(k)};
   let sheetState;
   const element=id=>elements[id]??(elements[id]={value:"",focus(){},addEventListener(){},removeEventListener(){}});
-  const s={localStorage:storage,document:{getElementById:element,activeElement:null},CatalogPricing:Pricing,URL,TextEncoder,TextDecoder,atob,btoa,location:{href:"https://example.invalid/"},toast:(msg,action,callback)=>events.push({msg,action,callback}),blockStorage(msg){vm.runInContext("storageBlocked=true",s);events.push({msg,blocked:true})},fillTop(){},renderParts(){},recalc(){},renderJobs(){},refreshAll(){},fillSettings(){},renderLastBk(){},renderHome(){},shopAuto:()=>[],EXP_CATS:[],sheet(title,html,mount){const nodes={};sheetState={title,html,node:k=>nodes[k]??(nodes[k]={value:"",focus(){}})};mount({querySelector:sheetState.node});},closeSheet(){sheetState=null},deliver:async(name,type,body)=>{downloads.push({name,type,body});return true}};
+  const s={localStorage:storage,document:{getElementById:element,activeElement:null},CatalogPricing:Pricing,IncProCore:require("../pro.js"),URL,TextEncoder,TextDecoder,atob,btoa,location:{href:"https://example.invalid/"},toast:(msg,action,callback)=>events.push({msg,action,callback}),blockStorage(msg){vm.runInContext("storageBlocked=true",s);events.push({msg,blocked:true})},fillTop(){},renderParts(){},recalc(){},renderJobs(){},refreshAll(){},fillSettings(){},renderLastBk(){},renderHome(){},shopAuto:()=>[],EXP_CATS:[],sheet(title,html,mount){const nodes={};sheetState={title,html,node:k=>nodes[k]??(nodes[k]={value:"",focus(){}})};mount({querySelector:sheetState.node});},closeSheet(){sheetState=null},deliver:async(name,type,body)=>{downloads.push({name,type,body});return true}};
   vm.createContext(s);vm.runInContext(source+`\nthis.api={load,saveAll,buildCatalog,pasteSheet,saveJob,setStatus,setJobPaid,jobAction,issueInv,issueRcp,rcpSum,activeInv,applyImportedBackup,captureBackupState,restOf,quoteState,keys:K,blocked:()=>storageBlocked};this.seed=()=>{S={...SET_DEF,shopName:"Synthetic shop",shopWa:"0500000000",cur:"AED",labRate:0,kwh:0,fail:0,vat:5,minOrder:0,rushPct:0};mats=[{n:"PLA",p:120,d:1.24},{n:"PETG",p:100,d:1.27}];printers=[{id:"p",name:"Synthetic",watt:0,price:0,life:1,maint:0}];spools=[{id:"blue",mat:"PLA",color:"Blue",left:1000,size:1000,empty:250},{id:"petg",mat:"PETG",color:"Blue",left:500,size:1000,empty:250}];prods=[{name:"Synthetic charm",mat:"PLA",w:40,h:.5}];draft=newDraft();};`,s);
   const a=s.api;
   if(initialize){s.seed();a.saveAll()}else a.load();
@@ -114,4 +114,33 @@ test("cannot undo a collected payment below later issued receipts",()=>{
 });
 test("receipt rejects overpayment and sub-cent zero amounts without writes",()=>{
   const x=setup(),j=importOrder(x),b=x.snapshot();for(const v of [33,0.001,NaN])assert.throws(()=>x.a.issueRcp(j,v,"كاش"));assert.equal(x.snapshot(),b);
+});
+test("v8 statuses: one deduction across production, colour waste included, cancel returns stock only when nothing was printed",async()=>{
+  const x=setup();
+  vm.runInContext('draft.name="Synthetic cycle";draft.parts[0].w="100";draft.parts[0].h="1";draft.purge="5";',x.s);
+  x.a.saveJob();let j=x.state().jobs[0];
+  assert.equal(j.st,"new");assert.ok(j.hist.length>=1,"creation is logged");
+  for(const st of ["await","confirmed","design"]){x.a.setStatus(j,st);assert.equal(x.state().spools[0].left,1000,st+" reserves only")}
+  x.a.setStatus(j,"printing");assert.equal(x.state().spools[0].left,895,"100 g part + 5 g colour waste");
+  for(const st of ["ready","done","printing","ready"]){x.a.setStatus(j,st);assert.equal(x.state().spools[0].left,895,st+" never deducts twice")}
+  x.a.setStatus(j,"cancel");assert.equal(x.state().spools[0].left,895,"cancel after it was ready keeps the used material");
+  assert.ok(x.state().jobs[0].hist.length>=9);assert.ok(x.state().audit.length>=9);
+  vm.runInContext('draft=newDraft();draft.name="Synthetic cancel";draft.parts[0].w="50";draft.parts[0].h="1";',x.s);
+  x.a.saveJob();const k=x.state().jobs[0];assert.equal(k.name,"Synthetic cancel");
+  x.a.setStatus(k,"printing");assert.equal(x.state().spools[0].left,845);
+  x.a.setStatus(k,"cancel");assert.equal(x.sheet().title,"إلغاء طلب قيد الإنتاج");assert.equal(x.state().jobs[0].st,"printing","nothing changes before the answer");
+  x.sheet().node('[data-o="back"]').onclick();
+  assert.equal(x.state().jobs[0].st,"cancel");assert.equal(x.state().spools[0].left,895,"not printed: material returned once");
+  const backup=x.state();assert.ok(Array.isArray(backup.audit)&&backup.pro&&Array.isArray(backup.pro.users));
+  await x.element("expJson").onclick();const file=JSON.parse(x.downloads[0].body);assert.equal(file.v,7);assert.ok(file.audit.length>0);
+});
+test("v8 roles block destructive actions for staff; owner mode is the default",()=>{
+  const x=setup();
+  vm.runInContext('draft.name="Synthetic roles";draft.parts[0].w="10";draft.parts[0].h="1";',x.s);x.a.saveJob();
+  vm.runInContext('pro.users=[{id:"o",name:"Owner",role:"owner"},{id:"w",name:"Worker",role:"production"}];pro.cur="w";',x.s);
+  const j=x.state().jobs[0];
+  x.a.jobAction(j,"del");assert.equal(x.state().jobs.length,1,"production role cannot delete");
+  x.a.setStatus(j,"done");assert.equal(x.state().jobs[0].st,"new","production role cannot mark delivered");
+  x.a.setStatus(j,"printing");assert.equal(x.state().jobs[0].st,"printing");
+  assert.ok(x.events.some(e=>/صلاحية/.test(e.msg)));
 });
