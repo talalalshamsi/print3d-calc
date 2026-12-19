@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.3.1";
+const APP_VERSION="8.4.0";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -248,7 +248,7 @@ function hasPriceChange(old,R){
 /* END ORDER PRICE SAFETY */
 
 /* ============ filament need vs stock ============ */
-const failBuf=()=>1+Math.min(num(S.fail),90)/100;
+const failBuf=()=>100/(100-Math.min(num(S.fail),90));
 function stockByMat(){const s={};for(const x of spools)s[x.mat]=(s[x.mat]||0)+num(x.left);return s}
 function needOf(d){const n={};for(const p of (d&&d.parts)||[]){const m=mats[p.mat]||mats[0],g=num(p.w)*Math.max(1,Math.round(num(p.qty,1))||1);if(g>0)n[m.n]=(n[m.n]||0)+g*failBuf()}const pg=purgeOf(d);if(pg>0){const m=mats[(d.parts[0]||{}).mat]||mats[0];n[m.n]=(n[m.n]||0)+pg}return n}
 const pending=j=>PRO.isPre(j.st)&&!j.used;
@@ -602,6 +602,18 @@ function openWA(j){
   const n=waNumber(j.phone);openUrl(`https://wa.me/${n}?text=${encodeURIComponent(quoteText(j))}`);
   if(!n)toast("ما فيه رقم — اختر الزبون من واتساب");
 }
+function openStageWA(j){
+  const n=waNumber(String(j.phone||"").replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)));
+  if(!/^[1-9]\d{7,14}$/.test(n)){toast("أضف رقم واتساب صحيح للعميل أولاً");return}
+  const msg=["مرحباً، معكم INCIRA", "تحديث طلبكم: "+j.name, "الحالة: "+(STATUS[j.st]||j.st), "شكراً لاختياركم INCIRA"].join("\n");
+  sheet("إشعار حالة الطلب", '<p class="note">راجع الرسالة قبل فتح واتساب. لن يتم إرسالها تلقائياً.</p><textarea data-stage-message rows="6" style="width:100%">'+esc(msg)+'</textarea><button type="button" class="btn2" data-stage-send>فتح واتساب</button>',body=>{
+    body.querySelector("[data-stage-send]").onclick=()=>{
+      const value=body.querySelector("[data-stage-message]").value.trim();
+      if(!value)return;
+      openUrl("https://wa.me/"+n+"?text="+encodeURIComponent(value));closeSheet();
+    };
+  });
+}
 async function copyText(txt){
   const box=$("quoteBox");
   try{await navigator.clipboard.writeText(txt);box.hidden=true;toast("تم النسخ")}
@@ -787,6 +799,7 @@ function jobCard(j){
     <div class="o-f"><span class="gap1"></span>
       <button type="button" class="ib" data-act="open" aria-label="فتح وتعديل">${ICON.open}</button>
       <button type="button" class="ib" data-act="wa" aria-label="إرسال واتساب">${ICON.wa}</button>
+      <button type="button" class="btn2 sm" data-act="stagewa">إشعار الحالة</button>
       <button type="button" class="ib" data-act="img" aria-label="صورة عرض السعر">${ICON.img}</button>
       <button type="button" class="ib" data-act="inv" aria-label="الفاتورة وسند القبض">${ICON.inv}</button>
       <button type="button" class="ib" data-act="hist" aria-label="سجل التعديلات">${ICON.hist}</button>
@@ -1092,6 +1105,7 @@ function jobAction(j,act){
   }
   if(act==="open"){draft=clone(j.d);delete draft.reprice;draft.editId=j.id;draft.paid=String(num(j.paid)||"");if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;saveDraft();fillTop();renderParts();recalc();location.hash="calc";toast("انفتح الطلب للتعديل")}
   if(act==="wa")openWA(j);
+  if(act==="stagewa")openStageWA(j);
   if(act==="img")shareImage(j);
   if(act==="inv")invSheet(j);
   if(act==="hist")histSheet(j);
@@ -1123,7 +1137,7 @@ function renderStock(){
   const groups=[...new Set(spools.map(s=>s.mat))].sort((a,b)=>(st[a]||0)-(st[b]||0));
   $("matGroups").innerHTML=groups.length?groups.map(k=>{
     const m=matByName(k)||{n:k}, min=matMin(m), tot=st[k]||0, f=fc[k]||{days:Infinity}, low=tot<min;
-    const days=isFinite(f.days)?`يكفي ~${Math.max(0,Math.round(f.days))} يوم`:"ما فيه استهلاك مسجل";
+    const days=isFinite(f.days)?`يكفي ~${Math.max(0,Math.round(f.days))} يوم`:(num(u[k])>0?"الاستهلاك مسجل — بيانات التوقع غير كافية":"ما فيه استهلاك مسجل");
     return `<div class="mg${low?" low":""}"><div class="mg-h"><b>${esc(k)}</b><span class="num">${esc(gtxt(tot))}</span><small>${esc(days)} · الحد ${esc(gtxt(min))}</small></div>
       ${spools.filter(s=>s.mat===k).map(s=>{const pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0;return `<div class="spr" data-sid="${esc(s.id)}">
         <div class="spr-t"><span class="dot" style="--c:${esc(colorOf(s.color))}"></span><button type="button" class="spn" data-act="info">${esc(s.color||"بدون اسم")}</button><span class="num">${esc(gtxt(s.left))}</span><small class="num">/ ${esc(gtxt(s.size))}</small></div>
@@ -1188,7 +1202,7 @@ function editSpoolSheet(s){
 }
 function buySheet(mat,n){
   const m=matByName(mat)||mats[0];
-  sheet("اشتريت بكرات",`<div class="grid">
+  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>تصوير ملصق البكرة</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"><label>نص الملصق (يمكن نسخه من الصورة عبر Live Text في الآيفون)</label><textarea data-o="spoolText" rows="3" placeholder="PLA 1kg Black"></textarea><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button><p data-o="spoolHint" role="status">الصورة للمعاينة فقط؛ راجع البيانات قبل الحفظ.</p></div>
     <div><label>المادة</label><div class="in">${matSelect("mat",m.n)}</div></div>
     <div><label>اللون</label><div class="in"><input name="color" type="text" placeholder="مثلاً: أسود"></div></div>
     <div><label>عدد البكرات</label><div class="in"><input name="n" type="number" inputmode="numeric" min="1" step="1" value="${esc(n||1)}"></div></div>
@@ -1198,6 +1212,10 @@ function buySheet(mat,n){
     const g=k=>body.querySelector(`[name="${k}"]`), res=body.querySelector('[data-o="res"]');
     const upd=()=>{const kg=num(g("size").value)/1000||1, cnt=Math.max(1,Math.round(num(g("n").value,1)));res.innerHTML=`الإجمالي <b class="num">${esc(fmt(num(g("price").value)*cnt,2))} ${esc(S.cur)}</b> · سعر الكيلو بيصير <b class="num">${esc(fmt(num(g("price").value)/kg,2))}</b>`};
     ["n","size","price"].forEach(k=>g(k).addEventListener("input",upd));
+    const photo=body.querySelector('[data-o="spoolPhoto"]'), preview=body.querySelector('[data-o="spoolPreview"]'), hint=body.querySelector('[data-o="spoolHint"]');
+    photo.onchange=()=>{const f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{preview.src=reader.result;preview.hidden=false};reader.onerror=()=>{hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f)};
+    body.querySelector('[data-o="parseSpool"]').onclick=()=>{const t=body.querySelector('[data-o="spoolText"]').value;const found=[];const norm=t.toUpperCase();const tokens=norm.split(/[^A-Z0-9+_-]+/);const mm=[...mats].sort((a,b)=>b.n.length-a.n.length).find(x=>tokens.includes(x.n.toUpperCase()));if(mm){g("mat").value=mm.n;found.push("المادة")}const net=t.match(/(?:net\s*(?:weight|wt\.?)?|filament\s*weight|الوزن\s*الصافي)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(kg|g|كغ|غرام)(?![a-z])/i);const weights=[...t.matchAll(/(?:^|[\s:])(\d+(?:[.,]\d+)?)\s*(kg|g|كغ|غرام)(?![a-z])/gi)];const w=net||(!/gross|package|shipping|تغليف|إجمالي/i.test(t)&&weights.length===1?weights[0]:null);if(w){const v=Number(w[1].replace(",","."))*(/kg|كغ/i.test(w[2])?1000:1);if(v>0&&v<=20000){g("size").value=String(v);found.push("الوزن")}}const c=t.match(/\b(black|white|ivory|red|blue|green|yellow|pink|gray|grey|orange|purple|brown|beige)\b/i);if(c){g("color").value=c[1];found.push("اللون")}upd();hint.textContent=(found.length?"تم اقتراح: "+found.join("، "):"لم يتم التعرف على بيانات")+(weights.length&&!w?" — الوزن غير واضح، أدخل الوزن الصافي يدوياً.":"")+" — راجع الوزن وسعر الشراء الفعلي قبل الحفظ؛ السعر الحالي ليس سعر سوق مباشر."};
+
     g("mat").addEventListener("change",()=>{const mm=matByName(g("mat").value);if(mm)g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"");upd()});
     upd();
     body.querySelector('[data-o="ok"]').onclick=()=>{
