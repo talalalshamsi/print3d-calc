@@ -537,13 +537,13 @@ const SERVICE_FIELDS={event:["نوع المناسبة","الموقع","عدد ا
 function openServiceDraft(type,label){
   if(storageBlocked||roleBlocksView("calc")||!Object.hasOwn(SERVICE_FIELDS,type))return;
   const fields=SERVICE_FIELDS[type];
-  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'" maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
+  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'" maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><label>تكلفة الخدمة المباشرة (دون المخزون)<input data-cost type="number" min="0" step="0.01"></label><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
     const v=k=>body.querySelector('[data-'+k+']').value.trim();
     body.querySelector('[data-save]').onclick=()=>{
       if(storageBlocked||roleBlocksView("calc"))return;
-      const name=v("name"),price=Number(v("price")),paid=Number(v("paid"));
-      if(!name||!Number.isFinite(price)||!Number.isFinite(paid)||price<0||paid<0||paid>price){toast("راجع الاسم والسعر والعربون");return}
-      const record={id:uid(),type,name,phone:v("phone"),due:v("due"),price,paid,fields:fields.map((label,i)=>({label,value:body.querySelector('[data-field="'+i+'"]').value.trim()})),created:Date.now(),user:pro.cur};
+      const name=v("name"),price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
+      if(!name||!Number.isFinite(price)||!Number.isFinite(paid)||price<0||paid<0||paid>price||!Number.isFinite(cost)||cost<0){toast("راجع الاسم والسعر والعربون والتكلفة");return}
+      const record={id:uid(),type,name,phone:v("phone"),due:v("due"),price,paid,cost,fields:fields.map((label,i)=>({label,value:body.querySelector('[data-field="'+i+'"]').value.trim()})),created:Date.now(),user:pro.cur};
       const before=clone(pro);
       try{if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];pro.serviceDrafts.push(record);savePro()}catch(e){pro=before;return}
       closeSheet();toast("تم حفظ مسودة الخدمة");
@@ -553,7 +553,7 @@ function openServiceDraft(type,label){
 function openServiceDrafts(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur);
-  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":"مسودة")+'</p>'+(x.status==="confirmed"?'':'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
+  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":"مسودة")+'</p>'+(x.status==="confirmed"?'':'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
     body.addEventListener("click",e=>{
       const button=e.target.closest("[data-confirm-service]");if(!button||storageBlocked||roleBlocksView("calc"))return;
       const record=pro.serviceDrafts.find(x=>x.id===button.dataset.confirmService&&x.user===pro.cur);
@@ -2241,7 +2241,7 @@ function inspectBackup(d){
   for(const [k,label] of [["mats","المواد"],["log","سجل المخزون"],["shop","قائمة المشتريات"],["prods","المنتجات"]])if(owns(k))replaces.push(label);
   for(const [k,label] of [["jobs","الطلبات"],["exps","المصاريف"],["invs","الفواتير والسندات"],["audit","سجل العمليات"]])if(owns(k))merges.push(label+" ("+d[k].length+")");
   if(owns("pro")&&Array.isArray(d.pro.users)&&d.pro.users.length)replaces.push("المستخدمين ("+d.pro.users.length+")");
-  if(owns("pro")&&d.pro.serviceDrafts!=null&&(!Array.isArray(d.pro.serviceDrafts)||!d.pro.serviceDrafts.every(x=>record(x)&&typeof x.id==="string"&&typeof x.name==="string"&&typeof x.user==="string"&&["event","invite","gift","design","other"].includes(x.type)&&Number.isFinite(x.price)&&Number.isFinite(x.paid)&&x.price>=0&&x.paid>=0&&x.paid<=x.price&&Array.isArray(x.fields)&&x.fields.every(f=>record(f)&&typeof f.label==="string"&&typeof f.value==="string"))))fail("مسودات الخدمات غير صالحة");
+  if(owns("pro")&&d.pro.serviceDrafts!=null&&(!Array.isArray(d.pro.serviceDrafts)||!d.pro.serviceDrafts.every(x=>record(x)&&typeof x.id==="string"&&typeof x.name==="string"&&typeof x.user==="string"&&["event","invite","gift","design","other"].includes(x.type)&&Number.isFinite(x.price)&&Number.isFinite(x.paid)&&x.price>=0&&x.paid>=0&&x.paid<=x.price&&(x.cost==null||Number.isFinite(x.cost)&&x.cost>=0)&&Array.isArray(x.fields)&&x.fields.every(f=>record(f)&&typeof f.label==="string"&&typeof f.value==="string"))))fail("مسودات الخدمات غير صالحة");
   if(owns("pro")&&Array.isArray(d.pro.acc)&&d.pro.acc.length)replaces.push("الإكسسوارات ("+d.pro.acc.length+")");
   if(owns("pro")&&Array.isArray(d.pro.tasks)&&d.pro.tasks.length)merges.push("المهام ("+d.pro.tasks.length+")");
   if(!replaces.length&&!merges.length)fail("ملف النسخة ما يحتوي أقسام قابلة للاستعادة");
