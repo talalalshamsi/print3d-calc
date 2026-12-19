@@ -22,6 +22,14 @@ function addTri(a,ax,ay,az,bx,by,bz,cx,cy,cz){
   if(ay>mx[1])mx[1]=ay;if(by>mx[1])mx[1]=by;if(cy>mx[1])mx[1]=cy;
   if(az>mx[2])mx[2]=az;if(bz>mx[2])mx[2]=bz;if(cz>mx[2])mx[2]=cz;
 }
+// Merge complete mesh instances, not individual signed triangles. A reflective
+// transform or a reversed object must not cancel the volume of another object.
+// Keep signs within each mesh so oppositely wound inner cavity shells subtract.
+function mergeMesh(acc,mesh){
+  if(!mesh.tris)return;
+  acc.vol+=Math.abs(mesh.vol);acc.area+=mesh.area;acc.tris+=mesh.tris;
+  for(let i=0;i<3;i++){acc.min[i]=Math.min(acc.min[i],mesh.min[i]);acc.max[i]=Math.max(acc.max[i],mesh.max[i])}
+}
 function meshResult(a,extra){
   const size=a.tris?a.max.map((v,i)=>v-a.min[i]):[0,0,0];
   return Object.assign({kind:"mesh",volCm3:Math.abs(a.vol)/1000,areaCm2:a.area/100,size,tris:a.tris},extra||{});
@@ -129,20 +137,27 @@ function addObj(acc,objs,key,tf,depth){
     const v=o.verts,t=o.tris,s=o.unit,M=tf,P=new Float64Array(v.length);
     for(let i=0;i<v.length;i+=3){const x=v[i]*s,y=v[i+1]*s,z=v[i+2]*s;
       P[i]=x*M[0]+y*M[3]+z*M[6]+M[9];P[i+1]=x*M[1]+y*M[4]+z*M[7]+M[10];P[i+2]=x*M[2]+y*M[5]+z*M[8]+M[11]}
+    const mesh=newAcc();
     for(let i=0;i+2<t.length;i+=3){const a=t[i]*3,b=t[i+1]*3,c=t[i+2]*3;
       if(c+2>=P.length||a+2>=P.length||b+2>=P.length)continue;
-      addTri(acc,P[a],P[a+1],P[a+2],P[b],P[b+1],P[b+2],P[c],P[c+1],P[c+2])}
-    n=1;
+      addTri(mesh,P[a],P[a+1],P[a+2],P[b],P[b+1],P[b+2],P[c],P[c+1],P[c+2])}
+    if(mesh.tris){mergeMesh(acc,mesh);n=1;}
   }
   for(const c of o.comps)n=Math.max(n,addObj(acc,objs,c.key,mul(c.tf,tf),depth+1)?1:0);
   return n;
+}
+// One entry per AMS/CFS slot across all plates, with its colour (multicolour prints).
+function mergeSlots(plates){
+  const by=new Map();
+  for(const p of plates)for(const f of p.fil){if(!(f.g>0))continue;const k=f.id+"|"+f.color.toLowerCase()+"|"+f.type;const c=by.get(k)||{id:f.id,type:f.type,color:f.color,g:0};c.g+=f.g;by.set(k,c)}
+  return [...by.values()].map(f=>({...f,g:+f.g.toFixed(2)}));
 }
 function readSliceInfo(xml){
   const plates=[];const rp=/<plate\b[^>]*>([\s\S]*?)<\/plate>/g;let m;
   while((m=rp.exec(xml))){
     const b=m[1],meta=k=>{const r=b.match(new RegExp('<metadata\\s+key="'+k+'"\\s+value="([^"]*)"'));return r?r[1]:""};
     let g=parseFloat(meta("weight"))||0;const fil=[];const rf=/<filament\b([^>]*)\/?>/g;let f;
-    while((f=rf.exec(b))){const used=parseFloat(attr(f[1],"used_g"))||0;fil.push({type:attr(f[1],"type")||"",g:used});}
+    while((f=rf.exec(b))){const used=parseFloat(attr(f[1],"used_g"))||0;fil.push({id:attr(f[1],"id")||"",type:attr(f[1],"type")||"",color:attr(f[1],"color")||"",g:used});}
     if(!g)g=fil.reduce((a,x)=>a+x.g,0);
     const objects=(b.match(/<object\b[^>]*>/g)||[]).filter(o=>attr(o,"skipped")!=="true").length;
     plates.push({g,sec:parseFloat(meta("prediction"))||0,fil,objects});
@@ -170,14 +185,31 @@ async function read3MF(buf){
       const all=plates.flatMap(p=>p.fil), used=all.filter(f=>f.g>0);
       const types=[...new Set((used.length?used:all).map(f=>f.type).filter(Boolean))];
       return {kind:"sliced",format:"3MF مقطّع",grams:plates.reduce((a,p)=>a+p.g,0),hours:plates.reduce((a,p)=>a+p.sec,0)/3600,
-        plates:plates.length,objects:plates.reduce((a,p)=>a+p.objects,0),types:types.length?types:(type?[type]:[]),lengthM:0};
+        plates:plates.length,objects:plates.reduce((a,p)=>a+p.objects,0),types:types.length?types:(type?[type]:[]),lengthM:0,filaments:mergeSlots(plates)};
     }
   }
-  // 2) مقطّع بدون slice_info: نقرأ ملف الـ G-code اللي داخله
-  const gname=names.filter(n=>/\.gcode$/i.test(n)).sort()[0];
-  if(gname){
-    const gc=fl.unzipSync(u8,{filter:f=>f.name===gname})[gname];
+  // 2) مقطّع بدون slice_info: لا نحسب أول لوحة فقط.
+  const gnames=names.filter(n=>/\.gcode$/i.test(n)).sort();
+  if(gnames.length===1){
+    const gname=gnames[0],gc=fl.unzipSync(u8,{filter:f=>f.name===gname})[gname];
     try{const r=gcodeResult(readGcodeText(headTail(gc)),"3MF مقطّع");if(!r.types.length&&type)r.types=[type];return r}catch(e){}
+  }else if(gnames.length>1){
+    // Only sum unambiguously numbered plate files. Don't guess duplicate or
+    // auxiliary G-code entries; fail safely instead of under/over-quoting.
+    const ids=gnames.map(n=>n.match(/(?:^|\/)plate[_-]?(\d+)\.gcode$/i)?.[1]).map(x=>x==null?null:Number(x));
+    if(gnames.length>64||ids.some(x=>!Number.isSafeInteger(x)||x<1)||new Set(ids).size!==ids.length)throw new Error("ambiguousplates");
+    const plates=[];
+    for(const gname of gnames){
+      const gc=fl.unzipSync(u8,{filter:f=>f.name===gname})[gname];
+      const r=readGcodeText(headTail(gc));
+      if(!(r.sec>0&&(r.g>0||r.lenM>0)))throw new Error("incompleteplates");
+      plates.push(r);
+    }
+    const allWeight=plates.every(p=>p.g>0),allLength=plates.every(p=>!(p.g>0)&&p.lenM>0);
+    const types=[...new Set(plates.map(p=>p.type||type).filter(Boolean))];
+    if(!allWeight&&(!allLength||types.length>1))throw new Error("incompleteplates");
+    return {kind:"sliced",format:"3MF مقطّع",grams:allWeight?plates.reduce((a,p)=>a+p.g,0):0,
+      lengthM:allLength?plates.reduce((a,p)=>a+p.lenM,0):0,hours:plates.reduce((a,p)=>a+p.sec,0)/3600,types,plates:plates.length};
   }
   // 3) غير مقطّع: المجسم نفسه
   const rels=find(/(^|\/)_rels\/\.rels$/i);

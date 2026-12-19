@@ -1,13 +1,14 @@
 // غيّر رقم النسخة كل ما تعدّل ملفات التطبيق عشان الجوال ينزّل التحديث
-const VERSION = "v17";
+const VERSION = "v33";
 const CACHE = "p3dcalc-" + VERSION;
 const CORE = [
-  "./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest",
+  "./", "./index.html", "./styles.css", "./app.js", "./catalog-pricing.js", "./pro.js", "./i18n.js", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png",
   "./apple-touch-icon.png", "./favicon-32.png", "./logo-incira.webp",
   "./plex-ar-400.woff2", "./plex-ar-600.woff2", "./plex-ar-700.woff2",
   "./qrcode.min.js", "./jsqr.min.js", "./model3d.js", "./fflate.min.js", "./order.html", "./order.js", "./about.html",
-  "./plex-la-400.woff2", "./plex-la-600.woff2", "./plex-la-700.woff2"
+  "./plex-la-400.woff2", "./plex-la-600.woff2", "./plex-la-700.woff2",
+  "./tajawal-400.woff2", "./tajawal-500.woff2", "./tajawal-700.woff2", "./amiri-700.woff2"
 ];
 
 self.addEventListener("install", e => {

@@ -1,0 +1,121 @@
+// Run: npm i jsdom (anywhere), then: JSDOM_PATH=/path/node_modules/jsdom node qa/jsdom-smoke.cjs .
+// Simulation only: it does not replace a real iPhone/Safari test.
+// jsdom smoke: load the real index.html with its real scripts, click through the v8 features.
+const {JSDOM,VirtualConsole,ResourceLoader}=require(process.env.JSDOM_PATH||"jsdom");
+// Serve the repo's own files for scripts the app loads on demand (QR generator); nothing from the network.
+class LocalLoader extends ResourceLoader{fetch(url,opts){const m=url.match(/\/print3d-calc\/([\w.-]+\.js)$/);if(!m)return Promise.resolve(Buffer.from(""));return Promise.resolve(fs.readFileSync(path.join(process.argv[2],m[1])))}}
+const fs=require("fs"),path=require("path");
+const root=process.argv[2];
+const errors=[];
+const vc=new VirtualConsole();vc.on("jsdomError",e=>{const m=String(e.message||e);if(/Not implemented: navigation/.test(m))return; /* download links: jsdom limit */errors.push("jsdom: "+m)});vc.on("error",e=>errors.push("console.error: "+e));
+const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link rel="stylesheet" href="styles.css">',()=>"<style>"+fs.readFileSync(path.join(root,"styles.css"),"utf8").replace(/@font-face\{[^}]*\}/g,"")+"</style>").replace(/<script src="([^"]+)"><\/script>/g,(m,src)=>`<script>${fs.readFileSync(path.join(root,src),"utf8")}<\/script>`);
+const dom=new JSDOM(html,{url:"https://talalalshamsi.github.io/print3d-calc/#home",runScripts:"dangerously",resources:new LocalLoader(),pretendToBeVisual:true,virtualConsole:vc,
+  beforeParse(w){w.scrollTo=()=>{};w.matchMedia=()=>({matches:false,addEventListener(){}});w.__draw={text:[],rects:0};w.HTMLCanvasElement.prototype.getContext=function(){const rec=w.__draw;return new Proxy({},{get(t,k){if(k==="measureText")return s=>({width:String(s).length*10});if(k==="fillText")return s=>rec.text.push(String(s));if(k==="fillRect")return ()=>{rec.rects++};if(k in t)return t[k];return ()=>{}},set(t,k,v){t[k]=v;return true}})};w.HTMLCanvasElement.prototype.toBlob=function(cb){cb({arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer})};w.document.fonts={load:async()=>[]};w.TextEncoder=TextEncoder;w.navigator.canShare=()=>false;w.URL.createObjectURL=()=>"blob:x";w.URL.revokeObjectURL=()=>{};w.open=()=>({});w.localStorage.setItem("p3dcalc_spools_v1",JSON.stringify([{id:"s1",mat:"PLA",color:"أبيض",left:1000,size:1000,empty:250,price:120}]));}});
+const w=dom.window,d=w.document,$=id=>d.getElementById(id);
+(async()=>{
+const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
+const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
+const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
+ok($("ver").textContent==="v8.3.1","version shows v8.3.1");
+ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
+ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
+// add a spool
+// calculator: one part, loss warning
+nav("calc");
+const part=d.querySelector(".part");type(part.querySelector('[data-k="w"]'),"100");type(part.querySelector('[data-k="h"]'),"2");
+type($("jobName"),"Synthetic smoke");type($("purge"),"4");
+ok(/درهم|AED/.test($("price").textContent),"price renders: "+$("price").textContent);
+$("margin").value="0";$("margin").dispatchEvent(new w.Event("input",{bubbles:true}));type($("disc"),"50");
+ok(!$("priceWarn").hidden&&/خسارة/.test($("priceWarn").textContent),"loss warning shows when price < cost");
+type($("disc"),"");$("margin").value="60";$("margin").dispatchEvent(new w.Event("input",{bubbles:true}));
+ok($("priceWarn").hidden,"warning clears at 60% margin");
+$("save").click();
+const jobs=()=>JSON.parse(w.localStorage.getItem("p3dcalc_jobs_v1")||"[]");
+ok(jobs().length===1&&jobs()[0].hist.length===1,"order saved with history");
+ok(jobs()[0].d.purge==="4","colour waste stored on the order");
+nav("orders");
+const sel=d.querySelector("#saved select.st");ok(sel&&sel.options.length===8,"status select has 8 statuses");
+sel.value="confirmed";sel.dispatchEvent(new w.Event("change",{bubbles:true}));
+ok(jobs()[0].st==="confirmed","status → confirmed");
+nav("home");
+ok(!$("queueCard").hidden&&$("queue").children.length===1,"production queue shows the confirmed order");
+$("queue").querySelector('[data-q="start"]').click();
+ok(jobs()[0].st==="printing","queue start → printing");
+const sp=()=>JSON.parse(w.localStorage.getItem("p3dcalc_spools_v1"))[0].left;
+w.location.reload; // n/a
+ok(true,"(stock is read from memory; checking storage)");
+ok(Math.abs(sp()-896)<0.01,"start deducts 100 g + 4 g colour waste once: "+sp());
+$("queue").querySelector('[data-q="ok"]').click();
+d.querySelector('#sheetBody [name="g"]').value="98";d.querySelector('#sheetBody [data-o="ok"]').click();
+ok(jobs()[0].st==="ready"&&jobs()[0].actual.g===98,"print result recorded, order ready");ok(Math.abs(sp()-896)<0.01,"ready does not deduct again");
+nav("orders");d.querySelector('#saved [data-act="hist"]').click();
+ok(/نتيجة الطباعة/.test($("sheetBody").textContent),"order history sheet lists the print result");
+$("sheetX").click();
+nav("home");
+ok(/\d/.test($("repStats").textContent),"report card renders numbers");
+d.querySelector('#repSeg [data-r="week"]').click();ok(d.querySelector('#repSeg [data-r="week"]').getAttribute("aria-pressed")==="true","report period switch");
+// users
+nav("settings");$("addUser").click();d.querySelector('#sheetBody [name="n"]').value="Synthetic worker";d.querySelector('#sheetBody [name="r"]').value="production";d.querySelector('#sheetBody [data-o="ok"]').click();
+const pro=()=>JSON.parse(w.localStorage.getItem("p3dcalc_pro_v1"));
+ok(pro().users.length===2&&pro().users[0].role==="owner","adding first staff user also creates the owner");
+ok(!$("userPill").hidden,"user pill appears");
+$("userPill").click();const btns=[...d.querySelectorAll("#sheetBody button[data-uid]")];btns[1].click();
+ok(d.body.dataset.role==="production","switched to production role");
+ok(d.querySelector('.tabbar [data-v="settings"]').hidden&&d.querySelector('.tabbar [data-v="calc"]').hidden,"settings and calculator hidden for production");
+nav("settings");ok($("v-settings").hidden&&!$("v-home").hidden,"blocked route falls back to home");
+ok(w.getComputedStyle($("repCard")).display==="none","finance report hidden for production");
+$("userPill").click();[...d.querySelectorAll("#sheetBody button[data-uid]")][0].click();
+ok(d.body.dataset.role==="owner","back to owner");
+// accessories with reason
+nav("stock");$("addAcc").click();d.querySelector('#sheetBody [name="name"]').value="Synthetic magnet";d.querySelector('#sheetBody [name="qty"]').value="12";d.querySelector('#sheetBody [name="min"]').value="10";d.querySelector('#sheetBody [data-o="ok"]').click();
+d.querySelector('#accList [data-acc="move"]').click();d.querySelector('#sheetBody [name="d"]').value="-5";d.querySelector('#sheetBody [data-o="ok"]').click();
+ok(pro().acc[0].qty===7,"accessory movement recorded");ok(/Synthetic magnet/.test($("tips").textContent),"assistant warns low accessory");
+ok(JSON.parse(w.localStorage.getItem("p3dcalc_audit_v1")).some(a=>/Synthetic magnet: -5/.test(a.text)),"movement reason in audit log");
+// product details
+nav("calc");d.querySelector('.part [data-k="name"]').value="Synthetic keychain";d.querySelector('.part [data-k="name"]').dispatchEvent(new w.Event("input",{bubbles:true}));d.querySelector('.part [data-act="saveProd"]').click();
+nav("settings");d.querySelector('#prodList [data-act="prodMeta"]').click();d.querySelector('#sheetBody [name="sku"]').value="kc-1";d.querySelector('#sheetBody [name="occ"]').value="العيد";d.querySelector('#sheetBody [data-o="ok"]').click();
+const prods=JSON.parse(w.localStorage.getItem("p3dcalc_products_v1"));ok(prods[0].sku==="KC-1"&&prods[0].occ==="العيد","product details saved");
+// invoices: issue, void is logged and owner-only, two PDF buttons
+nav("orders");d.querySelector('#saved [data-act="inv"]').click();d.querySelector('#sheetBody [data-o="inv"]').click();
+ok(d.querySelector('#sheetBody [data-act="dpdf"]')&&d.querySelector('#sheetBody [data-act="dprint"]'),"invoice has ivory PDF and print PDF buttons");
+w.__draw.text=[];w.__draw.rects=0;d.querySelector('#sheetBody [data-act="dpdf"]').click();
+await new Promise(r=>setTimeout(r,300));
+if(process.env.DEBUG)console.log("DRAW",w.__draw.rects,JSON.stringify(w.__draw.text),"SHEET",!!d.querySelector('#sheetBody [data-act="dprint"]'),$("sheet").hidden,errors);
+ok(w.__draw.text.includes("INCIRA")&&w.__draw.text.includes("ختم إلكتروني")&&w.__draw.rects>200,"ivory invoice draws stamp and QR ("+w.__draw.rects+" rects)");
+if($("sheet").hidden){d.querySelector('#saved [data-act="inv"]').click()} // jsdom treats the download link as a navigation
+w.__draw.text=[];d.querySelector('#sheetBody [data-act="dprint"]').click();await new Promise(r=>setTimeout(r,300));
+ok(w.__draw.text.some(t=>/INV-0001/.test(t)),"print invoice draws the document number");
+if($("sheet").hidden){d.querySelector('#saved [data-act="inv"]').click()}
+d.querySelector('#sheetBody [data-act="dvoid"]').click();
+const invs=JSON.parse(w.localStorage.getItem("p3dcalc_invoices_v1"));ok(invs[0].void&&invs[0].hist.length===1,"void is stored with its own log");
+ok(JSON.parse(w.localStorage.getItem("p3dcalc_audit_v1")).some(a=>/INV-0001: إلغاء المستند/.test(a.text)),"void in activity log");
+$("sheetX").click();
+ok(w.__draw.text.some(t=>/INVOICE/.test(t))&&w.__draw.text.some(t=>/Bill to/.test(t)),"invoice labels are bilingual");
+// customer notes + search
+nav("orders");d.querySelector('#custList2 [data-act="cinfo"]').click();d.querySelector('#sheetBody [name="notes"]').value="Synthetic: evening pickup";d.querySelector('#sheetBody [data-o="ok"]').click();
+ok(Object.values(pro().cust).some(c=>/evening pickup/.test(c.notes)),"customer note saved");
+$("custQ").value="evening";$("custQ").dispatchEvent(new w.Event("input"));ok(d.querySelectorAll("#custList2 li[data-key]").length===1,"customer search finds the note");
+$("custQ").value="zzz";$("custQ").dispatchEvent(new w.Event("input"));ok(d.querySelectorAll("#custList2 li[data-key]").length===0,"customer search filters");
+// services + policy + plan
+nav("settings");ok(/350/.test($("svcList").textContent)&&/العين/.test($("svcList").textContent),"default services listed");
+d.querySelector('#svcList [data-svc="edit"]').click();d.querySelector('#sheetBody [name="max"]').value="800";d.querySelector('#sheetBody [data-o="ok"]').click();
+ok(pro().svc[0].max===800,"service price edited");
+nav("home");$("planNew").click();ok(pro().plan.length===30&&$("planList").children.length===7,"30-day plan made, next 7 shown");
+d.querySelector('#planList [data-p="done"]').click();ok(pro().plan.filter(x=>x.done).length===1,"plan item marked posted (manually)");
+nav("stock");w.__draw.rects=0;$("a4Labels").click();await new Promise(r=>setTimeout(r,400));
+ok(w.__draw.rects>100&&w.__draw.text.length>0,"A4 label sheet draws the spool QR labels");
+// English pass on a fresh page with the same storage
+const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
+store.p3dcalc_lang_v1="en";
+const dom2=new JSDOM(html,{url:"https://talalalshamsi.github.io/print3d-calc/#orders",runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc,
+  beforeParse(w2){w2.scrollTo=()=>{};w2.matchMedia=()=>({matches:false,addEventListener(){}});w2.HTMLCanvasElement.prototype.getContext=()=>null;for(const k in store)w2.localStorage.setItem(k,store[k])}});
+const w2=dom2.window,d2=w2.document;
+ok(d2.documentElement.dir==="ltr"&&d2.documentElement.lang==="en","English switches to LTR");
+ok(d2.querySelector('.tabbar [data-v="orders"]').textContent.includes("Orders"),"tab bar in English");
+const st=d2.querySelector("#saved select.st");ok(st&&[...st.options].some(o=>o.textContent==="In production"),"dynamic status list in English");
+d2.querySelector('#fChips [data-f="all"]').click();
+ok(!/[\u0600-\u06FF]/.test(d2.querySelector("#fChips").textContent),"filter chips fully English after re-render");
+ok(d2.querySelector("#saved").textContent.includes("Synthetic smoke"),"user data unchanged");
+console.log(errors.length?"\n"+errors.join("\n"):"\nALL OK");
+process.exit(errors.length?1:0);
+})().catch(e=>{console.error(e);process.exit(1)});
