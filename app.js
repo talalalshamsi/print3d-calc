@@ -533,7 +533,25 @@ $("rushOn").addEventListener("change",()=>{draft.noRush=!$("rushOn").checked;sav
 $("mChips").addEventListener("click",e=>{const b=e.target.closest("button[data-m]");if(!b)return;$("margin").value=b.dataset.m;draft.margin=b.dataset.m;saveDraft();recalc()});
 $("payChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const t=quoteState().R.total,v=+b.dataset.p;draft.paid=v?String(+(t*v/100).toFixed(2)):"";$("paid").value=draft.paid;saveDraft();recalc()});
 function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
-$("newOrder").onclick=startNewOrder;
+function openSmartOrder(){
+  if(storageBlocked)return;
+  const services=[["3d","طباعة ثلاثية الأبعاد"],["event","تنسيق مناسبات"],["invite","دعوات إلكترونية"],["gift","هدايا وتوزيعات"],["design","تصميم خاص"],["other","طلب آخر"]];
+  sheet("طلب جديد — اختر الخدمة",'<p class="note">نموذج الطباعة متاح الآن، وبقية الخدمات قيد التطوير.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+(id==="3d"?"":"disabled")+'>'+esc(label)+'</button>').join("")+'</div>',body=>{
+    body.querySelector('[data-service="3d"]').onclick=()=>{
+      closeSheet();
+      sheet("بيانات طلب الطباعة",'<label>اسم العميل<input data-customer autocomplete="off"></label><label>رقم الهاتف<input data-phone type="tel"></label><label>موعد التسليم<input data-due type="date"></label><button type="button" class="btn2 pri2" data-next>متابعة تفاصيل الطباعة</button>',form=>{
+        const name=form.querySelector("[data-customer]"),phone=form.querySelector("[data-phone]"),due=form.querySelector("[data-due]");
+        name.onchange=()=>{const old=jobs.find(j=>j.name===name.value.trim()&&j.phone);if(old&&!phone.value)phone.value=old.phone};
+        form.querySelector("[data-next]").onclick=()=>{
+          if(!name.value.trim()){toast("أدخل اسم العميل");return}
+          const values={name:name.value.trim(),phone:phone.value.trim(),due:due.value};
+          closeSheet();startNewOrder();Object.assign(draft,values);saveDraft();fillTop();recalc();
+        };
+      });
+    };
+  });
+}
+$("newOrder").onclick=openSmartOrder;
 $("reprice").onclick=()=>{const q=quoteState();if(!q.existing||!q.same)return;draft.reprice=!draft.reprice;saveDraft();recalc()};
 const hasContent=d=>!!(d&&(d.name.trim()||d.parts.some(p=>num(p.w)>0||num(p.h)>0)));
 
@@ -1661,7 +1679,7 @@ function renderHome(){
   renderSeason();renderIdle();renderReviews();
   $("homeMonth").innerHTML=`<div class="acc"><small>مبيعات هالشهر</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total),0))}</b></div><div><small>ربح هالشهر</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total-j.R.totalCost),0))}</b></div><div><small>فلوس عند الزباين</small><b class="num">${esc(fmt(sum(mine,restOf),0))}</b></div><div><small>طلبات مفتوحة</small><b class="num">${open.length}</b></div>`;
 }
-$("startNew").onclick=startNewOrder;
+$("startNew").onclick=openSmartOrder;
 $("winList").addEventListener("click",onCustClick);
 $("winAll").addEventListener("click",()=>{cFilter="idle";setTimeout(()=>{document.querySelectorAll("#cChips button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.c==="idle"));$("custCard").open=true;renderCustomers();$("custCard").scrollIntoView({block:"start"})},60)});
 $("backupNow").onclick=()=>$("expJson").click();
