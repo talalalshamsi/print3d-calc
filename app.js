@@ -533,19 +533,25 @@ $("rushOn").addEventListener("change",()=>{draft.noRush=!$("rushOn").checked;sav
 $("mChips").addEventListener("click",e=>{const b=e.target.closest("button[data-m]");if(!b)return;$("margin").value=b.dataset.m;draft.margin=b.dataset.m;saveDraft();recalc()});
 $("payChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const t=quoteState().R.total,v=+b.dataset.p;draft.paid=v?String(+(t*v/100).toFixed(2)):"";$("paid").value=draft.paid;saveDraft();recalc()});
 function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
+let smartOrderPending=null;
 function openSmartOrder(){
-  if(storageBlocked)return;
+  if(storageBlocked||roleBlocksView("calc"))return;
   const services=[["3d","طباعة ثلاثية الأبعاد"],["event","تنسيق مناسبات"],["invite","دعوات إلكترونية"],["gift","هدايا وتوزيعات"],["design","تصميم خاص"],["other","طلب آخر"]];
   sheet("طلب جديد — اختر الخدمة",'<p class="note">نموذج الطباعة متاح الآن، وبقية الخدمات قيد التطوير.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+(id==="3d"?"":"disabled")+'>'+esc(label)+'</button>').join("")+'</div>',body=>{
     body.querySelector('[data-service="3d"]').onclick=()=>{
       closeSheet();
-      sheet("بيانات طلب الطباعة",'<label>اسم العميل<input data-customer autocomplete="off"></label><label>رقم الهاتف<input data-phone type="tel"></label><label>موعد التسليم<input data-due type="date"></label><button type="button" class="btn2 pri2" data-next>متابعة تفاصيل الطباعة</button>',form=>{
+      sheet("بيانات طلب الطباعة",'<label>اسم العميل<input data-customer autocomplete="off"></label><label>رقم الهاتف<input data-phone type="tel"></label><label>موعد التسليم<input data-due type="date"></label><button type="button" class="btn2 pri2" data-next>متابعة تفاصيل الطباعة</button><button type="button" class="btn2" data-clear>مسح بيانات النموذج</button>',form=>{
         const name=form.querySelector("[data-customer]"),phone=form.querySelector("[data-phone]"),due=form.querySelector("[data-due]");
-        name.onchange=()=>{const old=jobs.find(j=>j.name===name.value.trim()&&j.phone);if(old&&!phone.value)phone.value=old.phone};
+        if(smartOrderPending&&smartOrderPending.user===pro.cur){name.value=smartOrderPending.name;phone.value=smartOrderPending.phone;due.value=smartOrderPending.due}
+        const remember=()=>{smartOrderPending={user:pro.cur,name:name.value,phone:phone.value,due:due.value}};
+        form.addEventListener("input",remember);
+        name.onchange=()=>{const old=jobs.find(j=>j.name===name.value.trim()&&j.phone);if(old&&!phone.value)phone.value=old.phone;remember()};
+        form.querySelector("[data-clear]").onclick=()=>{name.value="";phone.value="";due.value="";smartOrderPending=null};
         form.querySelector("[data-next]").onclick=()=>{
+          if(storageBlocked||roleBlocksView("calc"))return;
           if(!name.value.trim()){toast("أدخل اسم العميل");return}
           const values={name:name.value.trim(),phone:phone.value.trim(),due:due.value};
-          closeSheet();startNewOrder();Object.assign(draft,values);saveDraft();fillTop();recalc();
+          closeSheet();startNewOrder();Object.assign(draft,values);saveDraft();smartOrderPending=null;fillTop();recalc();
         };
       });
     };
