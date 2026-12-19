@@ -568,12 +568,45 @@ function openWebQuote(id){
     };
   });
 }
+function completeServiceOrder(id,owner,usage){
+  if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner||!allowed("edit.stock","صرف مخزون الطلب"))return false;
+  const r=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="confirmed");
+  if(!r||r.fulfilledAt||!Array.isArray(usage)||!Array.isArray(pro.acc)||!Number.isFinite(r.cost)||r.cost<0)return false;
+  const seen=new Set(),lines=[];
+  for(const u of usage){
+    const a=pro.acc.find(x=>x.id===u.id),q=Number(u.qty);
+    if(!a||seen.has(u.id)||!Number.isFinite(q)||q<=0||!Number.isFinite(a.qty)||q>a.qty||!Number.isFinite(a.price)||a.price<0)return false;
+    seen.add(u.id);lines.push({id:a.id,name:a.name,unit:a.unit,qty:q,unitCost:a.price});
+  }
+  const cost=lines.reduce((n,x)=>n+x.qty*x.unitCost,0);
+  if(!Number.isFinite(cost))return false;
+  const before=clone(pro);
+  try{for(const l of lines)pro.acc.find(x=>x.id===l.id).qty-=l.qty;
+    Object.assign(r,{fulfilledAt:Date.now(),stockUsage:lines,stockCost:Math.round(cost*100)/100});savePro();
+  }catch(e){pro=before;return false}
+  return true;
+}
+function openServiceFulfillment(id){
+  if(storageBlocked||roleBlocksView("calc")||!allowed("edit.stock","صرف مخزون الطلب"))return;
+  const owner=pro.cur,r=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="confirmed");
+  if(!r||r.fulfilledAt)return;
+  const items=(pro.acc||[]).filter(a=>Number.isFinite(a.qty)&&a.qty>0);
+  sheet("إكمال الطلب وصرف المخزون",'<p class="note">أدخل الكمية المستهلكة فعلياً فقط. التكلفة تضاف إلى التكلفة المباشرة السابقة.</p>'+items.map(a=>'<label>'+esc(a.name)+' · '+esc(String(a.qty))+' '+esc(a.unit||"")+'<input type="number" min="0" step="any" value="0" data-use="'+esc(a.id)+'"></label>').join("")+'<label><input type="checkbox" data-confirm-usage>أؤكد الكميات وعدم احتساب التكلفة سابقاً</label><button type="button" class="btn2 pri2" data-finish>إكمال وصرف</button>',body=>{
+    body.querySelector("[data-finish]").onclick=()=>{
+      if(!body.querySelector("[data-confirm-usage]").checked)return;
+      const usage=[];
+      for(const el of body.querySelectorAll("[data-use]")){const qty=Number(el.value);if(!Number.isFinite(qty)||qty<0){toast("كمية غير صالحة");return}if(qty>0)usage.push({id:el.dataset.use,qty})}
+      if(!completeServiceOrder(id,owner,usage)){toast("تعذر الإكمال؛ راجع الكميات والصلاحيات");return}
+      closeSheet();renderAcc();renderTips();openServiceOrderSummary(id);
+    };
+  });
+}
 function openServiceOrderSummary(id){
   if(storageBlocked||roleBlocksView("calc"))return;
   const record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===pro.cur&&x.status==="confirmed");
   if(!record)return;
   const money=n=>Number(n).toFixed(2)+" AED";
-  sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p>مرجع الطلب: '+esc(record.webId||record.id)+'</p><p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p><p class="note">ملخص داخلي للطلب، وليس فاتورة أو إثبات خصم مخزون.</p><button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()}});
+  sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p>مرجع الطلب: '+esc(record.webId||record.id)+'</p><p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p><p class="note">ملخص داخلي للطلب، وليس فاتورة.</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'<button type="button" class="btn2" data-fulfill>إكمال وصرف المخزون</button>')+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{const finish=body.querySelector("[data-fulfill]");if(finish)finish.onclick=()=>openServiceFulfillment(id);body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()}});
 }
 function openServiceDrafts(){
   if(storageBlocked||roleBlocksView("calc"))return;
@@ -2314,6 +2347,10 @@ function inspectBackup(d){
   return {version:v,replaces,merges};
 }
 function backupInventoryConflict(d){
+  if(Array.isArray(d.pro?.acc)&&Array.isArray(pro.serviceDrafts)&&pro.serviceDrafts.some(x=>x.fulfilledAt)){
+    const incoming=new Map((d.pro.serviceDrafts||[]).map(x=>[x.id,x]));
+    if(pro.serviceDrafts.some(x=>x.fulfilledAt&&JSON.stringify(incoming.get(x.id))!==JSON.stringify(x)))return {name:"مخزون طلبات الخدمات"};
+  }
   // Replacing an older stock snapshot while keeping newer local orders would
   // disconnect delivered/printing orders from the grams they consumed.
   if(!Array.isArray(d.spools)&&!Array.isArray(d.log))return null;
