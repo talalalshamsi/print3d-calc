@@ -568,11 +568,19 @@ function openWebQuote(id){
     };
   });
 }
+function openServiceOrderSummary(id){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===pro.cur&&x.status==="confirmed");
+  if(!record)return;
+  const money=n=>Number(n).toFixed(2)+" AED";
+  sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p>مرجع الطلب: '+esc(record.webId||record.id)+'</p><p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p><p class="note">ملخص داخلي للطلب، وليس فاتورة أو إثبات خصم مخزون.</p><button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()}});
+}
 function openServiceDrafts(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur);
-  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?"طلب موقع — يحتاج تسعير":x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+'</p>'+(x.status==="confirmed"?'':x.status==="web-pending"?'<button type="button" class="btn2" data-quote-service="'+esc(x.id)+'">تسعير الطلب</button>':'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
+  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?"طلب موقع — يحتاج تسعير":x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?'<button type="button" class="btn2" data-quote-service="'+esc(x.id)+'">تسعير الطلب</button>':'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
     body.addEventListener("click",e=>{
+      const summary=e.target.closest("[data-summary-service]");if(summary){openServiceOrderSummary(summary.dataset.summaryService);return}
       const quote=e.target.closest("[data-quote-service]");if(quote){openWebQuote(quote.dataset.quoteService);return}
       const button=e.target.closest("[data-confirm-service]");if(!button||storageBlocked||roleBlocksView("calc"))return;
       const record=pro.serviceDrafts.find(x=>x.id===button.dataset.confirmService&&x.user===pro.cur);
