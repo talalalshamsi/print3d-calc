@@ -248,7 +248,7 @@ function hasPriceChange(old,R){
 /* END ORDER PRICE SAFETY */
 
 /* ============ filament need vs stock ============ */
-const failBuf=()=>1+Math.min(num(S.fail),90)/100;
+const failBuf=()=>100/(100-Math.min(num(S.fail),90));
 function stockByMat(){const s={};for(const x of spools)s[x.mat]=(s[x.mat]||0)+num(x.left);return s}
 function needOf(d){const n={};for(const p of (d&&d.parts)||[]){const m=mats[p.mat]||mats[0],g=num(p.w)*Math.max(1,Math.round(num(p.qty,1))||1);if(g>0)n[m.n]=(n[m.n]||0)+g*failBuf()}const pg=purgeOf(d);if(pg>0){const m=mats[(d.parts[0]||{}).mat]||mats[0];n[m.n]=(n[m.n]||0)+pg}return n}
 const pending=j=>PRO.isPre(j.st)&&!j.used;
@@ -1123,7 +1123,7 @@ function renderStock(){
   const groups=[...new Set(spools.map(s=>s.mat))].sort((a,b)=>(st[a]||0)-(st[b]||0));
   $("matGroups").innerHTML=groups.length?groups.map(k=>{
     const m=matByName(k)||{n:k}, min=matMin(m), tot=st[k]||0, f=fc[k]||{days:Infinity}, low=tot<min;
-    const days=isFinite(f.days)?`يكفي ~${Math.max(0,Math.round(f.days))} يوم`:"ما فيه استهلاك مسجل";
+    const days=isFinite(f.days)?`يكفي ~${Math.max(0,Math.round(f.days))} يوم`:(num(u[k])>0?"الاستهلاك مسجل — بيانات التوقع غير كافية":"ما فيه استهلاك مسجل");
     return `<div class="mg${low?" low":""}"><div class="mg-h"><b>${esc(k)}</b><span class="num">${esc(gtxt(tot))}</span><small>${esc(days)} · الحد ${esc(gtxt(min))}</small></div>
       ${spools.filter(s=>s.mat===k).map(s=>{const pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0;return `<div class="spr" data-sid="${esc(s.id)}">
         <div class="spr-t"><span class="dot" style="--c:${esc(colorOf(s.color))}"></span><button type="button" class="spn" data-act="info">${esc(s.color||"بدون اسم")}</button><span class="num">${esc(gtxt(s.left))}</span><small class="num">/ ${esc(gtxt(s.size))}</small></div>
