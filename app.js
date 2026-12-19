@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.3";
+const APP_VERSION="8.3.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -638,7 +638,7 @@ async function quoteImage(j){
   if(paid>0){y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 28px ${F}`;x.fillText(paid>=R.total-0.005?"مدفوع بالكامل ✓":`المدفوع ${fmt(paid,2)} · الباقي ${fmt(R.total-paid,2)} ${R.cur}`,W-P,y)}
   if(j.due){y+=60;x.textAlign="right";x.fillStyle="#172026";x.font=`600 28px ${F}`;x.fillText("موعد التسليم: "+j.due,W-P,y)}
   if(S.shopLine){x.textAlign="center";x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;x.fillText(S.shopLine,W/2,H-80)}
-  x.textAlign="center";x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام tarafdesign9",W/2,H-34);
+  x.textAlign="center";x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام @incira.ae",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
 function roundRect(x,a,b,w,h,r){x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath()}
@@ -1576,7 +1576,7 @@ async function corpBlob(){
   const notes=[`الأسعار بـ${S.cur} للقطعة الوحدة، وتنزل كل ما زادت الكمية`,num(S.customFee)?`الطباعة بشعاركم أو أسمائكم: +${fmt(num(S.customFee),0)} ${S.cur} للطلب`:"نطبع بشعاركم أو أسماء موظفينكم",`الألوان: ${shopColors().join("، ")||"حسب الطلب"}`,"عربون 50% لتأكيد الطلب، ومدة التنفيذ حسب الكمية"];
   for(const n of notes){x.fillText("• "+n,W-P,y);y+=46}
   x.textAlign="center";if(S.shopLine){x.fillStyle="#172026";x.font=`600 28px ${F}`;x.fillText(S.shopLine,W/2,H-80)}
-  x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام tarafdesign9",W/2,H-34);
+  x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام @incira.ae",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
 $("corpBtn").onclick=async()=>{if(!globalThis.CatalogPricing){toast("أعد فتح التطبيق لتحميل وحدة التسعير");return}if(!prods.length){toast("احفظ منتجاتك أول");return}try{shareBlob(await corpBlob(),`corporate-offer-${today()}.png`)}catch(e){toast("ما قدرت أسوي العرض")}};
@@ -1604,7 +1604,7 @@ async function contentBlob(){
   x.textAlign="left";x.fillStyle="#fff";x.font=`700 42px ${F}`;x.fillText(`${fmt(R.totalCost,2)} ${R.cur}`,P+36,y+66);x.fillStyle="#ff8a45";x.fillText(`${fmt(R.total,0)} ${R.cur}`,P+36,y+120);
   x.textAlign="center";x.fillStyle="#9fb0b8";x.font=`400 26px ${F}`;x.fillText("الطباعة الثلاثية مو بس بلاستيك: كهرباء، وقت، فشل، وتشطيب يدوي",W/2,H-150);
   x.fillStyle="#fff";x.font=`600 30px ${F}`;x.fillText(S.shopName||"",W/2,H-96);
-  x.fillStyle="#6f7f87";x.font=`400 22px ${F}`;x.fillText("انحسبت بـ "+CREDIT+" — tarafdesign9",W/2,H-50);
+  x.fillStyle="#6f7f87";x.font=`400 22px ${F}`;x.fillText("انحسبت بـ "+CREDIT+" — @incira.ae",W/2,H-50);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
 $("content").onclick=async()=>{if(!(quoteState().R.w>0)){toast("احسب قطعة أول");return}try{shareBlob(await contentBlob(),`content-${today()}.png`)}catch(e){toast("ما قدرت أسوي الصورة")}};
@@ -1756,7 +1756,7 @@ async function priceListBlob(){
   }
   x.textAlign="center";x.fillStyle="#5f6b72";x.font=`400 24px ${F}`;x.fillText("الأسعار للقطعة الوحدة، وتختلف حسب الحجم والكمية واللون",W/2,H-(S.shopLine?120:80));
   if(S.shopLine){x.fillStyle="#172026";x.font=`600 26px ${F}`;x.fillText(S.shopLine,W/2,H-76)}
-  x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام tarafdesign9",W/2,H-34);
+  x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام @incira.ae",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
 $("priceListBtn").onclick=async()=>{try{shareBlob(await priceListBlob(),`price-list-${today()}.png`)}catch(e){toast("ما قدرت أسوي الصورة")}};
