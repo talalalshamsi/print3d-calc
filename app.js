@@ -2347,9 +2347,23 @@ function inspectBackup(d){
   return {version:v,replaces,merges};
 }
 function backupInventoryConflict(d){
-  if(Array.isArray(d.pro?.acc)&&Array.isArray(pro.serviceDrafts)&&pro.serviceDrafts.some(x=>x.fulfilledAt)){
-    const incoming=new Map((d.pro.serviceDrafts||[]).map(x=>[x.id,x]));
-    if(pro.serviceDrafts.some(x=>x.fulfilledAt&&JSON.stringify(incoming.get(x.id))!==JSON.stringify(x)))return {name:"مخزون طلبات الخدمات"};
+  const localServices=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
+  const savedServices=Array.isArray(d.pro?.serviceDrafts)?d.pro.serviceDrafts:[];
+  const localById=new Map(localServices.map(x=>[x.id,x]));
+  const savedById=new Map(savedServices.map(x=>[x.id,x]));
+  const replacesAcc=Array.isArray(d.pro?.acc);
+  const conflict={name:"مخزون طلبات الخدمات"};
+  const fulfilled=x=>!!x?.fulfilledAt;
+  const footprint=x=>JSON.stringify([x.user,x.fulfilledAt,x.stockCost,x.stockUsage]);
+  for(const saved of savedServices){
+    const current=localById.get(saved.id);
+    if(current&&(fulfilled(saved)||fulfilled(current))&&footprint(saved)!==footprint(current))return conflict;
+    if(fulfilled(saved)&&!current&&!replacesAcc)return conflict;
+  }
+  if(replacesAcc&&localServices.some(fulfilled)){
+    if(localServices.some(x=>fulfilled(x)&&(!savedById.has(x.id)||footprint(savedById.get(x.id))!==footprint(x))))return conflict;
+    const signature=items=>JSON.stringify(items.map(a=>[String(a.id),num(a.qty),num(a.price),String(a.unit||"حبة")]).sort((a,b)=>a[0].localeCompare(b[0])));
+    if(!Array.isArray(pro.acc)||signature(d.pro.acc)!==signature(pro.acc))return conflict;
   }
   // Replacing an older stock snapshot while keeping newer local orders would
   // disconnect delivered/printing orders from the grams they consumed.
