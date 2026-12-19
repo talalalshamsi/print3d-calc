@@ -2,9 +2,9 @@ name: CI Checks
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, 'incira/**', 'claude/incira-pro-*' ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, 'incira/**', 'claude/incira-pro-*' ]
   workflow_dispatch:        # manual run: Gitleaks scans the full history
   schedule:
     - cron: '17 3 * * 0'    # weekly (Sunday) full-history secret scan
