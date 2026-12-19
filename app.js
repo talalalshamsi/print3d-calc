@@ -1188,7 +1188,7 @@ function editSpoolSheet(s){
 }
 function buySheet(mat,n){
   const m=matByName(mat)||mats[0];
-  sheet("اشتريت بكرات",`<div class="grid">
+  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>تصوير ملصق البكرة</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"><label>نص الملصق (يمكن نسخه من الصورة عبر Live Text في الآيفون)</label><textarea data-o="spoolText" rows="3" placeholder="PLA 1kg Black"></textarea><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button><p data-o="spoolHint" role="status">الصورة للمعاينة فقط؛ راجع البيانات قبل الحفظ.</p></div>
     <div><label>المادة</label><div class="in">${matSelect("mat",m.n)}</div></div>
     <div><label>اللون</label><div class="in"><input name="color" type="text" placeholder="مثلاً: أسود"></div></div>
     <div><label>عدد البكرات</label><div class="in"><input name="n" type="number" inputmode="numeric" min="1" step="1" value="${esc(n||1)}"></div></div>
@@ -1198,6 +1198,10 @@ function buySheet(mat,n){
     const g=k=>body.querySelector(`[name="${k}"]`), res=body.querySelector('[data-o="res"]');
     const upd=()=>{const kg=num(g("size").value)/1000||1, cnt=Math.max(1,Math.round(num(g("n").value,1)));res.innerHTML=`الإجمالي <b class="num">${esc(fmt(num(g("price").value)*cnt,2))} ${esc(S.cur)}</b> · سعر الكيلو بيصير <b class="num">${esc(fmt(num(g("price").value)/kg,2))}</b>`};
     ["n","size","price"].forEach(k=>g(k).addEventListener("input",upd));
+    const photo=body.querySelector('[data-o="spoolPhoto"]'), preview=body.querySelector('[data-o="spoolPreview"]'), hint=body.querySelector('[data-o="spoolHint"]');
+    photo.onchange=()=>{const f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{preview.src=reader.result;preview.hidden=false};reader.onerror=()=>{hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f)};
+    body.querySelector('[data-o="parseSpool"]').onclick=()=>{const t=body.querySelector('[data-o="spoolText"]').value;const found=[];const norm=t.toUpperCase();const mm=[...mats].sort((a,b)=>b.n.length-a.n.length).find(x=>norm.split(/[^A-Z0-9+_-]+/).includes(x.n.toUpperCase()));if(mm){g("mat").value=mm.n;found.push("المادة")}const w=t.match(/(?:^|\s)(\d+(?:[.,]\d+)?)\s*(kg|g|كغ|غرام)(?![a-z])/i);if(w){const v=Number(w[1].replace(",","."))*(/kg|كغ/i.test(w[2])?1000:1);if(v>0&&v<=20000){g("size").value=String(v);found.push("الوزن")}}const c=t.match(/\b(black|white|ivory|red|blue|green|yellow|pink|gray|grey|orange|purple|brown|beige)\b/i);if(c){g("color").value=c[1];found.push("اللون")}upd();hint.textContent=found.length?"تم اقتراح: "+found.join("، ")+" — راجع الوزن والسعر قبل الحفظ.":"لم يتم التعرف على بيانات؛ أدخلها يدوياً."};
+
     g("mat").addEventListener("change",()=>{const mm=matByName(g("mat").value);if(mm)g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"");upd()});
     upd();
     body.querySelector('[data-o="ok"]').onclick=()=>{
