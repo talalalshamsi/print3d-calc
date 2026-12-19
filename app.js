@@ -533,11 +533,35 @@ $("rushOn").addEventListener("change",()=>{draft.noRush=!$("rushOn").checked;sav
 $("mChips").addEventListener("click",e=>{const b=e.target.closest("button[data-m]");if(!b)return;$("margin").value=b.dataset.m;draft.margin=b.dataset.m;saveDraft();recalc()});
 $("payChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const t=quoteState().R.total,v=+b.dataset.p;draft.paid=v?String(+(t*v/100).toFixed(2)):"";$("paid").value=draft.paid;saveDraft();recalc()});
 function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
+const SERVICE_FIELDS={event:["نوع المناسبة","الموقع","عدد الضيوف","الثيم"],invite:["نوع الدعوة","المناسبة","الأسماء","التاريخ"],gift:["نوع الهدية","الكمية","التغليف"],design:["نوع التصميم","المقاسات","المتطلبات"],other:["وصف الخدمة"]};
+function openServiceDraft(type,label){
+  if(storageBlocked||roleBlocksView("calc")||!Object.hasOwn(SERVICE_FIELDS,type))return;
+  const fields=SERVICE_FIELDS[type];
+  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'" maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
+    const v=k=>body.querySelector('[data-'+k+']').value.trim();
+    body.querySelector('[data-save]').onclick=()=>{
+      if(storageBlocked||roleBlocksView("calc"))return;
+      const name=v("name"),price=Number(v("price")),paid=Number(v("paid"));
+      if(!name||!Number.isFinite(price)||!Number.isFinite(paid)||price<0||paid<0||paid>price){toast("راجع الاسم والسعر والعربون");return}
+      const record={id:uid(),type,name,phone:v("phone"),due:v("due"),price,paid,fields:fields.map((label,i)=>({label,value:body.querySelector('[data-field="'+i+'"]').value.trim()})),created:Date.now(),user:pro.cur};
+      const before=clone(pro);
+      try{if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];pro.serviceDrafts.push(record);savePro()}catch(e){pro=before;return}
+      closeSheet();toast("تم حفظ مسودة الخدمة");
+    };
+  });
+}
+function openServiceDrafts(){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur);
+  sheet("مسودات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>'+esc(x.due||"")+'</p></div>').join(""):'<p>لا توجد مسودات.</p>');
+}
 let smartOrderPending=null;
 function openSmartOrder(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const services=[["3d","طباعة ثلاثية الأبعاد"],["event","تنسيق مناسبات"],["invite","دعوات إلكترونية"],["gift","هدايا وتوزيعات"],["design","تصميم خاص"],["other","طلب آخر"]];
-  sheet("طلب جديد — اختر الخدمة",'<p class="note">نموذج الطباعة متاح الآن، وبقية الخدمات قيد التطوير.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+(id==="3d"?"":"disabled")+'>'+esc(label)+'</button>').join("")+'</div>',body=>{
+  sheet("طلب جديد — اختر الخدمة",'<p class="note">اختر الخدمة؛ الخدمات غير الطباعية تحفظ كمسودات محلية.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+'>'+esc(label)+'</button>').join("")+'<button type="button" class="btn2" data-service-drafts>مسودات الخدمات</button></div>',body=>{
+    body.querySelector('[data-service-drafts]').onclick=openServiceDrafts;
+    for(const [id,label] of services)if(id!=="3d")body.querySelector('[data-service="'+id+'"]').onclick=()=>openServiceDraft(id,label);
     body.querySelector('[data-service="3d"]').onclick=()=>{
       closeSheet();
       sheet("بيانات طلب الطباعة",'<label>اسم العميل<input data-customer autocomplete="off"></label><label>رقم الهاتف<input data-phone type="tel"></label><label>موعد التسليم<input data-due type="date"></label><button type="button" class="btn2 pri2" data-next>متابعة تفاصيل الطباعة</button><button type="button" class="btn2" data-clear>مسح بيانات النموذج</button>',form=>{
