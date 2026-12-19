@@ -1,0 +1,6 @@
+# Reviewed findings (Dec 19, 2026). Not secrets that grant access by themselves.
+# Firebase web API key: public by design; protection is in Firebase Security Rules
+# and the key's referrer restriction in Google Cloud. Only on branch incira-cloud-sync.
+acb147871ba35dbf1cfdd6da26a4cc0b95c360ca:firebase-config.mjs:gcp-api-key:3
+# MKEY is a localStorage key name ("p3dcalc_mats_v1"), not a credential.
+53e98125c173aa23358b3d1b1b3ce5ca085bb13a:app.js:generic-api-key:9
