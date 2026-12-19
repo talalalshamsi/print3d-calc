@@ -551,7 +551,10 @@ function openSmartOrder(){
           if(storageBlocked||roleBlocksView("calc"))return;
           if(!name.value.trim()){toast("أدخل اسم العميل");return}
           const values={name:name.value.trim(),phone:phone.value.trim(),due:due.value};
-          closeSheet();startNewOrder();Object.assign(draft,values);saveDraft();smartOrderPending=null;fillTop();recalc();
+          const prev=clone(draft), candidate={...newDraft(),...values};
+          try{persistEntries([[K.draft,candidate]])}catch(e){toast("تعذر حفظ الطلب الجديد");return}
+          draft=candidate;smartOrderPending=null;closeSheet();fillTop();renderParts();recalc();location.hash="calc";
+          if(hasContent(prev))toast("بديت طلب جديد","رجّع السابق",()=>{try{persistEntries([[K.draft,prev]])}catch(e){return}draft=prev;fillTop();renderParts();recalc()});
         };
       });
     };
