@@ -550,11 +550,30 @@ function openServiceDraft(type,label){
     };
   });
 }
+function openWebQuote(id){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const owner=pro.cur, record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
+  if(!record)return;
+  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required></label><label>العربون<input data-paid type="number" min="0" step="0.01" value="0"></label><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
+    body.querySelector("[data-save-quote]").onclick=()=>{
+      if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner)return;
+      const current=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
+      if(!current)return;
+      const v=k=>body.querySelector("[data-"+k+"]").value.trim();
+      const price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
+      if(!v("price")||!v("cost")||![price,paid,cost].every(n=>Number.isFinite(n)&&n>=0)||paid>price){toast("راجع السعر والعربون والتكلفة");return}
+      const before=clone(pro);
+      try{Object.assign(current,{price,paid,cost,due:v("due"),status:"quoted",quotedAt:Date.now()});savePro()}catch(e){pro=before;return}
+      closeSheet();openServiceDrafts();
+    };
+  });
+}
 function openServiceDrafts(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur);
-  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?"طلب موقع — يحتاج تسعير":"مسودة")+'</p>'+(x.status==="confirmed"?'':'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
+  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?"طلب موقع — يحتاج تسعير":"مسودة")+'</p>'+(x.status==="confirmed"?'':x.status==="web-pending"?'<button type="button" class="btn2" data-quote-service="'+esc(x.id)+'">تسعير الطلب</button>':'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
     body.addEventListener("click",e=>{
+      const quote=e.target.closest("[data-quote-service]");if(quote){openWebQuote(quote.dataset.quoteService);return}
       const button=e.target.closest("[data-confirm-service]");if(!button||storageBlocked||roleBlocksView("calc"))return;
       const record=pro.serviceDrafts.find(x=>x.id===button.dataset.confirmService&&x.user===pro.cur);
       if(!record||record.status==="confirmed"||record.status==="web-pending")return;
