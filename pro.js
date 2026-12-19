@@ -192,5 +192,51 @@
     return parts.join(" | ");
   }
 
-  return {INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  /* ---------- services, prices and policies (spec §12) ---------- */
+  const SERVICES_DEF=[
+    {id:"styling",name:"تنسيق الفعاليات (داخل العين فقط)",min:350,max:750,unit:"للفعالية",note:"حسب الحجم والطلبات الخاصة"},
+    {id:"invites",name:"الدعوات الرقمية",min:20,max:65,unit:"للتصميم",note:"صورة أو فيديو، مع تعديل واحد"},
+    {id:"giveaways",name:"التوزيعات والطباعة الثلاثية",min:0,max:0,unit:"",note:"السعر حسب التصميم والكمية والتكلفة"}
+  ];
+  const POLICY_DEF={deposit:"عربون 50% لتأكيد الطلب، والباقي عند الاستلام.",changes:"التعديل مجاني قبل بدء الإنتاج؛ بعده قد تنطبق رسوم.",delivery:"التسليم في الموعد المتفق عليه، والتوصيل حسب المنطقة."};
+  function cleanService(x){const s=(v,l)=>String(v??"").trim().slice(0,l);return {id:s(x.id,24)||"s"+Math.random().toString(36).slice(2,8),name:s(x.name,60),min:pos(x.min),max:Math.max(pos(x.min),pos(x.max)),unit:s(x.unit,24),note:s(x.note,120)}}
+  function servicesText(services,policy,shop,cur){
+    const L=[shop?`${shop} — الخدمات والأسعار`:"الخدمات والأسعار",""];
+    for(const x of services||[]){
+      const price=x.max>0?(x.min>0&&x.min!==x.max?`${x.min}–${x.max} ${cur}`:`${x.max} ${cur}`):"حسب الطلب";
+      L.push(`• ${x.name}: ${price}${x.unit&&x.max>0?" "+x.unit:""}${x.note?` (${x.note})`:""}`);
+    }
+    const P=policy||{};const pol=[P.deposit,P.changes,P.delivery].filter(Boolean);
+    if(pol.length){L.push("","السياسة:");for(const t of pol)L.push("• "+t)}
+    return L.join("\n");
+  }
+
+  /* ---------- marketing: 30-day content plan (spec §13) ----------
+     A plan to review, never posted automatically. Built only from your occasions and products. */
+  function contentPlan(startYmd,occasions,products,days=30){
+    const d0=new Date(startYmd+"T00:00:00"),ymd=x=>`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,"0")}-${String(x.getDate()).padStart(2,"0")}`;
+    const ready=(products||[]).filter(p=>p&&p.name&&p.stage!=="exp"),exp=(products||[]).filter(p=>p&&p.name&&p.stage==="exp");
+    const occ=(occasions||[]).filter(o=>o&&o.ymd).sort((a,b)=>a.ymd.localeCompare(b.ymd));
+    const out=[];let pi=0;
+    for(let i=0;i<days;i++){
+      const dt=new Date(d0);dt.setDate(d0.getDate()+i);const day=ymd(dt);
+      const near=occ.find(o=>{const left=Math.round((new Date(o.ymd+"T00:00:00")-dt)/864e5);return left>=0&&left<=21});
+      const left=near?Math.round((new Date(near.ymd+"T00:00:00")-dt)/864e5):null;
+      const prod=ready.length?ready[pi%ready.length]:null;
+      let e;
+      if(near&&left===0)e={kind:"story",title:`${near.n} اليوم`,script:`تهنئة بمناسبة ${near.n} من فريق INCIRA، مع صورة لأجمل قطعة طلبتوها لهالمناسبة.`};
+      else if(near&&(left===21||left===14||left===7||left===3))e={kind:"reel",title:`باقي ${left} ${left<=10?"أيام":"يوم"} على ${near.n}`,script:`فيديو قصير لأفكار ${near.n}: ${near.idea||"هدايا وتوزيعات"}. اختم بـ: احجز طلبك قبل الزحمة، الرابط في البايو.`};
+      else if(i%7===1&&prod){e={kind:"post",title:`منتج الأسبوع: ${prod.name}`,script:`صورة واضحة لـ«${prod.name}»${prod.colors?` بألوان ${prod.colors}`:""}${prod.occ?`، مناسبة لـ${prod.occ}`:""}. اذكر إنه يتخصص بالاسم، والطلب واتساب.`};pi++}
+      else if(i%7===3)e={kind:"reel",title:"خلف الكواليس",script:"تايم لابس للطابعة وهي تطبع طلب حقيقي (بدون اسم العميل)، مع موسيقى هادية وجملة: فخامة التفاصيل… تبدأ بهدوء."};
+      else if(i%7===5&&exp.length)e={kind:"story",title:"رأيكم يهمنا",script:`استفتاء ستوري: نطلق «${exp[i%exp.length].name}»؟ نعم / لا.`};
+      else if(i%7===5)e={kind:"story",title:"آراء العملاء",script:"شارك رأي عميل (بعد إذنه) أو صورة استلام طلب، واشكره."};
+      else if(i%14===6)e={kind:"post",title:"عرض الأسبوع",script:"عرض محدود: خصم الكمية للتوزيعات. اذكر أقل كمية وآخر موعد بوضوح، بدون مبالغة."};
+      else if(prod&&i%2===0){e={kind:"story",title:`تخصيص ${prod.name}`,script:`ستوري يبيّن خطوات تخصيص «${prod.name}» بالاسم أو الشعار، من التصميم للتغليف.`};pi++}
+      else e={kind:"story",title:"معلومة سريعة",script:"وش الفرق بين الطباعة بالـ PLA والهدايا التقليدية؟ خفيفة، تتخصص، وتنطبع بألوان متعددة."};
+      out.push({date:day,...e,occ:near?near.n:""});
+    }
+    return out;
+  }
+
+  return {SERVICES_DEF,POLICY_DEF,cleanService,servicesText,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });

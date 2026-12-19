@@ -133,3 +133,16 @@ test("English interface: every Arabic text and label in index.html has a transla
   assert.equal(I.translate("محمد"),null);assert.equal(I.translate("Keychain"),null);
   for(const k of Object.keys(P.STATUS))assert.ok(I.translate(P.STATUS[k]),k);
 });
+test("services text keeps Al Ain styling and invitation ranges, policy and on-request pricing",()=>{
+  const t=P.servicesText(P.SERVICES_DEF,P.POLICY_DEF,"INCIRA","AED");
+  assert.match(t,/داخل العين فقط\): 350–750 AED/);assert.match(t,/الدعوات الرقمية: 20–65 AED/);assert.match(t,/التوزيعات والطباعة الثلاثية: حسب الطلب/);assert.match(t,/عربون 50%/);
+  const c=P.cleanService({name:"  باقة  ",min:"500",max:"100"});assert.equal(c.name,"باقة");assert.equal(c.max,500,"max never below min");
+});
+test("30-day plan: one entry per day, occasion countdown, never claims to post",()=>{
+  const plan=P.contentPlan("2026-11-11",[{n:"اليوم الوطني",ymd:"2026-12-02",idea:"أعلام"}],[{name:"Keychain",stage:"ready"},{name:"Stamp",stage:"exp"}]);
+  assert.equal(plan.length,30);assert.equal(new Set(plan.map(x=>x.date)).size,30);
+  assert.ok(plan.some(x=>x.title==="باقي 21 يوم على اليوم الوطني"));assert.ok(plan.some(x=>x.title==="باقي 7 أيام على اليوم الوطني"));
+  assert.ok(plan.some(x=>x.title==="اليوم الوطني اليوم"));assert.ok(plan.some(x=>/Keychain/.test(x.title)));assert.ok(plan.some(x=>/Stamp/.test(x.script)),"experimental product goes to a poll, not a sale");
+  assert.ok(!plan.some(x=>/Stamp/.test(x.title)&&/منتج الأسبوع/.test(x.title)));
+  assert.deepEqual(P.contentPlan("2026-11-11",[],[]).map(x=>x.kind).filter(k=>!["post","reel","story"].includes(k)),[]);
+});

@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.1","version shows v8.1");
+ok($("ver").textContent==="v8.2","version shows v8.2");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -90,6 +90,18 @@ d.querySelector('#sheetBody [data-act="dvoid"]').click();
 const invs=JSON.parse(w.localStorage.getItem("p3dcalc_invoices_v1"));ok(invs[0].void&&invs[0].hist.length===1,"void is stored with its own log");
 ok(JSON.parse(w.localStorage.getItem("p3dcalc_audit_v1")).some(a=>/INV-0001: إلغاء المستند/.test(a.text)),"void in activity log");
 $("sheetX").click();
+ok(w.__draw.text.some(t=>/INVOICE/.test(t))&&w.__draw.text.some(t=>/Bill to/.test(t)),"invoice labels are bilingual");
+// customer notes + search
+nav("orders");d.querySelector('#custList2 [data-act="cinfo"]').click();d.querySelector('#sheetBody [name="notes"]').value="Synthetic: evening pickup";d.querySelector('#sheetBody [data-o="ok"]').click();
+ok(Object.values(pro().cust).some(c=>/evening pickup/.test(c.notes)),"customer note saved");
+$("custQ").value="evening";$("custQ").dispatchEvent(new w.Event("input"));ok(d.querySelectorAll("#custList2 li[data-key]").length===1,"customer search finds the note");
+$("custQ").value="zzz";$("custQ").dispatchEvent(new w.Event("input"));ok(d.querySelectorAll("#custList2 li[data-key]").length===0,"customer search filters");
+// services + policy + plan
+nav("settings");ok(/350/.test($("svcList").textContent)&&/العين/.test($("svcList").textContent),"default services listed");
+d.querySelector('#svcList [data-svc="edit"]').click();d.querySelector('#sheetBody [name="max"]').value="800";d.querySelector('#sheetBody [data-o="ok"]').click();
+ok(pro().svc[0].max===800,"service price edited");
+nav("home");$("planNew").click();ok(pro().plan.length===30&&$("planList").children.length===7,"30-day plan made, next 7 shown");
+d.querySelector('#planList [data-p="done"]').click();ok(pro().plan.filter(x=>x.done).length===1,"plan item marked posted (manually)");
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
 store.p3dcalc_lang_v1="en";

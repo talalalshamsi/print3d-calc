@@ -55,6 +55,11 @@
       <div class="ch"><h2>طابور الإنتاج</h2><small class="note0" id="queueSum"></small></div>
       <ol class="queue" id="queue"></ol>
     </section>
+    <section class="card pro" id="mktCard">
+      <div class="ch"><h2>التسويق</h2><button type="button" class="lnk" id="planNew">خطة 30 يوم</button></div>
+      <p class="note">أفكار ونصوص من مناسباتك ومنتجاتك. التطبيق ما ينشر شي بنفسه: تنسخ النص وتنشره أنت.</p>
+      <ol class="queue" id="planList"></ol>
+    </section>
     <section class="card pro fin" id="repCard">
       <div class="ch"><h2>التقرير</h2><button type="button" class="lnk" id="repCsv">تصدير CSV</button></div>
       <div class="seg" id="repSeg" role="group" aria-label="الفترة"><button type="button" data-r="day" aria-pressed="false">اليوم</button><button type="button" data-r="week" aria-pressed="false">آخر ٧ أيام</button><button type="button" data-r="month" aria-pressed="true">هالشهر</button></div>
@@ -206,6 +211,7 @@
     <details class="card rep" id="custCard">
       <summary><h2>الزباين</h2><span class="note0" id="custSum"></span></summary>
       <div class="chips" id="cChips"><button type="button" data-c="all" aria-pressed="true">الكل</button><button type="button" data-c="top" aria-pressed="false">الأكثر صرفاً</button><button type="button" data-c="idle" aria-pressed="false">ما طلبوا من شهرين</button></div>
+      <div class="in" style="margin-bottom:10px"><input id="custQ" type="search" placeholder="بحث بالاسم أو الرقم أو الملاحظة" aria-label="بحث في الزباين"></div>
       <ul class="clist" id="custList2"></ul>
     </details>
     <details class="card rep fin" id="costCard">
@@ -387,6 +393,12 @@
       </div>
     </section>
 
+    <section class="card pro" id="svcCard">
+      <div class="ch"><h2>الخدمات والأسعار</h2><span><button type="button" class="lnk" id="svcCopy">نسخ</button> · <button type="button" class="lnk" id="svcWa">واتساب</button></span></div>
+      <p class="note">الأسعار والسياسة اللي ترسلها للعميل. عدّلها متى ما تبي.</p>
+      <div id="svcList"></div>
+      <div class="btnrow"><button type="button" class="btn2" id="svcAdd">+ خدمة</button><button type="button" class="btn2" id="polEdit">السياسة (العربون، التعديل، التسليم)</button></div>
+    </section>
     <section class="card pro" id="langCard">
       <h2>اللغة</h2>
       <div class="seg" id="langSeg" role="group" aria-label="اللغة"><button type="button" data-lang="ar" aria-pressed="true" data-noi18n>العربية</button><button type="button" data-lang="en" aria-pressed="false" data-noi18n>English</button></div>

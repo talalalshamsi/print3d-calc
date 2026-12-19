@@ -496,3 +496,5 @@ input,select,textarea{font-size:16px}
 .userpill{flex:none;min-height:44px;border-radius:999px;border:1px solid var(--peach);background:var(--ivory);color:var(--wine);padding:0 14px;font-size:14px;font-weight:600;cursor:pointer}
 .warnline{border-inline-start:3px solid var(--gold);padding-inline-start:10px}
 [data-role=orders] .fin,[data-role=production] .fin{display:none!important}
+.pthumb{width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--line);flex:none;margin-inline-end:10px}
+.plist.static li{align-items:center}
