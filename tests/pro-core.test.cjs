@@ -160,3 +160,16 @@ test("A4 label sheets: 12 per page, inside the page, no overlap, all spools plac
     const off=+t.match(/startxref\n(\d+)/)[1];assert.equal(t.slice(off,off+4),"xref","xref offset points at the table");
   });
 });
+test("security: every page has a strict CSP (no inline scripts, no eval) and no inline event handlers",()=>{
+  for(const f of ["index.html","order.html","about.html"]){
+    const html=fs.readFileSync(path.join(__dirname,"..",f),"utf8");
+    const m=html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/);assert.ok(m,f+" has CSP");
+    assert.match(m[1],/script-src 'self';/);assert.doesNotMatch(m[1],/script-src[^;]*unsafe/);assert.match(m[1],/object-src 'none'/);
+    assert.doesNotMatch(html,/<script(?![^>]*\bsrc=)[^>]*>/,f+" no inline script");
+    assert.doesNotMatch(html,/\son[a-z]+\s*=\s*["']/i,f+" no inline handlers");
+  }
+  for(const f of ["app.js","pro.js","i18n.js","order.js","model3d.js","catalog-pricing.js"]){
+    const js=fs.readFileSync(path.join(__dirname,"..",f),"utf8");
+    assert.doesNotMatch(js,/\beval\(|new Function\(/,f+" no eval");
+  }
+});
