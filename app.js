@@ -1332,6 +1332,39 @@ $("allLabels").onclick=async()=>{
   toast("أجهز الملصقات…");
   try{shareBlob(await labelBlob(spools),`spool-labels-${today()}.png`)}catch(e){toast("ما قدرت أسوي الملصقات")}
 };
+// Printable A4 sheets: 12 labels per page, as many pages as needed, one PDF.
+$("a4Labels").onclick=async()=>{
+  if(!spools.length){toast("ما فيه بكرات");return}
+  toast("أجهز صفحات A4…");
+  try{
+    const L=PRO.a4LabelLayout(spools.length),pages=[];
+    for(const page of L.pages){
+      const c=document.createElement("canvas");c.width=L.W;c.height=L.H;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,L.W,L.H);
+      for(const r of page)await drawLabel(x,spools[r.i],r.x,r.y,r.w,r.h);
+      const jb=await new Promise(ok=>c.toBlob(ok,"image/jpeg",0.92));if(!jb)throw new Error("blob");
+      pages.push(new Uint8Array(await jb.arrayBuffer()));
+    }
+    await deliver(`spool-labels-A4-${today()}.pdf`,"application/pdf",a4Pdf(pages,L.W,L.H));
+  }catch(e){toast("ما قدرت أسوي صفحات A4")}
+};
+function a4Pdf(jpgs,w,h){
+  const pw=595.28,ph=841.89,enc=new TextEncoder(),parts=[],offs=[];let len=0;
+  const push=v=>{const b=typeof v==="string"?enc.encode(v):v;parts.push(b);len+=b.length};
+  const obj=(n,str)=>{offs[n]=len;push(`${n} 0 obj\n${str}\nendobj\n`)};
+  const n=jpgs.length,pageId=i=>3+i*3;
+  push("%PDF-1.4\n");
+  obj(1,"<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2,`<< /Type /Pages /Kids [${jpgs.map((_,i)=>pageId(i)+" 0 R").join(" ")}] /Count ${n} >>`);
+  jpgs.forEach((jpg,i)=>{
+    const p=pageId(i),im=p+1,ct=p+2,cs=`q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`;
+    obj(p,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${ct} 0 R >>`);
+    offs[im]=len;push(`${im} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`);push(jpg);push("\nendstream\nendobj\n");
+    obj(ct,`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`);
+  });
+  const total=3+n*3,xref=len;
+  push(`xref\n0 ${total}\n0000000000 65535 f \n${Array.from({length:total-1},(_,k)=>String(offs[k+1]).padStart(10,"0")+" 00000 n \n").join("")}trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts,{type:"application/pdf"});
+}
 function spoolSheet(s){
   const pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0, uses=log.filter(e=>e.spool===s.id).slice(0,5);
   sheet(`${s.mat}${s.color?" · "+s.color:""}`,`

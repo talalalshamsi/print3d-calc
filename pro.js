@@ -238,5 +238,12 @@
     return out;
   }
 
-  return {SERVICES_DEF,POLICY_DEF,cleanService,servicesText,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  /* ---------- A4 label sheets (spec §4): 2 × 6 spool labels per page at 150 dpi ---------- */
+  function a4LabelLayout(count,{W=1240,H=1754,M=60,G=20,cols=2,rows=6}={}){
+    const lw=Math.floor((W-2*M-(cols-1)*G)/cols),lh=Math.floor((H-2*M-(rows-1)*G)/rows),per=cols*rows,pages=[];
+    for(let i=0;i<count;i++){const pi=Math.floor(i/per),k=i%per;(pages[pi]=pages[pi]||[]).push({i,x:M+(k%cols)*(lw+G),y:M+Math.floor(k/cols)*(lh+G),w:lw,h:lh})}
+    return {W,H,per,pages};
+  }
+
+  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });

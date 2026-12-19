@@ -102,6 +102,8 @@ d.querySelector('#svcList [data-svc="edit"]').click();d.querySelector('#sheetBod
 ok(pro().svc[0].max===800,"service price edited");
 nav("home");$("planNew").click();ok(pro().plan.length===30&&$("planList").children.length===7,"30-day plan made, next 7 shown");
 d.querySelector('#planList [data-p="done"]').click();ok(pro().plan.filter(x=>x.done).length===1,"plan item marked posted (manually)");
+nav("stock");w.__draw.rects=0;$("a4Labels").click();await new Promise(r=>setTimeout(r,400));
+ok(w.__draw.rects>100&&w.__draw.text.length>0,"A4 label sheet draws the spool QR labels");
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
 store.p3dcalc_lang_v1="en";

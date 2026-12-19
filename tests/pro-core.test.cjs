@@ -146,3 +146,17 @@ test("30-day plan: one entry per day, occasion countdown, never claims to post",
   assert.ok(!plan.some(x=>/Stamp/.test(x.title)&&/منتج الأسبوع/.test(x.title)));
   assert.deepEqual(P.contentPlan("2026-11-11",[],[]).map(x=>x.kind).filter(k=>!["post","reel","story"].includes(k)),[]);
 });
+test("A4 label sheets: 12 per page, inside the page, no overlap, all spools placed",()=>{
+  const L=P.a4LabelLayout(25);
+  assert.equal(L.pages.length,3);assert.deepEqual(L.pages.map(p=>p.length),[12,12,1]);
+  for(const page of L.pages){for(const r of page){assert.ok(r.x>=0&&r.y>=0&&r.x+r.w<=L.W&&r.y+r.h<=L.H)}
+    for(const a of page)for(const b of page)if(a!==b)assert.ok(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y,"no overlap")}
+  assert.deepEqual(L.pages.flat().map(r=>r.i),[...Array(25).keys()]);
+  // the generated PDF has one page object per sheet (checked through the app's own writer)
+  const app=fs.readFileSync(path.join(__dirname,"..","app.js"),"utf8");const src=app.slice(app.indexOf("function a4Pdf("),app.indexOf("function spoolSheet("));
+  const ctx={TextEncoder,Blob,Uint8Array,String,Array};vm.createContext(ctx);vm.runInContext(src+";this.a4Pdf=a4Pdf",ctx);
+  return ctx.a4Pdf([new Uint8Array([255,216,255,217]),new Uint8Array([255,216,255,217])],1240,1754).text().then(t=>{
+    assert.equal((t.match(/\/Type \/Page /g)||[]).length,2);assert.match(t,/\/Count 2/);assert.match(t,/MediaBox \[0 0 595.28 841.89\]/);
+    const off=+t.match(/startxref\n(\d+)/)[1];assert.equal(t.slice(off,off+4),"xref","xref offset points at the table");
+  });
+});
