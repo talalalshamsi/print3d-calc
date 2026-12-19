@@ -553,7 +553,16 @@ function openServiceDraft(type,label){
 function openServiceDrafts(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur);
-  sheet("مسودات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>'+esc(x.due||"")+'</p></div>').join(""):'<p>لا توجد مسودات.</p>');
+  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":"مسودة")+'</p>'+(x.status==="confirmed"?'':'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
+    body.addEventListener("click",e=>{
+      const button=e.target.closest("[data-confirm-service]");if(!button||storageBlocked||roleBlocksView("calc"))return;
+      const record=pro.serviceDrafts.find(x=>x.id===button.dataset.confirmService&&x.user===pro.cur);
+      if(!record||record.status==="confirmed")return;
+      const before=clone(pro);
+      try{record.status="confirmed";record.confirmedAt=Date.now();savePro()}catch(e){pro=before;return}
+      closeSheet();openServiceDrafts();
+    });
+  });
 }
 let smartOrderPending=null;
 function openSmartOrder(){
