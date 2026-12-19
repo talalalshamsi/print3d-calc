@@ -553,11 +553,11 @@ function openServiceDraft(type,label){
 function openServiceDrafts(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur);
-  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":"مسودة")+'</p>'+(x.status==="confirmed"?'':'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
+  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?"طلب موقع — يحتاج تسعير":"مسودة")+'</p>'+(x.status==="confirmed"?'':'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
     body.addEventListener("click",e=>{
       const button=e.target.closest("[data-confirm-service]");if(!button||storageBlocked||roleBlocksView("calc"))return;
       const record=pro.serviceDrafts.find(x=>x.id===button.dataset.confirmService&&x.user===pro.cur);
-      if(!record||record.status==="confirmed")return;
+      if(!record||record.status==="confirmed"||record.status==="web-pending")return;
       const before=clone(pro);
       try{record.status="confirmed";record.confirmedAt=Date.now();savePro()}catch(e){pro=before;return}
       closeSheet();openServiceDrafts();
@@ -565,11 +565,50 @@ function openServiceDrafts(){
   });
 }
 let smartOrderPending=null;
+function parseWebRequests(data){
+  if(!data||data.schema!=="incira.web.requests.v1"||!Array.isArray(data.requests)||data.requests.length>1000)throw Error("ملف طلبات غير صالح");
+  const keys=["id","name","phone","service","occasion","delivery","emirate","quantity","details"];
+  const limits=[100,120,40,100,300,10,100,100,4000];
+  return data.requests.map(x=>{
+    if(!x||keys.some((k,i)=>typeof x[k]!=="string"||x[k].length>limits[i])||!x.id.trim()||!x.name.trim()||!x.service.trim())throw Error("بيانات طلب غير صالحة");
+    return Object.fromEntries(keys.map(k=>[k,x[k]]));
+  });
+}
+function openWebRequestImport(){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const owner=pro.cur;
+  sheet("استيراد طلبات الموقع",'<p class="note">اختر ملف الطلبات المصدر من لوحة المتجر. تحفظ الطلبات للمراجعة دون تسعير أو خصم مخزون.</p><input type="file" accept=".json,application/json" data-web-file><button type="button" class="btn2 pri2" data-web-import>استيراد</button>',body=>{
+    const button=body.querySelector("[data-web-import]");
+    button.onclick=async()=>{
+      const file=body.querySelector("[data-web-file]").files[0];
+      if(!file||file.size>5000000||storageBlocked||roleBlocksView("calc")||pro.cur!==owner)return;
+      button.disabled=true;
+      try{
+        const rows=parseWebRequests(JSON.parse(await file.text()));
+        if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner||!body.contains(button))return;
+        const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
+        const seen=new Set(existing.filter(x=>x.user===owner).map(x=>x.webId).filter(Boolean));
+        const added=[];
+        const types={"تنسيق مناسبة":"event","دعوة رقمية":"invite","هدايا وتوزيعات":"gift","تصميم خاص":"design"};
+        for(const x of rows){
+          if(seen.has(x.id))continue;
+          seen.add(x.id);
+          added.push({id:uid(),webId:x.id,type:Object.hasOwn(types,x.service)?types[x.service]:"other",name:x.name,phone:x.phone,due:x.delivery,price:0,paid:0,fields:[{label:"الخدمة المطلوبة",value:x.service},{label:"المناسبة",value:x.occasion},{label:"الإمارة",value:x.emirate},{label:"الكمية",value:x.quantity},{label:"التفاصيل",value:x.details}],status:"web-pending",created:Date.now(),user:owner});
+        }
+        if(!added.length){toast("لا توجد طلبات جديدة");return}
+        const before=clone(pro);
+        try{pro.serviceDrafts=[...existing,...added];savePro()}catch(e){pro=before;throw e}
+        closeSheet();toast("تم استيراد "+added.length+" طلب للمراجعة");
+      }catch(e){toast("تعذر استيراد الطلبات")}finally{button.disabled=false}
+    };
+  });
+}
 function openSmartOrder(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const services=[["3d","طباعة ثلاثية الأبعاد"],["event","تنسيق مناسبات"],["invite","دعوات إلكترونية"],["gift","هدايا وتوزيعات"],["design","تصميم خاص"],["other","طلب آخر"]];
-  sheet("طلب جديد — اختر الخدمة",'<p class="note">اختر الخدمة؛ الخدمات غير الطباعية تحفظ كمسودات محلية.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+'>'+esc(label)+'</button>').join("")+'<button type="button" class="btn2" data-service-drafts>مسودات الخدمات</button></div>',body=>{
+  sheet("طلب جديد — اختر الخدمة",'<p class="note">اختر الخدمة؛ الخدمات غير الطباعية تحفظ كمسودات محلية.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+'>'+esc(label)+'</button>').join("")+'<button type="button" class="btn2" data-service-drafts>مسودات الخدمات</button><button type="button" class="btn2" data-web-requests>استيراد طلبات الموقع</button></div>',body=>{
     body.querySelector('[data-service-drafts]').onclick=openServiceDrafts;
+    body.querySelector('[data-web-requests]').onclick=openWebRequestImport;
     for(const [id,label] of services)if(id!=="3d")body.querySelector('[data-service="'+id+'"]').onclick=()=>openServiceDraft(id,label);
     body.querySelector('[data-service="3d"]').onclick=()=>{
       closeSheet();
