@@ -602,6 +602,18 @@ function openWA(j){
   const n=waNumber(j.phone);openUrl(`https://wa.me/${n}?text=${encodeURIComponent(quoteText(j))}`);
   if(!n)toast("ما فيه رقم — اختر الزبون من واتساب");
 }
+function openStageWA(j){
+  const n=waNumber(String(j.phone||"").replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)));
+  if(!/^[1-9]\d{7,14}$/.test(n)){toast("أضف رقم واتساب صحيح للعميل أولاً");return}
+  const msg=["مرحباً، معكم INCIRA", "تحديث طلبكم: "+j.name, "الحالة: "+(STATUS[j.st]||j.st), "شكراً لاختياركم INCIRA"].join("\n");
+  sheet("إشعار حالة الطلب", '<p class="note">راجع الرسالة قبل فتح واتساب. لن يتم إرسالها تلقائياً.</p><textarea data-stage-message rows="6" style="width:100%">'+esc(msg)+'</textarea><button type="button" class="btn2" data-stage-send>فتح واتساب</button>',body=>{
+    body.querySelector("[data-stage-send]").onclick=()=>{
+      const value=body.querySelector("[data-stage-message]").value.trim();
+      if(!value)return;
+      openUrl("https://wa.me/"+n+"?text="+encodeURIComponent(value));closeSheet();
+    };
+  });
+}
 async function copyText(txt){
   const box=$("quoteBox");
   try{await navigator.clipboard.writeText(txt);box.hidden=true;toast("تم النسخ")}
@@ -787,6 +799,7 @@ function jobCard(j){
     <div class="o-f"><span class="gap1"></span>
       <button type="button" class="ib" data-act="open" aria-label="فتح وتعديل">${ICON.open}</button>
       <button type="button" class="ib" data-act="wa" aria-label="إرسال واتساب">${ICON.wa}</button>
+      <button type="button" class="btn2 sm" data-act="stagewa">إشعار الحالة</button>
       <button type="button" class="ib" data-act="img" aria-label="صورة عرض السعر">${ICON.img}</button>
       <button type="button" class="ib" data-act="inv" aria-label="الفاتورة وسند القبض">${ICON.inv}</button>
       <button type="button" class="ib" data-act="hist" aria-label="سجل التعديلات">${ICON.hist}</button>
@@ -1092,6 +1105,7 @@ function jobAction(j,act){
   }
   if(act==="open"){draft=clone(j.d);delete draft.reprice;draft.editId=j.id;draft.paid=String(num(j.paid)||"");if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;saveDraft();fillTop();renderParts();recalc();location.hash="calc";toast("انفتح الطلب للتعديل")}
   if(act==="wa")openWA(j);
+  if(act==="stagewa")openStageWA(j);
   if(act==="img")shareImage(j);
   if(act==="inv")invSheet(j);
   if(act==="hist")histSheet(j);
