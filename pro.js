@@ -117,6 +117,22 @@
     const best=[...items.values()].sort((a,b)=>b.profit-a.profit).slice(0,5);
     return {orders:sold.length,revenue,cost,grossProfit:revenue-cost,expenses,netProfit:revenue-cost-expenses,received,receivable:revenue-received,best};
   }
+  // Unified finance (V8.5): print jobs + confirmed service orders in one report.
+  // services rows are pre-normalised by the caller: {date,total,cost,paid,cur}.
+  // cost is the actual cost (direct cost + deducted stock cost); a service whose
+  // direct cost is unknown contributes 0 cost, never a negative or double count.
+  function reportAll(jobs,services,exps,from,to,cur){
+    const base=report(jobs,exps,from,to,cur);
+    const inR=s=>String(s||"")>=from&&String(s||"")<=to;
+    const sold=(services||[]).filter(r=>r&&inR(r.date)&&(!cur||!r.cur||r.cur===cur));
+    const sRevenue=sold.reduce((a,r)=>a+pos(r.total),0);
+    const sCost=sold.reduce((a,r)=>a+pos(r.cost),0);
+    const sReceived=sold.reduce((a,r)=>a+Math.min(pos(r.paid),pos(r.total)),0);
+    const svc={orders:sold.length,revenue:sRevenue,cost:sCost,grossProfit:sRevenue-sCost,received:sReceived,receivable:sRevenue-sReceived};
+    return {...base,print:{orders:base.orders,revenue:base.revenue,cost:base.cost,grossProfit:base.grossProfit,received:base.received,receivable:base.receivable},services:svc,
+      orders:base.orders+svc.orders,revenue:base.revenue+sRevenue,cost:base.cost+sCost,grossProfit:base.grossProfit+svc.grossProfit,
+      received:base.received+sReceived,receivable:base.receivable+svc.receivable,netProfit:base.netProfit+svc.grossProfit};
+  }
   function toCSV(rows){return "\ufeff"+rows.map(r=>r.map(c=>{const s=String(c??"");return /[",\n;]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(",")).join("\r\n")}
 
   /* ---------- local assistant (spec §14): only facts from local data ---------- */
@@ -245,5 +261,5 @@
     return {W,H,per,pages};
   }
 
-  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });

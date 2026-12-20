@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.5.0";
+const APP_VERSION="8.5.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -597,7 +597,7 @@ function openServiceFulfillment(id){
       const usage=[];
       for(const el of body.querySelectorAll("[data-use]")){const qty=Number(el.value);if(!Number.isFinite(qty)||qty<0){toast("كمية غير صالحة");return}if(qty>0)usage.push({id:el.dataset.use,qty})}
       if(!completeServiceOrder(id,owner,usage)){toast("تعذر الإكمال؛ راجع الكميات والصلاحيات");return}
-      closeSheet();renderAcc();renderTips();openServiceOrderSummary(id);
+      closeSheet();renderAcc();renderTips();refreshAll();openServiceOrderSummary(id);
     };
   });
 }
@@ -606,7 +606,20 @@ function openServiceOrderSummary(id){
   const record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===pro.cur&&x.status==="confirmed");
   if(!record)return;
   const money=n=>Number(n).toFixed(2)+" AED";
-  sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p>مرجع الطلب: '+esc(record.webId||record.id)+'</p><p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p><p class="note">ملخص داخلي للطلب، وليس فاتورة.</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'<button type="button" class="btn2" data-fulfill>إكمال وصرف المخزون</button>')+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{const finish=body.querySelector("[data-fulfill]");if(finish)finish.onclick=()=>openServiceFulfillment(id);body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()}});
+  const docs=svcDocs(record), sinv=activeSvcInv(record), unrec=Math.max(0,num(record.paid)-svcRcpSum(record)), srest=svcRestOf(record);
+  const defAmt=unrec>0.005?unrec:srest;
+  const docsHtml='<h3>الفواتير وسندات القبض</h3>'+(docs.length?'<ul class="clist docs">'+docs.map(d=>docRow(d,false)).join("")+'</ul>':'<p class="note">ما فيه فواتير لهالطلب للحين.</p>')
+    +(sinv?"":'<button type="button" class="btn2 pri2 full" data-svc-inv>إصدار فاتورة · '+esc(money(record.price))+'</button>')
+    +(defAmt>0.005||unrec>0.005?'<p class="note">'+(unrec>0.005?'فيه <b class="num">'+esc(fmt(unrec,2))+'</b> مدفوعة بدون سند.':'الباقي على الزبون <b class="num">'+esc(fmt(srest,2))+'</b>.')+' السند يحدّث المدفوع في الطلب.</p><div class="grid"><div><label>المبلغ</label><div class="in"><input data-svc-amt type="number" inputmode="decimal" min="0" step="any" value="'+esc(+defAmt.toFixed(2))+'"><span>'+esc(S.cur)+'</span></div></div><div><label>طريقة الدفع</label><div class="in"><select data-svc-pm>'+PAYM.map(p=>'<option>'+p+'</option>').join("")+'</select></div></div></div><button type="button" class="btn2 full" data-svc-rcp>إصدار سند قبض</button>':"");
+  sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p>مرجع الطلب: '+esc(record.webId||record.id)+'</p><p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'<button type="button" class="btn2" data-fulfill>إكمال وصرف المخزون</button>')+docsHtml+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{
+    const finish=body.querySelector("[data-fulfill]");if(finish)finish.onclick=()=>openServiceFulfillment(id);
+    body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()};
+    const dl=body.querySelector(".docs");if(dl)dl.addEventListener("click",e=>onDocClick(e,()=>openServiceOrderSummary(id)));
+    const bi=body.querySelector("[data-svc-inv]");
+    if(bi)bi.onclick=()=>{if(bi.disabled)return;bi.disabled=true;let d;try{d=issueSvcInv(record)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظت "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
+    const br=body.querySelector("[data-svc-rcp]");
+    if(br)br.onclick=()=>{if(br.disabled)return;const amt=num(body.querySelector("[data-svc-amt]").value);if(!(amt>0)){toast("اكتب المبلغ");return}if(amt>num(record.price)-svcRcpSum(record)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}br.disabled=true;let d;try{d=issueSvcRcp(record,amt,body.querySelector("[data-svc-pm]").value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظ "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
+  });
 }
 function openServiceDrafts(){
   if(storageBlocked||roleBlocksView("calc"))return;
@@ -2068,6 +2081,46 @@ function issueRcp(j,amt,method){
   }
   return d;
 }
+/* ----- invoices & receipts for service orders (V8.5): same documents ledger,
+   linked by d.svc instead of d.job. Payments update the record's paid exactly
+   like job receipts do, so deposit / instalment / remainder always agree. ----- */
+const SVC_TYPES={event:"تنسيق مناسبات",invite:"دعوات إلكترونية",gift:"هدايا وتوزيعات",design:"تصميم خاص",other:"طلب آخر"};
+const svcDocs=r=>invs.filter(d=>d.svc===r.id);
+const activeSvcInv=r=>invs.find(d=>d.svc===r.id&&d.kind==="inv"&&!d.void);
+const svcRcpSum=r=>invs.filter(d=>d.svc===r.id&&d.kind==="rcp"&&!d.void).reduce((s,d)=>s+d.amt,0);
+const svcRestOf=r=>Math.max(0,num(r.price)-num(r.paid));
+const svcById=id=>(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).find(x=>x.id===id);
+const svcRecord=id=>(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).find(x=>x.id===id&&x.user===pro.cur);
+function issueSvcInv(r){
+  if(storageBlocked)throw new Error("storage blocked");
+  r=svcRecord(r.id);
+  if(!r||r.status!=="confirmed")throw new Error("service order unavailable");
+  const existing=activeSvcInv(r);if(existing)return existing;
+  const tot=+num(r.price).toFixed(2), v=vatPct(), vat=v?+(tot-tot/(1+v/100)).toFixed(2):0;
+  const label=SVC_TYPES[r.type]||"خدمة";
+  const detail=(r.fields||[]).map(f=>f.value).filter(Boolean).join(" · ").slice(0,120);
+  const d={id:uid(),kind:"inv",svc:r.id,svcType:r.type,no:nextNo("inv"),t:today(),ts:Date.now(),name:r.name,phone:r.phone||"",
+    lines:[{d:detail?`${label} — ${detail}`:label,m:"",q:1,amt:tot}],adj:[],total:tot,vatPct:v,vat,sub:+(tot-vat).toFixed(2),
+    paid:+Math.min(num(r.paid),tot).toFixed(2),cur:S.cur,trn:v?String(S.trn||"").trim():"",due:r.due||""};
+  const before=clone(invs);
+  try{invs.unshift(d);persistEntries([[K.inv,invs]])}
+  catch(e){invs=before;throw e}
+  return d;
+}
+function issueSvcRcp(r,amt,method){
+  if(storageBlocked)throw new Error("storage blocked");
+  r=svcRecord(r.id);amt=+Number(amt).toFixed(2);
+  if(!r||r.status!=="confirmed"||!Number.isFinite(amt)||!(amt>0)||amt>num(r.price)-svcRcpSum(r)+0.005)throw new Error("invalid receipt");
+  const before=clone({invs,pro});
+  const prevPaid=num(r.paid);
+  const got=svcRcpSum(r)+amt;if(got>prevPaid)r.paid=+Math.min(got,num(r.price)).toFixed(2);
+  const paidNow=num(r.paid), tot=+num(r.price).toFixed(2);
+  const kindTxt=paidNow>=tot-0.005?(amt>=tot-0.005?"سداد كامل المبلغ":"سداد الباقي"):(got-amt<0.005?"عربون":"دفعة");
+  const d={id:uid(),kind:"rcp",svc:r.id,svcType:r.type,no:nextNo("rcp"),t:today(),ts:Date.now(),name:r.name,phone:r.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),cur:S.cur};
+  try{invs.unshift(d);persistEntries([[K.inv,invs],[K.pro,pro]])}
+  catch(e){invs=before.invs;pro=before.pro;throw e}
+  return d;
+}
 function docText(d){
   const m=v=>fmt(v,2)+" "+d.cur, L=[`${docTitle(d)} ${d.no}`+(S.shopName?`\n${S.shopName}`:"")];
   if(d.void)L.push("⚠️ ملغاة");
@@ -2210,8 +2263,8 @@ async function shareDoc(d,style="ivory"){
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
 }
 function docRow(d,withName){
-  const j=jobs.find(x=>x.id===d.job);
-  const amt=d.kind==="rcp"?d.amt:d.total, rest=d.kind==="inv"&&!d.void?(j?restOf(j):d.total-d.paid):0;
+  const j=jobs.find(x=>x.id===d.job), sr=d.svc?svcById(d.svc):null;
+  const amt=d.kind==="rcp"?d.amt:d.total, rest=d.kind==="inv"&&!d.void?(j?restOf(j):sr?svcRestOf(sr):d.total-d.paid):0;
   const chip=d.void?`<span class="due late">ملغاة</span>`:d.kind==="rcp"?`<span class="due ok">${esc(d.for)}</span>`:rest>0.005?`<span class="due soon">باقي <b class="num">${esc(fmt(rest,2))}</b></span>`:`<span class="due paid">مدفوعة ✓</span>`;
   return `<li data-doc="${esc(d.id)}"${d.void?' class="void"':""}><div><b><span class="num" dir="ltr">${esc(d.no)}</span> · ${esc(docTitle(d))}</b><small>${withName?esc(d.name)+" · ":""}<span class="num">${esc(d.t)}</span> · <b class="num">${esc(fmt(amt,2))}</b> ${esc(d.cur)}${d.kind==="inv"&&d.vat>0?` · ضريبة <span class="num">${esc(fmt(d.vat,2))}</span>`:""}</small><span>${chip}</span></div>
     <button type="button" class="btn2 sm" data-act="dpdf" aria-label="PDF عاجي للمشاركة">PDF</button><button type="button" class="btn2 sm" data-act="dprint" aria-label="PDF أبيض للطباعة">طباعة</button><button type="button" class="ib" data-act="dwa" aria-label="واتساب">${ICON.wa}</button>${d.void?"":`<button type="button" class="ib del" data-act="dvoid" aria-label="إلغاء">✕</button>`}</li>`;
@@ -2276,7 +2329,7 @@ function renderInvs(){
   let list=invs;
   if(iFilter==="inv")list=invs.filter(d=>d.kind==="inv");
   if(iFilter==="rcp")list=invs.filter(d=>d.kind==="rcp");
-  if(iFilter==="unpaid")list=invs.filter(d=>{if(d.kind!=="inv"||d.void)return false;const j=jobs.find(x=>x.id===d.job);return (j?restOf(j):d.total-d.paid)>0.005});
+  if(iFilter==="unpaid")list=invs.filter(d=>{if(d.kind!=="inv"||d.void)return false;const j=jobs.find(x=>x.id===d.job),sr=d.svc?svcById(d.svc):null;return (j?restOf(j):sr?svcRestOf(sr):d.total-d.paid)>0.005});
   $("invList").innerHTML=list.length?list.slice(0,60).map(d=>docRow(d,true)).join(""):`<li class="note">${invs.length?"ما فيه شي هنا.":"افتح أي طلب واضغط زر الفاتورة 🧾 عشان تصدر أول فاتورة."}</li>`;
 }
 $("invList").addEventListener("click",e=>onDocClick(e,()=>{}));
@@ -2585,7 +2638,11 @@ function printResultSheet(j){
 }
 
 let repKind="month";
-function repData(kind){const r=PRO.periodRange(kind,Date.now());return {r,cur:PRO.report(jobs,exps,r.from,r.to,S.cur),prev:PRO.report(jobs,exps,r.prevFrom,r.prevTo,S.cur)}}
+// Confirmed service orders normalised for the unified report: actual cost =
+// direct cost (0 while unknown) + stock cost deducted once at fulfilment.
+const svcRepRows=()=>{const ymd=ms=>{const d=new Date(ms||0);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+  return (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(r=>r.status==="confirmed").map(r=>({date:ymd(r.confirmedAt||r.created),total:num(r.price),cost:(r.cost==null?0:num(r.cost))+num(r.stockCost),paid:num(r.paid),cur:S.cur,name:r.name,type:r.type}))};
+function repData(kind){const r=PRO.periodRange(kind,Date.now()),sv=svcRepRows();return {r,sv,cur:PRO.reportAll(jobs,sv,exps,r.from,r.to,S.cur),prev:PRO.reportAll(jobs,sv,exps,r.prevFrom,r.prevTo,S.cur)}}
 function renderRep(){
   const {cur:R,prev:P}=repData(repKind);
   const delta=(a,b)=>b>0.005?` <em class="${a>=b?"good":"bad"} num">${a>=b?"+":""}${Math.round((a-b)/b*100)}%</em>`:"";
@@ -2593,17 +2650,21 @@ function renderRep(){
     <div class="${R.netProfit<0?"late":""}"><small>صافي الربح الحقيقي</small><b class="num">${esc(fmt(R.netProfit,0))}</b>${delta(R.netProfit,P.netProfit)}</div>
     <div><small>تكلفة الطلبات + المصاريف</small><b class="num">${esc(fmt(R.cost+R.expenses,0))}</b></div>
     <div><small>غير محصّل</small><b class="num">${esc(fmt(R.receivable,0))}</b></div>`;
-  $("repBest").innerHTML=R.best.length?`<h3 class="h3">الأكثر ربحاً</h3><ul class="legend2l">${R.best.map(b=>`<li><span>${esc(b.name)}</span><b class="num">${esc(fmt(b.profit,0))}</b><em class="num">× ${esc(fmt(b.q,0))}</em></li>`).join("")}</ul>`:`<p class="note">ما فيه طلبات في هالفترة.</p>`;
+  const bd=R.services&&(R.services.orders||R.print.orders)?`<h3 class="h3">حسب النوع</h3><ul class="legend2l"><li><span>طباعة ثلاثية الأبعاد</span><b class="num">${esc(fmt(R.print.revenue,0))}</b><em class="num">الربح ${esc(fmt(R.print.grossProfit,0))}</em></li><li><span>الخدمات</span><b class="num">${esc(fmt(R.services.revenue,0))}</b><em class="num">الربح ${esc(fmt(R.services.grossProfit,0))}</em></li></ul>`:"";
+  $("repBest").innerHTML=bd+(R.best.length?`<h3 class="h3">الأكثر ربحاً</h3><ul class="legend2l">${R.best.map(b=>`<li><span>${esc(b.name)}</span><b class="num">${esc(fmt(b.profit,0))}</b><em class="num">× ${esc(fmt(b.q,0))}</em></li>`).join("")}</ul>`:R.services&&R.services.orders?"":`<p class="note">ما فيه طلبات في هالفترة.</p>`);
   document.querySelectorAll("#repSeg button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.r===repKind)));
 }
 $("repSeg").addEventListener("click",e=>{const b=e.target.closest("button[data-r]");if(!b)return;repKind=b.dataset.r;renderRep()});
 $("repCsv").onclick=()=>{
   if(!allowed("view.finance","تصدير التقرير"))return;
-  const {r,cur:R}=repData(repKind);
+  const {r,cur:R,sv}=repData(repKind);
   const inR=s=>String(s||"")>=r.from&&String(s||"")<=r.to;
-  const rows=[["الفترة",r.from+" → "+r.to],["المبيعات",R.revenue.toFixed(2)],["تكلفة الطلبات",R.cost.toFixed(2)],["المصاريف",R.expenses.toFixed(2)],["صافي الربح",R.netProfit.toFixed(2)],["غير محصّل",R.receivable.toFixed(2)],[],
+  const rows=[["الفترة",r.from+" → "+r.to],["المبيعات",R.revenue.toFixed(2)],["تكلفة الطلبات",R.cost.toFixed(2)],["المصاريف",R.expenses.toFixed(2)],["صافي الربح",R.netProfit.toFixed(2)],["غير محصّل",R.receivable.toFixed(2)],
+    ["مبيعات الطباعة",R.print.revenue.toFixed(2)],["ربح الطباعة",R.print.grossProfit.toFixed(2)],["مبيعات الخدمات",R.services.revenue.toFixed(2)],["تكلفة الخدمات",R.services.cost.toFixed(2)],["ربح الخدمات",R.services.grossProfit.toFixed(2)],[],
     ["التاريخ","الطلب","الحالة","السعر","التكلفة","الربح","المدفوع"]]
-    .concat(jobs.filter(j=>inR(j.date)).map(j=>[j.date,j.name,STATUS[j.st],j.R.total.toFixed(2),j.R.totalCost.toFixed(2),(j.R.total-j.R.totalCost).toFixed(2),num(j.paid).toFixed(2)]));
+    .concat(jobs.filter(j=>inR(j.date)).map(j=>[j.date,j.name,STATUS[j.st],j.R.total.toFixed(2),j.R.totalCost.toFixed(2),(j.R.total-j.R.totalCost).toFixed(2),num(j.paid).toFixed(2)]))
+    .concat([[],["التاريخ","طلب خدمة","النوع","السعر","التكلفة","الربح","المدفوع"]])
+    .concat(sv.filter(x=>inR(x.date)).map(x=>[x.date,x.name,SVC_TYPES[x.type]||x.type||"",x.total.toFixed(2),x.cost.toFixed(2),(x.total-x.cost).toFixed(2),x.paid.toFixed(2)]));
   deliver(`incira-report-${repKind}-${today()}.csv`,"text/csv",PRO.toCSV(rows));
 };
 

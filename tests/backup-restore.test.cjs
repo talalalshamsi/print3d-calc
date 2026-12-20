@@ -86,3 +86,34 @@ test("missing spool identifier identifies the offending row and does not mutate 
 test("quota error after confirmation closes preview and preserves old data without false success",async()=>{const x=setup();const a=snap(x),b=stored(x),orig=x.storage.setItem.bind(x.storage);let once=true;x.storage.setItem=(k,v)=>{if(k==="spl"&&once){once=false;const e=new Error("private-storage-key");e.name="QuotaExceededError";throw e}orig(k,v)};await choose(x,fixture());x.buttons.apply.onclick();assert.equal(snap(x),a);assert.equal(stored(x),b);assert.equal(x.sandbox.storageBlocked,false);assert.equal(x.events.at(-2)[0],"close");assert.match(x.events.at(-1)[1],/مساحة التخزين ممتلئة/);assert.doesNotMatch(x.events.at(-1)[1],/private-storage-key|تم الاستيراد/)});
 test("unrecoverable rollback uses rescue overlay without promising old data is intact",async()=>{const x=setup();const old=x.storage.getItem("set"),orig=x.storage.setItem.bind(x.storage);x.storage.setItem=(k,v)=>{if(k==="spl"||k==="set"&&v===old)throw Error("persistent write fault");orig(k,v)};await choose(x,fixture());x.buttons.apply.onclick();assert.equal(x.sandbox.storageBlocked,true);assert.ok(x.events.some(e=>e[0]==="blocked"));assert.equal(x.events.at(-1)[0],"close");assert.equal(x.events.some(e=>e[0]==="toast"),false)});
 test("generic recoverable error has localized safe feedback",async()=>{const x=setup();const a=snap(x),b=stored(x);x.storage.failKey="spl";await choose(x,fixture());x.buttons.apply.onclick();assert.equal(snap(x),a);assert.equal(stored(x),b);assert.match(x.events.at(-1)[1],/تعذرت استعادة النسخة/);assert.doesNotMatch(x.events.at(-1)[1],/simulated quota failure|تم الاستيراد/)});
+
+test("backup round-trip preserves service invoices, receipts and the linked service order",async()=>{
+  const x=setup();
+  x.sandbox.isRecord=v=>v!==null&&typeof v==="object"&&!Array.isArray(v); // app-level helper the harness slice does not carry
+  const svc={id:"svc1",user:"u1",type:"event",name:"عميل خدمة",phone:"050",due:"2026-12-30",price:200,paid:150,cost:80,status:"confirmed",confirmedAt:1,fields:[{label:"نوع المناسبة",value:"زفاف"}]};
+  const d=fixture();
+  d.pro={users:[],cur:"u1",tasks:[],serviceDrafts:[svc]};
+  d.invs=[
+    {id:"d1",kind:"inv",svc:"svc1",svcType:"event",no:"INV-0001",t:"2026-01-01",ts:3,name:"عميل خدمة",phone:"050",lines:[{d:"تنسيق مناسبات",m:"",q:1,amt:200}],adj:[],total:200,vatPct:0,vat:0,sub:200,paid:150,cur:"AED"},
+    {id:"d2",kind:"rcp",svc:"svc1",svcType:"event",no:"RCP-0001",t:"2026-01-01",ts:2,name:"عميل خدمة",phone:"050",amt:150,method:"كاش",for:"دفعة",total:200,paid:150,cur:"AED"},
+  ];
+  const s=x.sandbox.inspect(d);
+  assert.ok(s.merges.includes("الفواتير والسندات (2)"));
+  await choose(x,d);x.buttons.apply.onclick();
+  assert.equal(x.sandbox.invs.length,2);
+  assert.equal(x.sandbox.invs.find(v=>v.id==="d1").svc,"svc1");
+  assert.equal(x.sandbox.pro.serviceDrafts.length,1);
+  assert.equal(x.sandbox.pro.serviceDrafts[0].paid,150);
+  // re-importing the same backup must not duplicate documents or the order
+  x.sandbox.apply(d);
+  assert.equal(x.sandbox.invs.length,2);
+  assert.equal(x.sandbox.pro.serviceDrafts.length,1);
+});
+test("backup with an invalid service draft is rejected before any change",async()=>{
+  const x=setup();const a=snap(x),b=stored(x);
+  const d=fixture();
+  d.pro={users:[],cur:"u1",tasks:[],serviceDrafts:[{id:"bad",user:"u1",type:"event",name:"x",price:100,paid:150,cost:0,fields:[]}]};
+  await choose(x,d);
+  assert.equal(x.events[0][0],"toast");
+  assert.equal(snap(x),a);assert.equal(stored(x),b);
+});
