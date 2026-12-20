@@ -778,14 +778,14 @@ function openWebRequestImport(){
 const WEB_SYNC_API_DEFAULT="https://incira-orders-api.almazaji-ad.workers.dev";
 const WEB_SYNC_KEY="p3dcalc_websync_v1";
 const WEB_ROW_KEYS=["id","name","phone","service","occasion","delivery","emirate","quantity","details"];
-let webSyncToken="";
-function setWebSyncToken(t){webSyncToken=String(t||"").trim()}
-function clearWebSyncToken(){webSyncToken=""}
-function webSyncHasToken(){return !!webSyncToken}
+let webSyncToken="",webSyncOwner=null;
+function setWebSyncToken(t){webSyncToken=String(t||"").trim();webSyncOwner=pro.cur}
+function clearWebSyncToken(){webSyncToken="";webSyncOwner=null}
+function webSyncHasToken(){return !!webSyncToken&&webSyncOwner===pro.cur}
 function webSyncConfig(){
   const empty={api:"",refs:[],lastSyncAt:0,lastOkAt:0};
   try{
-    const raw=localStorage.getItem(WEB_SYNC_KEY);
+    const raw=localStorage.getItem(WEB_SYNC_KEY+":"+encodeURIComponent(pro.cur));
     if(!raw)return empty;
     const c=JSON.parse(raw);
     if(!c||typeof c!=="object"||Array.isArray(c))return empty;
@@ -795,15 +795,18 @@ function webSyncConfig(){
   }catch(e){return empty}
 }
 function saveWebSyncConfig(cfg){
-  try{localStorage.setItem(WEB_SYNC_KEY,JSON.stringify({api:cfg.api||"",refs:[...new Set(cfg.refs||[])],lastSyncAt:cfg.lastSyncAt||0,lastOkAt:cfg.lastOkAt||0}))}catch(e){/* the config is a resume aid; the drafts' own webIds still dedupe */}
+  try{localStorage.setItem(WEB_SYNC_KEY+":"+encodeURIComponent(pro.cur),JSON.stringify({api:cfg.api||"",refs:[...new Set(cfg.refs||[])],lastSyncAt:cfg.lastSyncAt||0,lastOkAt:cfg.lastOkAt||0}))}catch(e){/* the config is a resume aid; the drafts' own webIds still dedupe */}
 }
 function webSyncApiBase(){
-  const api=webSyncConfig().api;
-  return /^https:\/\/[^\s]+$/.test(api)?api.replace(/\/+$/,""):WEB_SYNC_API_DEFAULT;
+  return WEB_SYNC_API_DEFAULT;
 }
-function canSyncWebOrders(){return !storageBlocked&&!roleBlocksView("calc")}
+function canSyncWebOrders(){return !storageBlocked&&!roleBlocksView("calc")&&curRole()==="owner"}
 async function webSyncFetchInbox(fetchImpl,base,token){
-  const r=await fetchImpl(base+"/admin/inbox",{method:"GET",headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit"});
+  if(base!==WEB_SYNC_API_DEFAULT)throw new Error("connection");
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),12000);
+  try{
+  const r=await fetchImpl(base+"/admin/inbox",{method:"GET",headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
   if(r.status===401||r.status===403){
     let code="";
     try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
@@ -813,18 +816,19 @@ async function webSyncFetchInbox(fetchImpl,base,token){
   const j=await r.json();
   if(!j||j.ok!==true||!Array.isArray(j.requests))throw new Error("connection");
   return j.requests;
+  }finally{clearTimeout(timer)}
 }
 async function syncWebOrders(fetchImpl){
   if(!canSyncWebOrders())return {ok:false,reason:"permission"};
-  const owner=pro.cur,cfg=webSyncConfig();
-  if(!webSyncToken)return {ok:false,reason:"unconfigured"};
+  const owner=pro.cur,cfg=webSyncConfig(),token=webSyncToken;
+  if(!webSyncHasToken())return {ok:false,reason:"unconfigured"};
   let rows;
-  try{rows=await webSyncFetchInbox(fetchImpl,webSyncApiBase(),webSyncToken)}catch(e){
+  try{rows=await webSyncFetchInbox(fetchImpl,webSyncApiBase(),token)}catch(e){
     const reason=e&&e.message==="expired"?"expired":e&&e.message==="unauthorized"?"unauthorized":"connection";
-    if(reason!=="connection")clearWebSyncToken();
+    if(reason!=="connection"&&webSyncOwner===owner&&webSyncToken===token)clearWebSyncToken();
     return {ok:false,reason};
   }
-  if(pro.cur!==owner||!canSyncWebOrders())return {ok:false,reason:"permission"};
+  if(pro.cur!==owner||!canSyncWebOrders()||!webSyncHasToken()||webSyncToken!==token)return {ok:false,reason:"permission"};
   const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
   const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.webId).filter(Boolean),...cfg.refs]);
   const added=[];let invalid=0;
@@ -845,22 +849,19 @@ async function syncWebOrders(fetchImpl){
   return {ok:true,added:added.length,skipped:rows.length-added.length-invalid,invalid,total:rows.length};
 }
 function openWebSync(){
-  if(storageBlocked||roleBlocksView("calc"))return;
+  if(!canSyncWebOrders())return;
   const owner=pro.cur,cfg=webSyncConfig();
-  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><p class="note">المفتاح يبقى في ذاكرة هذه الجلسة فقط ولا يُحفظ على الجهاز إطلاقًا — يُطلب من جديد عند كل فتح للتطبيق، ولا يظهر في أي سجل أو نسخة احتياطية.</p><label>رابط خدمة الطلبات<input type="text" data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
+  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><p class="note">المفتاح يبقى في ذاكرة هذه الجلسة فقط ولا يُحفظ على الجهاز إطلاقًا — يُطلب من جديد عند كل فتح للتطبيق، ولا يظهر في أي سجل أو نسخة احتياطية.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
     body.querySelector("[data-sync-manual]").onclick=()=>openWebRequestImport();
     const clear=body.querySelector("[data-sync-clear]");
     if(clear)clear.onclick=()=>{clearWebSyncToken();closeSheet();toast("نُسي المفتاح — سيُطلب عند المزامنة التالية")};
     const btn=body.querySelector("[data-sync-now]");
     btn.onclick=async()=>{
-      if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner)return;
+      if(!canSyncWebOrders()||pro.cur!==owner)return;
       const typed=body.querySelector("[data-sync-token]").value.trim();
       if(typed)setWebSyncToken(typed);
       if(!webSyncHasToken()){toast("أدخل مفتاح القراءة أولًا");return}
-      const api=body.querySelector("[data-sync-api]").value.trim();
-      const c=webSyncConfig();
-      if(api&&!/^https:\/\/[^\s]+$/.test(api)){toast("رابط الخدمة يجب أن يبدأ بـ https");return}
-      if(api.replace(/\/+$/,"")!==webSyncApiBase()){c.api=api.replace(/\/+$/,"");saveWebSyncConfig(c)}
+      body.querySelector("[data-sync-token]").value="";
       btn.disabled=true;
       let res;
       try{res=await syncWebOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
