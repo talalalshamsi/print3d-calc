@@ -2354,14 +2354,14 @@ function backupInventoryConflict(d){
   const replacesAcc=Array.isArray(d.pro?.acc);
   const conflict={name:"مخزون طلبات الخدمات"};
   const fulfilled=x=>!!x?.fulfilledAt;
-  const footprint=x=>JSON.stringify([x.user,x.fulfilledAt,x.stockCost,x.stockUsage]);
+  const serviceFootprint=x=>JSON.stringify([x.user,x.fulfilledAt,x.stockCost,x.stockUsage]);
   for(const saved of savedServices){
     const current=localById.get(saved.id);
-    if(current&&(fulfilled(saved)||fulfilled(current))&&footprint(saved)!==footprint(current))return conflict;
+    if(current&&(fulfilled(saved)||fulfilled(current))&&serviceFootprint(saved)!==serviceFootprint(current))return conflict;
     if(fulfilled(saved)&&!current&&!replacesAcc)return conflict;
   }
   if(replacesAcc&&localServices.some(fulfilled)){
-    if(localServices.some(x=>fulfilled(x)&&(!savedById.has(x.id)||footprint(savedById.get(x.id))!==footprint(x))))return conflict;
+    if(localServices.some(x=>fulfilled(x)&&(!savedById.has(x.id)||serviceFootprint(savedById.get(x.id))!==serviceFootprint(x))))return conflict;
     const signature=items=>JSON.stringify(items.map(a=>[String(a.id),num(a.qty),num(a.price),String(a.unit||"حبة")]).sort((a,b)=>a[0].localeCompare(b[0])));
     if(!Array.isArray(pro.acc)||signature(d.pro.acc)!==signature(pro.acc))return conflict;
   }
