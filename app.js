@@ -1869,6 +1869,7 @@ function fillSettings(){
   renderLogo();renderMats();renderPrinters();renderProds();renderFailHint();renderLastBk();renderOL();
 }
 for(const k of IN_IDS)$(k).addEventListener("input",()=>{
+  if(k==="cur"&&$(k).value!==S.cur&&(jobs.length||invs.length||exps.length||(pro.serviceDrafts||[]).length)){ $(k).value=S.cur;toast("لا يمكن تغيير العملة مع وجود سجلات مالية.");return; }
   S[k]=$(k).value;writeLS(K.set,S);
   if(k==="cur"){renderMats();refreshAll()}
   if(k==="shopName")$("shopSub").textContent=S.shopName||"طباعة ثلاثية الأبعاد";
@@ -2177,6 +2178,8 @@ function shiftLinkedPaid(d,delta){
    time. Both are no-ops (returning false) when the document is already in
    the target state. */
 function voidDocument(d){
+  if(storageBlocked||curRole()!=="owner"||!d)return false;
+  d=invs.find(x=>x.id===d.id);
   if(!d||d.void)return false;
   const before=clone({invs,audit,jobs,pro,draft});
   try{
@@ -2193,7 +2196,17 @@ function voidDocument(d){
   return true;
 }
 function unvoidDocument(d){
+  if(storageBlocked||curRole()!=="owner"||!d)return false;
+  d=invs.find(x=>x.id===d.id);
   if(!d||!d.void)return false;
+  if(d.kind==="rcp"){
+    const rec=d.job?jobs.find(x=>x.id===d.job):svcById(d.svc);
+    if(!rec)return false;
+    const total=d.job?num(rec.R.total):num(rec.price);
+    const active=d.job?rcpSum(rec):svcRcpSum(rec);
+    const back=d.paidDelta!=null?num(d.paidDelta):rcpApplied(d);
+    if(active+num(d.amt)>total+0.005||num(rec.paid)+back>total+0.005||num(rec.paid)+back+0.005<active+num(d.amt))return false;
+  }
   const before=clone({invs,audit,jobs,pro,draft});
   try{
     d.void=false;
@@ -2371,7 +2384,7 @@ function onDocClick(e,after){
     // Persistent undo (V8.5.3): a voided document can be restored from its
     // ledger row at any time — the exact inverse of the void, not only
     // while the toast is still on screen.
-    if(!unvoidDocument(d))return;
+    if(!unvoidDocument(d)){toast("تعذر استعادة المستند: تحقق من الصلاحية والمدفوع والسندات الحالية.");return;}
     after();renderInvs();renderJobs();
     toast(`رجعت \u2066${d.no}\u2069 سارية ✓`)}
 }
@@ -2627,7 +2640,7 @@ const CUR_ALIASES={"AED":"AED","درهم":"AED","د.إ":"AED","دإ":"AED","DIRH
 "EUR":"EUR","يورو":"EUR","€":"EUR","GBP":"GBP","£":"GBP","جنيه إسترليني":"GBP"};
 function curKey(c){const t=String(c||"").trim().replace(/\s+/g," ");return CUR_ALIASES[t]||CUR_ALIASES[t.toUpperCase()]||t.toUpperCase()}
 function convBackupDoc(x,fx,cur){
-  const c=clone(x), m=v=>v==null?v:+((num(v)*fx).toFixed(2));
+  const c=clone(x), m=v=>v==null?v:+((Number(v)*fx).toFixed(2));
   for(const k of ["amt","total","paid","sub","vat","applied","paidDelta"])if(c[k]!=null)c[k]=m(c[k]);
   if(Array.isArray(c.lines))for(const l of c.lines)if(l&&l.amt!=null)l.amt=m(l.amt);
   if(Array.isArray(c.adj))for(const a of c.adj)if(a&&a.amt!=null)a.amt=m(a.amt);
@@ -2709,7 +2722,7 @@ function applyImportedBackup(d,fxRate){
     }
     if(Array.isArray(d.audit)){const have=new Set(audit.map(a=>a.id));for(const a of d.audit)if(a&&a.id&&!have.has(a.id)&&typeof a.text==="string"){audit.push({id:String(a.id),t:num(a.t),by:String(a.by||"").slice(0,40),role:String(a.role||""),text:a.text.slice(0,300)});have.add(a.id)}audit.sort((a,b)=>num(b.t)-num(a.t));if(audit.length>1000)audit.length=1000}
     let added=0;
-    if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);if(fxNeeded){const m=v=>v==null?v:+((num(v)*fx).toFixed(2));j.R.total=m(j.R.total);j.R.totalCost=m(j.R.totalCost);if(Array.isArray(j.R.adj))j.R.adj=j.R.adj.map(a=>Array.isArray(a)?[a[0],m(a[1])]:a);if(Array.isArray(j.R.bd))j.R.bd=j.R.bd.map(p=>Array.isArray(p)?[p[0],+((num(p[1])*fx).toFixed(3))]:p);if(j.paid!=null)j.paid=m(j.paid);if(j.d&&j.d.paid){const pv=parseFloat(j.d.paid);if(isFinite(pv))j.d.paid=String(+(pv*fx).toFixed(2))}}jobs.push(j);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
+    if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);if(fxNeeded){const m=v=>v==null?v:+((Number(v)*fx).toFixed(2));j.R.total=m(j.R.total);j.R.totalCost=m(j.R.totalCost);if(Array.isArray(j.R.adj))j.R.adj=j.R.adj.map(a=>Array.isArray(a)?[a[0],m(a[1])]:a);if(Array.isArray(j.R.bd))j.R.bd=j.R.bd.map(p=>Array.isArray(p)?[p[0],+((num(p[1])*fx).toFixed(3))]:p);if(j.paid!=null)j.paid=m(j.paid);if(j.d&&j.d.paid){const pv=parseFloat(j.d.paid);if(isFinite(pv))j.d.paid=String(+(pv*fx).toFixed(2))}}jobs.push(j);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
     // Adopted cancellations back their payment out (V8.5.3): a receipt the
     // backup voided no longer counts, so the linked order's paid drops by
     // exactly what that receipt applied — clamped to [0, total] — and the
@@ -2743,8 +2756,10 @@ function applyImportedBackup(d,fxRate){
     // the order total), for print jobs and service orders alike. Re-importing
     // the same backup changes nothing (ids already merged, sums unchanged).
     const rcpTotal=(key,id)=>invs.reduce((s,x)=>s+(x&&x.kind==="rcp"&&!x.void&&x[key]===id?num(x.amt):0),0);
+    for(const j of jobs)if(j&&j.R&&(rcpTotal("job",j.id)>num(j.R.total)+0.005||num(j.paid)>num(j.R.total)+0.005))throw new Error("تعارض سندات القبض مع إجمالي الطلب");
+    for(const r of (pro.serviceDrafts||[]))if(r&&(rcpTotal("svc",r.id)>num(r.price)+0.005||num(r.paid)>num(r.price)+0.005))throw new Error("تعارض سندات القبض مع إجمالي الخدمة");
     let reconciled=0;
-    for(const j of jobs){if(!j||!j.R)continue;const want=+Math.min(Math.max(num(j.paid),rcpTotal("job",j.id)),num(j.R.total)).toFixed(2);if(Math.abs(want-num(j.paid))>0.005){j.paid=want;reconciled++}}
+    for(const j of jobs){if(!j||!j.R)continue;const want=+Math.min(Math.max(num(j.paid),rcpTotal("job",j.id)),num(j.R.total)).toFixed(2);if(Math.abs(want-num(j.paid))>0.005){j.paid=want;if(j.d)j.d.paid=String(want||"");if(draft.editId===j.id)draft.paid=String(want||"");reconciled++}}
     for(const r of (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[])){if(!r)continue;const want=+Math.min(Math.max(num(r.paid),rcpTotal("svc",r.id)),num(r.price)).toFixed(2);if(Math.abs(want-num(r.paid))>0.005){r.paid=want;reconciled++}}
     lastImportReconciled=reconciled;
     spools.forEach(s=>{if(s.empty==null)s.empty=num(S.emptyG,250)});
