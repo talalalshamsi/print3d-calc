@@ -77,8 +77,14 @@ test("a pre-existing local over-total record never blocks an unrelated import (V
   job(c).paid = 250; // local drift the backup does not touch (e.g. total reduced after full payment)
   c.apply(fixture([rcp("r1", { svc: "s1", amt: 30, total: 100 })]));
   assert.equal(svc(c).paid, 30);
-  // reconciliation still enforces the invariant paid <= total on the local record
-  assert.equal(job(c).paid, 200);
+  // Adopted rule (ChatGPT @72a0fa20, owner-approved): an import never rewrites
+  // payments of records the backup does not carry — reconciliation is scoped
+  // to touched records, so this untouched local record is left exactly as it
+  // was. (Supersedes the V8.5.4 assertion that reconciliation capped it to
+  // its total; cf. "unrelated local payment remains untouched" in
+  // v85-import-fx-conflicts.test.cjs and "a higher locally recorded paid is
+  // never lowered by a restore" below.)
+  assert.equal(job(c).paid, 250);
 });
 
 test("voided receipts in a backup never raise paid", () => {
