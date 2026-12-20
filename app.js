@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.5.4";
+const APP_VERSION="8.5.5";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -486,6 +486,10 @@ $("parts").addEventListener("input",e=>{
   if(ek)p.est[ek]=e.target.value;
   partInfo(box,p);saveDraft();recalc();
 });
+$("parts").addEventListener("input",()=>{ // v8.5.5: clear the persistent save error once a weight or a time exists
+  const e=$("jobErr");if(!e||e.hidden)return;
+  const R=quoteState().R;if(R.w>0||R.h>0)clearJobErr();
+});
 $("parts").addEventListener("change",e=>{if(e.target.dataset.k==="spool"){const [,p]=partOf(e.target);if(p){p.spool=e.target.value;saveDraft()}}});
 $("parts").addEventListener("click",e=>{
   const b=e.target.closest("button[data-act]");if(!b)return;
@@ -538,40 +542,86 @@ $("customOn").addEventListener("change",()=>{draft.custom=$("customOn").checked;
 $("rushOn").addEventListener("change",()=>{draft.noRush=!$("rushOn").checked;saveDraft();recalc()});
 $("mChips").addEventListener("click",e=>{const b=e.target.closest("button[data-m]");if(!b)return;$("margin").value=b.dataset.m;draft.margin=b.dataset.m;saveDraft();recalc()});
 $("payChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const t=quoteState().R.total,v=+b.dataset.p;draft.paid=v?String(+(t*v/100).toFixed(2)):"";$("paid").value=draft.paid;saveDraft();recalc()});
-function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
+function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();clearJobErr();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
 const SERVICE_FIELDS={event:["نوع المناسبة","الموقع","عدد الضيوف","الثيم"],invite:["نوع الدعوة","المناسبة","الأسماء","التاريخ"],gift:["نوع الهدية","الكمية","التغليف"],design:["نوع التصميم","المقاسات","المتطلبات"],other:["وصف الخدمة"]};
+/* ============ persistent in-form validation errors (v8.5.5) ============ */
+/* A rejected save used to be signalled by the toast alone (~2.4 s, easy to
+   miss, no hint which field). These helpers keep a specific message inside
+   the form until the input is corrected, and highlight the field(s). */
+function showFormErr(body,p){
+  const e=body.querySelector("[data-form-err]");if(!e)return;
+  for(const f of body.querySelectorAll(".field-err"))f.classList.remove("field-err");
+  e.textContent=p.msg;e.hidden=false;
+  for(const f of p.fields)if(f)f.classList.add("field-err");
+  const first=p.fields.find(f=>f);if(first&&first.scrollIntoView)first.scrollIntoView({block:"nearest"});
+}
+function clearFormErr(body){
+  const e=body.querySelector("[data-form-err]");if(e){e.hidden=true;e.textContent=""}
+  for(const f of body.querySelectorAll(".field-err"))f.classList.remove("field-err");
+}
 function openServiceDraft(type,label){
   if(storageBlocked||roleBlocksView("calc")||!Object.hasOwn(SERVICE_FIELDS,type))return;
   const fields=SERVICE_FIELDS[type];
-  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'" maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><label>تكلفة الخدمة المباشرة (دون المخزون)<input data-cost type="number" min="0" step="0.01"></label><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
+  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'" maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><label>تكلفة الخدمة المباشرة (دون المخزون)<input data-cost type="number" min="0" step="0.01"></label><p class="form-err" data-form-err role="alert" hidden></p><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
     const v=k=>body.querySelector('[data-'+k+']').value.trim();
+    const el=k=>body.querySelector('[data-'+k+']');
+    // Same rejection set as before, but each case names itself and its field(s).
+    const problem=()=>{
+      const name=v("name"),price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
+      if(!name)return{msg:"اسم العميل مطلوب — اكتب اسم العميل قبل الحفظ",fields:[el("name")]};
+      if(!Number.isFinite(price)||price<0)return{msg:"السعر غير صالح — اكتب سعرًا صحيحًا (صفر أو أكثر)",fields:[el("price")]};
+      if(!Number.isFinite(paid)||paid<0)return{msg:"العربون غير صالح — اكتب مبلغًا صحيحًا (صفر أو أكثر)",fields:[el("paid")]};
+      if(paid>price)return price<=0?{msg:"العربون أكبر من السعر — اكتب السعر أولًا؛ العربون لا يتجاوز السعر",fields:[el("price"),el("paid")]}:{msg:"العربون أكبر من السعر — خفّض العربون أو ارفع السعر",fields:[el("paid"),el("price")]};
+      if(!Number.isFinite(cost)||cost<0)return{msg:"التكلفة غير صالحة — اكتب تكلفة صحيحة (صفر أو أكثر)",fields:[el("cost")]};
+      return null;
+    };
+    const onInput=()=>{if(!body.querySelector("[data-save]"))return;const e=body.querySelector("[data-form-err]");if(e&&!e.hidden){const p=problem();if(p)showFormErr(body,p);else clearFormErr(body)}};
+    body.addEventListener("input",onInput);
     body.querySelector('[data-save]').onclick=()=>{
       if(storageBlocked||roleBlocksView("calc"))return;
+      const p=problem();
+      if(p){showFormErr(body,p);toast("راجع الاسم والسعر والعربون والتكلفة");return}
       const name=v("name"),price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
-      if(!name||!Number.isFinite(price)||!Number.isFinite(paid)||price<0||paid<0||paid>price||!Number.isFinite(cost)||cost<0){toast("راجع الاسم والسعر والعربون والتكلفة");return}
       const record={id:uid(),type,name,phone:v("phone"),due:v("due"),price,paid,cost,fields:fields.map((label,i)=>({label,value:body.querySelector('[data-field="'+i+'"]').value.trim()})),created:Date.now(),user:pro.cur};
       const before=clone(pro);
       try{if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];pro.serviceDrafts.push(record);savePro()}catch(e){pro=before;return}
       closeSheet();toast("تم حفظ مسودة الخدمة");
     };
+    return ()=>body.removeEventListener("input",onInput);
   });
 }
 function openWebQuote(id){
   if(storageBlocked||roleBlocksView("calc"))return;
   const owner=pro.cur, record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
   if(!record)return;
-  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required></label><label>العربون<input data-paid type="number" min="0" step="0.01" value="0"></label><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
+  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required></label><label>العربون<input data-paid type="number" min="0" step="0.01" value="0"></label><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
+    const v=k=>body.querySelector("[data-"+k+"]").value.trim();
+    const el=k=>body.querySelector("[data-"+k+"]");
+    // Same rejection set as before, but each case names itself and its field(s).
+    const problem=()=>{
+      const price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
+      if(!v("price"))return{msg:"السعر مطلوب — اكتب السعر الإجمالي قبل الحفظ",fields:[el("price")]};
+      if(!v("cost"))return{msg:"التكلفة مطلوبة — اكتب التكلفة المباشرة قبل الحفظ",fields:[el("cost")]};
+      if(!Number.isFinite(price)||price<0)return{msg:"السعر غير صالح — اكتب سعرًا صحيحًا (صفر أو أكثر)",fields:[el("price")]};
+      if(!Number.isFinite(paid)||paid<0)return{msg:"العربون غير صالح — اكتب مبلغًا صحيحًا (صفر أو أكثر)",fields:[el("paid")]};
+      if(!Number.isFinite(cost)||cost<0)return{msg:"التكلفة غير صالحة — اكتب تكلفة صحيحة (صفر أو أكثر)",fields:[el("cost")]};
+      if(paid>price)return{msg:"العربون أكبر من السعر — خفّض العربون أو ارفع السعر",fields:[el("paid"),el("price")]};
+      return null;
+    };
+    const onInput=()=>{if(!body.querySelector("[data-save-quote]"))return;const e=body.querySelector("[data-form-err]");if(e&&!e.hidden){const p=problem();if(p)showFormErr(body,p);else clearFormErr(body)}};
+    body.addEventListener("input",onInput);
     body.querySelector("[data-save-quote]").onclick=()=>{
       if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner)return;
       const current=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
       if(!current)return;
-      const v=k=>body.querySelector("[data-"+k+"]").value.trim();
       const price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
-      if(!v("price")||!v("cost")||![price,paid,cost].every(n=>Number.isFinite(n)&&n>=0)||paid>price){toast("راجع السعر والعربون والتكلفة");return}
+      const p=problem();
+      if(p){showFormErr(body,p);toast("راجع السعر والعربون والتكلفة");return}
       const before=clone(pro);
       try{Object.assign(current,{price,paid,cost,due:v("due"),status:"quoted",quotedAt:Date.now()});savePro()}catch(e){pro=before;return}
       closeSheet();openServiceDrafts();
     };
+    return ()=>body.removeEventListener("input",onInput);
   });
 }
 function completeServiceOrder(id,owner,usage){
@@ -868,7 +918,8 @@ const restOf=j=>Math.max(0,j.R.total-num(j.paid));
 function saveJob(){
   if(storageBlocked)return;
   const q=quoteState(), {R,existing:ex,preserved}=q;
-  if(!(R.w>0)&&!(R.h>0)){toast("اكتب وزن ووقت القطعة أول");return}
+  if(!(R.w>0)&&!(R.h>0)){toast("اكتب وزن ووقت القطعة أول");showJobErr();return}
+  clearJobErr();
   if(ex&&!preserved&&hasPriceChange(ex.R,R)){
     // An in-app dialog works even when native browser dialogs are unavailable/suppressed.
     // Consent is bound to this exact order, draft and recalculated result, never transferable.
@@ -906,6 +957,18 @@ function saveJob(){
     return;
   }
   commitJob(q);
+}
+function showJobErr(){
+  const e=$("jobErr");if(!e)return;
+  e.textContent="لا يمكن حفظ الطلب بعد — اكتب وزن القطعة أو وقتها أولًا";
+  e.hidden=false;
+  const parts=$("parts");if(!parts||!parts.querySelectorAll)return;
+  for(const inp of parts.querySelectorAll('[data-k="w"],[data-k="h"]'))if(!(num(inp.value)>0)){const w=inp.closest(".in");if(w)w.classList.add("field-err")}
+}
+function clearJobErr(){
+  const e=$("jobErr");if(e){e.hidden=true;e.textContent=""}
+  const parts=$("parts");if(!parts||!parts.querySelectorAll)return;
+  for(const f of parts.querySelectorAll(".field-err"))f.classList.remove("field-err");
 }
 function commitJob(q){
   if(storageBlocked)return;

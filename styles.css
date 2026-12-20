@@ -498,3 +498,7 @@ input,select,textarea{font-size:16px}
 [data-role=orders] .fin,[data-role=production] .fin{display:none!important}
 .pthumb{width:56px;height:56px;object-fit:cover;border-radius:10px;border:1px solid var(--line);flex:none;margin-inline-end:10px}
 .plist.static li{align-items:center}
+/* ---------- v8.5.5: persistent in-form validation errors ---------- */
+.form-err{margin:10px 0;padding:10px 12px;border-radius:12px;font-weight:600;font-size:14.5px;background:color-mix(in srgb,var(--red) 13%,var(--card));color:light-dark(#a12333,#ff9aa5);border:1px solid color-mix(in srgb,var(--red) 45%,transparent)}
+input.field-err,select.field-err,textarea.field-err{outline:2px solid var(--red)!important;outline-offset:1px}
+.in.field-err{border-color:var(--red);box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 35%,transparent)}

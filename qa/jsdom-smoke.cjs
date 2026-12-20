@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.5.4","version shows v8.5.4");
+ok($("ver").textContent==="v8.5.5","version shows v8.5.5");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -109,6 +109,51 @@ nav("settings");
 const curSel=$("cur"),curWas=curSel.value;
 type(curSel,curWas==="درهم"?"ريال":"درهم");
 ok(curSel.value===curWas,"currency change blocked while financial records exist");
+// v8.5.5: a rejected service-draft save shows a persistent, specific,
+// field-highlighted error inside the form (it used to be a transient
+// toast only, with no hint which field was wrong)
+nav("home");
+await new Promise(r=>setTimeout(r,50)); // flush jsdom's native hashchange first: route() closes open sheets
+$("startNew").click();
+d.querySelector('#sheetBody [data-service="event"]').click();
+const sDrafts=()=>(pro().serviceDrafts||[]).length;
+const sBefore=sDrafts();
+const fld=k=>d.querySelector('#sheetBody [data-'+k+']');
+const setF=(k,v2)=>{const el=fld(k);el.value=v2;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
+const errEl=()=>d.querySelector("#sheetBody [data-form-err]");
+const clickSave=()=>d.querySelector("#sheetBody [data-save]").click();
+setF("price","100");clickSave();
+ok(!errEl().hidden&&/اسم العميل/.test(errEl().textContent)&&fld("name").classList.contains("field-err"),"empty name: persistent error names the case and highlights the name field");
+ok(sDrafts()===sBefore,"empty name: nothing saved");
+setF("name","عميلة اختبار");setF("paid","150");clickSave();
+ok(!errEl().hidden&&/العربون أكبر من السعر/.test(errEl().textContent)&&fld("paid").classList.contains("field-err"),"deposit > price: persistent error names the case and highlights the deposit field");
+ok(sDrafts()===sBefore,"deposit > price: nothing saved");
+setF("price","");setF("paid","50");clickSave();
+ok(!errEl().hidden&&/اكتب السعر أولًا/.test(errEl().textContent)&&fld("price").classList.contains("field-err"),"deposit with empty price: persistent error names the case and highlights the price field");
+ok(sDrafts()===sBefore,"deposit with empty price: nothing saved");
+await new Promise(r=>setTimeout(r,2700));
+ok(!errEl().hidden,"validation error still visible after the old toast window");
+setF("price","200");
+ok(errEl().hidden,"correcting the price clears the error");
+clickSave();
+ok(sDrafts()===sBefore+1,"corrected service draft saved");
+const savedSvc=pro().serviceDrafts.at(-1);
+ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===50,"saved draft carries the corrected values");
+// print-job form: the same persistent treatment for its save guard
+nav("orders");
+await new Promise(r=>setTimeout(r,50)); // flush jsdom's native hashchange (see above)
+$("custQ").value="";$("custQ").dispatchEvent(new w.Event("input"));
+d.querySelector('#custList2 [data-act="cnew"]').click();
+const part0=d.querySelector(".part");
+const jobsBefore=jobs().length;
+$("save").click();
+ok(!$("jobErr").hidden&&/وزن القطعة أو وقتها/.test($("jobErr").textContent),"print save with no weight/time: persistent error shows");
+ok(part0.querySelector('[data-k="w"]').closest(".in").classList.contains("field-err")&&part0.querySelector('[data-k="h"]').closest(".in").classList.contains("field-err"),"print save: weight and time fields highlighted");
+ok(jobs().length===jobsBefore,"print save rejected: no order saved");
+type(part0.querySelector('[data-k="w"]'),"50");
+ok($("jobErr").hidden,"entering a weight clears the print error");
+$("save").click();
+ok(jobs().length===jobsBefore+1,"print order saves after the correction");
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
 store.p3dcalc_lang_v1="en";
