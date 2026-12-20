@@ -163,3 +163,10 @@ test("a new document whose number collides with an existing one is renumbered, n
   // the merged active receipt still reconciles: paid covers both receipts
   assert.equal(job(c).paid, 110);
 });
+
+
+test("over-total merged receipts are rejected atomically",()=>{
+ const {c}=setup();const before=JSON.stringify([c.jobs,c.invs,c.pro,c.S]);
+ const d={app:"print3d-calc",v:7,invs:[{...doc(c,"r1"),id:"r2",no:"RCP-0002",amt:150,applied:150}]};
+ assert.throws(()=>c.apply(d),/تعارض سندات القبض/);assert.equal(JSON.stringify([c.jobs,c.invs,c.pro,c.S]),before);
+});
