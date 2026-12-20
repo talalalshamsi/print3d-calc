@@ -4,8 +4,8 @@
 //    built for a dedicated read-only credential, never the full admin key;
 //  - the credential lives in MEMORY ONLY for the session — never in
 //    localStorage, a backup, the shipped bundle, or any log/toast/error;
-//  - the endpoint is configurable (https only) so the future server-side
-//    read-only key plugs in without a code change.
+//  - the endpoint is pinned and a dedicated sync marker plus response scope
+//    prevent legacy admin inbox success from being accepted.
 // ALL tests run against a LOCAL MOCK implementing that contract (stubbed
 // fetch). Synthetic data and synthetic keys only: no production Worker, no
 // real credential, no real customer data is ever touched here.
@@ -64,8 +64,8 @@ function contractFetch(rows,{failJson=false}={}){
       return {ok:true,status:200,json:async()=>({ok:true})};
     }
     if(auth==='Bearer '+EXPIRED)return {ok:false,status:401,json:async()=>({ok:false,error:'expired'})};
-    if(auth!=='Bearer '+RO)return {ok:false,status:401,json:async()=>({ok:false,error:'unauthorized'})};
-    return {ok:true,status:200,json:async()=>{if(failJson)throw new SyntaxError('Unexpected end of JSON input');return {ok:true,requests:rows}}};
+    if(auth!=='Bearer '+RO||opts.headers?.['X-INCIRA-SYNC']!=='1')return {ok:false,status:401,json:async()=>({ok:false,error:'unauthorized'})};
+    return {ok:true,status:200,json:async()=>{if(failJson)throw new SyntaxError('Unexpected end of JSON input');return {ok:true,scope:'inbox:read',requests:rows,nextCursor:null}}};
   };
   impl.calls=calls;
   Object.defineProperty(impl,'writeAttempts',{get:()=>writeAttempts});
@@ -138,6 +138,7 @@ test('secure fetch wiring: HTTPS inbox GET with the session key as Bearer, no co
   assert.equal(inbox.url,API+'/admin/inbox');
   assert.equal(inbox.opts.method,'GET');
   assert.equal(inbox.opts.headers.Authorization,'Bearer '+RO);
+  assert.equal(inbox.opts.headers['X-INCIRA-SYNC'],'1');
   assert.equal(inbox.opts.credentials,'omit');
   assert.equal(inbox.opts.cache,'no-store');
 });
@@ -314,4 +315,27 @@ test('owner switch isolates credentials and sync history',async()=>{
 });
 test('redirects are forbidden and request has an abort signal',async()=>{
  const {c}=setup();c.setWebSyncToken(RO);const f=contractFetch([]);await c.syncWebOrders(f);assert.equal(f.calls[0].opts.redirect,'error');assert.ok(f.calls[0].opts.signal);
+});
+
+test('legacy admin success without scope is rejected and clears key without importing',async()=>{
+  const {c}=setup();seedRefs(c,['existing']);c.setWebSyncToken(ADMIN);
+  const before=JSON.stringify(c.pro),cfg=JSON.stringify(c.webSyncConfig());
+  const result=await c.syncWebOrders(async()=>({ok:true,status:200,json:async()=>({ok:true,requests:[row('dangerous') ]})}));
+  assert.equal(result.reason,'unauthorized');assert.equal(c.webSyncHasToken(),false);
+  assert.equal(JSON.stringify(c.pro),before);assert.equal(JSON.stringify(c.webSyncConfig()),cfg);
+});
+
+test('all cursor pages are imported atomically and reruns dedupe',async()=>{
+  const {c}=setup();seedRefs(c);c.setWebSyncToken(RO);
+  const rows=Array.from({length:200},(_,i)=>row('page1-'+i));
+  const calls=[];
+  const f=async(url,opts)=>{calls.push(url);assert.equal(opts.headers['X-INCIRA-SYNC'],'1');return {ok:true,status:200,json:async()=>({ok:true,scope:'inbox:read',requests:url.includes('?cursor=')?[row('page2')]:rows,nextCursor:url.includes('?cursor=')?null:'next_page'})}};
+  assert.equal((await c.syncWebOrders(f)).added,201);assert.deepEqual(calls,[API+'/admin/inbox',API+'/admin/inbox?cursor=next_page']);assert.equal((await c.syncWebOrders(f)).added,0);
+});
+test('failed or repeating cursor aborts the full batch without writes or watermark changes',async()=>{
+  const {c}=setup();seedRefs(c);c.setWebSyncToken(RO);const before=JSON.stringify(c.pro),cfg=JSON.stringify(c.webSyncConfig());
+  const cycle=async()=>({ok:true,status:200,json:async()=>({ok:true,scope:'inbox:read',requests:[row('not-saved')],nextCursor:'loop'})});
+  assert.equal((await c.syncWebOrders(cycle)).reason,'connection');assert.equal(JSON.stringify(c.pro),before);assert.equal(JSON.stringify(c.webSyncConfig()),cfg);
+  let n=0;const broken=async()=>{if(++n>1)throw Error('offline');return {ok:true,status:200,json:async()=>({ok:true,scope:'inbox:read',requests:[row('not-saved')],nextCursor:'second'})}};
+  assert.equal((await c.syncWebOrders(broken)).reason,'connection');assert.equal(JSON.stringify(c.pro),before);
 });

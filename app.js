@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.6.0";
+const APP_VERSION="8.6.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -745,13 +745,12 @@ function openWebRequestImport(){
      so it is built for a DEDICATED READ-ONLY credential, not the full
      admin key. (The production Worker still provisions only the admin
      token in this phase; the read-only key is provisioned server-side in
-     a later, separately approved phase. The endpoint is configurable so
-     that key/endpoint pair plugs in with no code change.)
+     a later, separately approved phase. The endpoint is pinned; the server must assert the read-only scope.)
    - CREDENTIAL HANDLING: the key is entered by the owner per session and
      held ONLY in a memory variable (webSyncToken). It is never written to
      localStorage, IndexedDB, a backup/export, the audit log, the console,
      or any error message; closing the app discards it. The only thing
-     persisted is the non-secret sync state (endpoint override + the
+     persisted is the non-secret sync state (legacy endpoint field (ignored) + the
      tombstone ref set + timestamps) under WEB_SYNC_KEY.
    - Identity/dedupe: the website reference (webId) is the identity. Two
      layers guarantee exactly one PRO record per website order: the local
@@ -806,16 +805,28 @@ async function webSyncFetchInbox(fetchImpl,base,token){
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),12000);
   try{
-  const r=await fetchImpl(base+"/admin/inbox",{method:"GET",headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
-  if(r.status===401||r.status===403){
-    let code="";
-    try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
-    throw new Error(code==="expired"?"expired":"unauthorized");
-  }
-  if(!r.ok)throw new Error("connection");
-  const j=await r.json();
-  if(!j||j.ok!==true||!Array.isArray(j.requests))throw new Error("connection");
-  return j.requests;
+    const rows=[],seenCursors=new Set();
+    let cursor=null;
+    for(let page=0;page<100;page++){
+      const url=base+"/admin/inbox"+(cursor===null?"":"?cursor="+encodeURIComponent(cursor));
+      const r=await fetchImpl(url,{method:"GET",headers:{Authorization:"Bearer "+token,"X-INCIRA-SYNC":"1"},cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
+      if(r.status===401||r.status===403){
+        let code="";
+        try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
+        throw new Error(code==="expired"?"expired":"unauthorized");
+      }
+      if(!r.ok)throw new Error("connection");
+      const j=await r.json();
+      if(!j||j.ok!==true||!Array.isArray(j.requests))throw new Error("connection");
+      if(j.scope!=="inbox:read")throw new Error("unauthorized");
+      if(j.requests.length>200)throw new Error("connection");
+      rows.push(...j.requests);
+      if(j.nextCursor===null)return rows;
+      if(typeof j.nextCursor!=="string"||!j.nextCursor||j.nextCursor.length>1024||!/^[A-Za-z0-9_-]+$/.test(j.nextCursor)||seenCursors.has(j.nextCursor)||j.requests.length===0)throw new Error("connection");
+      seenCursors.add(j.nextCursor);cursor=j.nextCursor;
+    }
+    // A partial batch is never imported as if complete.
+    throw new Error("connection");
   }finally{clearTimeout(timer)}
 }
 async function syncWebOrders(fetchImpl){
