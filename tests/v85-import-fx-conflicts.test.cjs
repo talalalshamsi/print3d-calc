@@ -185,3 +185,15 @@ test("over-total merged receipts are rejected atomically",()=>{
  const d={app:"print3d-calc",v:7,invs:[{...doc(c,"r1"),id:"r2",no:"RCP-0002",amt:150,applied:150}]};
  assert.throws(()=>c.apply(d),/تعارض سندات القبض/);assert.equal(JSON.stringify([c.jobs,c.invs,c.pro,c.S]),before);
 });
+
+test("mixed currency backup rejected even with explicit rate",()=>{
+ const {c}=setup();const before=JSON.stringify([c.S,c.jobs,c.invs,c.exps,c.pro]);
+ const d={app:"print3d-calc",v:7,S:{cur:"SAR",emptyG:250},exps:[{id:"e9",title:"expense",amt:10,cur:"USD"}]};
+ assert.throws(()=>c.apply(d,0.5),/عملات مختلطة/);
+ assert.equal(JSON.stringify([c.S,c.jobs,c.invs,c.exps,c.pro]),before);
+});
+test("unrelated local payment remains untouched on expense-only import",()=>{
+ const {c}=setup();job(c).paid=250;svc(c).paid=150;
+ c.apply({app:"print3d-calc",v:7,exps:[{id:"e9",title:"expense",amt:10,cur:"AED"}]});
+ assert.equal(job(c).paid,250);assert.equal(svc(c).paid,150);
+});
