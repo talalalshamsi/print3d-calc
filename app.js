@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.5.1";
+const APP_VERSION="8.5.2";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -118,6 +118,11 @@ function load(){
   prods=readLS(K.prod,[]); if(!Array.isArray(prods))prods=[];
   exps=readLS(K.exp,[]); if(!Array.isArray(exps))exps=[];
   invs=readLS(K.inv,[]); if(!Array.isArray(invs))invs=[];
+  // One currency everywhere (V8.5.2): documents and expenses follow the shop
+  // currency, exactly like orders do in migrateJob — so orders, invoices and
+  // reports can never drift into different currencies after a settings change.
+  exps.forEach(e=>{if(e)e.cur=S.cur});
+  invs.forEach(d=>{if(d)d.cur=S.cur});
   pro={users:[],cur:"",tasks:[],acc:[],...readLS(K.pro,{})};if(!Array.isArray(pro.users))pro.users=[];if(!Array.isArray(pro.tasks))pro.tasks=[];if(!Array.isArray(pro.acc))pro.acc=[];if(!isRecord(pro.cust))pro.cust={};if(!Array.isArray(pro.plan))pro.plan=[];
   audit=readLS(K.audit,[]);
   for(const jb of jobs){if(jb.R&&!jb.R.bd&&jb.d){const c=compute(jb.d);jb.R.bd=c.parts.map(p=>[p[0],+p[1].toFixed(3)]);jb.R.kwh=+c.kwh.toFixed(3);jb.R.pid=c.pid;jb.R.est=1}}
@@ -134,6 +139,7 @@ function load(){
 }
 function migrateJob(j){
   if(!j||!j.R)return;
+  j.R.cur=S.cur;   // one shop currency for every order (V8.5.2): the label follows the settings, amounts are never converted
   if(j.R.total==null){ // v1–v3 job: price/cost were per piece
     const R=j.R,q=R.q||1;
     j.R={total:R.price*q,totalCost:R.cost*q,w:R.w*q,h:R.h*q,q,cur:R.cur,mat:R.mat,items:[{name:"",mat:R.mat,q,w:R.w,h:R.h}]};
@@ -605,20 +611,20 @@ function openServiceOrderSummary(id){
   if(storageBlocked||roleBlocksView("calc"))return;
   const record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===pro.cur&&x.status==="confirmed");
   if(!record)return;
-  const money=n=>Number(n).toFixed(2)+" AED";
+  const money=n=>Number(n).toFixed(2)+" "+S.cur;
   const docs=svcDocs(record), sinv=activeSvcInv(record), unrec=Math.max(0,num(record.paid)-svcRcpSum(record)), srest=svcRestOf(record);
   const defAmt=unrec>0.005?unrec:srest;
-  const docsHtml='<h3>الفواتير وسندات القبض</h3>'+(docs.length?'<ul class="clist docs">'+docs.map(d=>docRow(d,false)).join("")+'</ul>':'<p class="note">ما فيه فواتير لهالطلب للحين.</p>')
-    +(sinv?"":'<button type="button" class="btn2 pri2 full" data-svc-inv>إصدار فاتورة · '+esc(money(record.price))+'</button>')
-    +(defAmt>0.005||unrec>0.005?'<p class="note">'+(unrec>0.005?'فيه <b class="num">'+esc(fmt(unrec,2))+'</b> مدفوعة بدون سند.':'الباقي على الزبون <b class="num">'+esc(fmt(srest,2))+'</b>.')+' السند يحدّث المدفوع في الطلب.</p><div class="grid"><div><label>المبلغ</label><div class="in"><input data-svc-amt type="number" inputmode="decimal" min="0" step="any" value="'+esc(+defAmt.toFixed(2))+'"><span>'+esc(S.cur)+'</span></div></div><div><label>طريقة الدفع</label><div class="in"><select data-svc-pm>'+PAYM.map(p=>'<option>'+p+'</option>').join("")+'</select></div></div></div><button type="button" class="btn2 full" data-svc-rcp>إصدار سند قبض</button>':"");
+  const docsHtml='<h3>الفواتير وسندات القبض</h3>'+(!canFin("view.invoices")?'<p class="note">عرض المستندات المالية يحتاج صلاحية «المالية» أو المالك.</p>':docs.length?'<ul class="clist docs">'+docs.map(d=>docRow(d,false)).join("")+'</ul>':'<p class="note">ما فيه فواتير لهالطلب للحين.</p>')
+    +(sinv||!canFin("issue.invoice")?"":'<button type="button" class="btn2 pri2 full" data-svc-inv>إصدار فاتورة · '+esc(money(record.price))+'</button>')
+    +((defAmt>0.005||unrec>0.005)&&canFin("pay")?'<p class="note">'+(unrec>0.005?'فيه <b class="num">'+esc(fmt(unrec,2))+'</b> مدفوعة بدون سند.':'الباقي على الزبون <b class="num">'+esc(fmt(srest,2))+'</b>.')+' السند يحدّث المدفوع في الطلب.</p><div class="grid"><div><label>المبلغ</label><div class="in"><input data-svc-amt type="number" inputmode="decimal" min="0" step="any" value="'+esc(+defAmt.toFixed(2))+'"><span>'+esc(S.cur)+'</span></div></div><div><label>طريقة الدفع</label><div class="in"><select data-svc-pm>'+PAYM.map(p=>'<option>'+p+'</option>').join("")+'</select></div></div></div><button type="button" class="btn2 full" data-svc-rcp>إصدار سند قبض</button>':"");
   sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p>مرجع الطلب: '+esc(record.webId||record.id)+'</p><p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'<button type="button" class="btn2" data-fulfill>إكمال وصرف المخزون</button>')+docsHtml+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{
     const finish=body.querySelector("[data-fulfill]");if(finish)finish.onclick=()=>openServiceFulfillment(id);
     body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()};
     const dl=body.querySelector(".docs");if(dl)dl.addEventListener("click",e=>onDocClick(e,()=>openServiceOrderSummary(id)));
     const bi=body.querySelector("[data-svc-inv]");
-    if(bi)bi.onclick=()=>{if(bi.disabled)return;bi.disabled=true;let d;try{d=issueSvcInv(record)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظت "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
+    if(bi)bi.onclick=()=>{if(!allowed("issue.invoice","إصدار فاتورة"))return;if(bi.disabled)return;bi.disabled=true;let d;try{d=issueSvcInv(record)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظت "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
     const br=body.querySelector("[data-svc-rcp]");
-    if(br)br.onclick=()=>{if(br.disabled)return;const amt=num(body.querySelector("[data-svc-amt]").value);if(!(amt>0)){toast("اكتب المبلغ");return}if(amt>num(record.price)-svcRcpSum(record)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}br.disabled=true;let d;try{d=issueSvcRcp(record,amt,body.querySelector("[data-svc-pm]").value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظ "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
+    if(br)br.onclick=()=>{if(!allowed("pay","إصدار سند قبض"))return;if(br.disabled)return;const amt=num(body.querySelector("[data-svc-amt]").value);if(!(amt>0)){toast("اكتب المبلغ");return}if(amt>num(record.price)-svcRcpSum(record)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}br.disabled=true;let d;try{d=issueSvcRcp(record,amt,body.querySelector("[data-svc-pm]").value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظ "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
   });
 }
 function openServiceDrafts(){
@@ -1222,6 +1228,12 @@ function allowed(action,what){
   if(typeof toast==="function")toast(`صلاحية «${PRO.ROLES[curRole()]}» ما تسمح: ${what||action}`);
   return false;
 }
+// Financial-document permissions (V8.5.2 audit): view = view.invoices,
+// issue invoice = issue.invoice, issue receipt = pay, cancel = void.invoice
+// (owner only, via PRO.canDo's sensitive list). Every entry point that shows
+// or acts on a financial document checks these — see docRow, onDocClick,
+// invSheet, openServiceOrderSummary, renderInvs and the CSV export.
+const canFin=action=>PRO.canDo(curRole(),action);
 function histAdd(j,text){
   const u=curUser(),e={t:Date.now(),by:u?u.name:"",text};
   if(!Array.isArray(j.hist))j.hist=[];
@@ -1272,6 +1284,7 @@ function setJobPaid(j,value){
 function jobAction(j,act){
   if(act==="next"&&NEXT[j.st])setStatus(j,NEXT[j.st][0]);
   if(act==="paid"){
+    if(!allowed("pay","تسجيل دفع الطلب"))return;
     const prev=num(j.paid),target=j.R.total;
     if(setJobPaid(j,target))toast("تمام، الطلب مدفوع بالكامل","تراجع",()=>{const live=jobs.find(x=>x.id===j.id);if(live&&live.paid===target)setJobPaid(live,prev)});
   }
@@ -2066,7 +2079,7 @@ function issueRcp(j,amt,method){
   const got=rcpSum(j)+amt;if(got>prevPaid)j.paid=+Math.min(got,j.R.total).toFixed(2);
   const paidNow=num(j.paid), tot=+j.R.total.toFixed(2);
   const kindTxt=paidNow>=tot-0.005?(amt>=tot-0.005?"سداد كامل المبلغ":"سداد الباقي"):(got-amt<0.005?"عربون":"دفعة");
-  const d={id:uid(),kind:"rcp",no:nextNo("rcp"),job:j.id,t:today(),ts:Date.now(),name:j.name,phone:j.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),cur:j.R.cur};
+  const d={id:uid(),kind:"rcp",no:nextNo("rcp"),job:j.id,t:today(),ts:Date.now(),name:j.name,phone:j.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),applied:+(paidNow-prevPaid).toFixed(2),cur:j.R.cur};
   try{
     invs.unshift(d);
     const entries=[[K.inv,invs],[K.jobs,jobs]];
@@ -2116,10 +2129,41 @@ function issueSvcRcp(r,amt,method){
   const got=svcRcpSum(r)+amt;if(got>prevPaid)r.paid=+Math.min(got,num(r.price)).toFixed(2);
   const paidNow=num(r.paid), tot=+num(r.price).toFixed(2);
   const kindTxt=paidNow>=tot-0.005?(amt>=tot-0.005?"سداد كامل المبلغ":"سداد الباقي"):(got-amt<0.005?"عربون":"دفعة");
-  const d={id:uid(),kind:"rcp",svc:r.id,svcType:r.type,no:nextNo("rcp"),t:today(),ts:Date.now(),name:r.name,phone:r.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),cur:S.cur};
+  const d={id:uid(),kind:"rcp",svc:r.id,svcType:r.type,no:nextNo("rcp"),t:today(),ts:Date.now(),name:r.name,phone:r.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),applied:+(paidNow-prevPaid).toFixed(2),cur:S.cur};
   try{invs.unshift(d);persistEntries([[K.inv,invs],[K.pro,pro]])}
   catch(e){invs=before.invs;pro=before.pro;throw e}
   return d;
+}
+/* ----- receipt void / undo accounting (V8.5.2) -----
+   A receipt drives the linked order's paid (the app says so on the receipt
+   form itself: «السند يحدّث المدفوع في الطلب»), so voiding a receipt must move
+   paid back by exactly what that receipt applied, and undoing the void must
+   restore exactly the same amount. `applied` is recorded on the receipt at
+   issuance (a receipt documenting an already-paid deposit applies 0, so
+   voiding it never erases a direct payment); receipts issued before this
+   field existed fall back to their full amount. The void handler stores the
+   delta it actually moved on the doc (paidDelta) so undo is its exact
+   inverse in both worlds. paid always stays inside [0, order total]. */
+const rcpApplied=d=>d&&d.kind==="rcp"?(d.applied!=null?num(d.applied):num(d.amt)):0;
+// Moves the linked order's paid by delta (clamped to [0, total]) and returns
+// the delta actually moved, or null when no linked record exists.
+function shiftLinkedPaid(d,delta){
+  if(!d||d.kind!=="rcp"||!delta)return null;
+  if(d.job){
+    const j=jobs.find(x=>x.id===d.job);if(!j||!j.R)return null;
+    const before=num(j.paid);
+    j.paid=+Math.min(num(j.R.total),Math.max(0,before+delta)).toFixed(2);
+    if(j.d)j.d.paid=String(num(j.paid)||"");
+    if(typeof draft!=="undefined"&&draft&&draft.editId===j.id)draft.paid=String(num(j.paid)||"");
+    return +(j.paid-before).toFixed(2);
+  }
+  if(d.svc){
+    const r=svcById(d.svc);if(!r)return null;
+    const before=num(r.paid);
+    r.paid=+Math.min(num(r.price),Math.max(0,before+delta)).toFixed(2);
+    return +(r.paid-before).toFixed(2);
+  }
+  return null;
 }
 function docText(d){
   const m=v=>fmt(v,2)+" "+d.cur, L=[`${docTitle(d)} ${d.no}`+(S.shopName?`\n${S.shopName}`:"")];
@@ -2267,11 +2311,12 @@ function docRow(d,withName){
   const amt=d.kind==="rcp"?d.amt:d.total, rest=d.kind==="inv"&&!d.void?(j?restOf(j):sr?svcRestOf(sr):d.total-d.paid):0;
   const chip=d.void?`<span class="due late">ملغاة</span>`:d.kind==="rcp"?`<span class="due ok">${esc(d.for)}</span>`:rest>0.005?`<span class="due soon">باقي <b class="num">${esc(fmt(rest,2))}</b></span>`:`<span class="due paid">مدفوعة ✓</span>`;
   return `<li data-doc="${esc(d.id)}"${d.void?' class="void"':""}><div><b><span class="num" dir="ltr">${esc(d.no)}</span> · ${esc(docTitle(d))}</b><small>${withName?esc(d.name)+" · ":""}<span class="num">${esc(d.t)}</span> · <b class="num">${esc(fmt(amt,2))}</b> ${esc(d.cur)}${d.kind==="inv"&&d.vat>0?` · ضريبة <span class="num">${esc(fmt(d.vat,2))}</span>`:""}</small><span>${chip}</span></div>
-    <button type="button" class="btn2 sm" data-act="dpdf" aria-label="PDF عاجي للمشاركة">PDF</button><button type="button" class="btn2 sm" data-act="dprint" aria-label="PDF أبيض للطباعة">طباعة</button><button type="button" class="ib" data-act="dwa" aria-label="واتساب">${ICON.wa}</button>${d.void?"":`<button type="button" class="ib del" data-act="dvoid" aria-label="إلغاء">✕</button>`}</li>`;
+    <button type="button" class="btn2 sm" data-act="dpdf" aria-label="PDF عاجي للمشاركة">PDF</button><button type="button" class="btn2 sm" data-act="dprint" aria-label="PDF أبيض للطباعة">طباعة</button><button type="button" class="ib" data-act="dwa" aria-label="واتساب">${ICON.wa}</button>${d.void||!canFin("void.invoice")?"":`<button type="button" class="ib del" data-act="dvoid" aria-label="إلغاء">✕</button>`}</li>`;
 }
 function onDocClick(e,after){
   const b=e.target.closest("button[data-act]");if(!b)return;const li=b.closest("[data-doc]");if(!li)return;
   const d=invs.find(x=>x.id===li.dataset.doc);if(!d)return;
+  if(b.dataset.act==="dpdf"||b.dataset.act==="dprint"||b.dataset.act==="dwa"){if(!allowed("view.invoices","عرض المستندات المالية"))return}
   if(b.dataset.act==="dpdf")shareDoc(d,"ivory");
   if(b.dataset.act==="dprint")shareDoc(d,"print");
   if(b.dataset.act==="dwa")docWA(d);
@@ -2279,10 +2324,18 @@ function onDocClick(e,after){
     if(!allowed("void.invoice","إلغاء فاتورة"))return;
     // Approved documents never change silently: a void is logged with who and when, and the number is never reused.
     const logDoc=t=>{d.hist=[...(Array.isArray(d.hist)?d.hist:[]),{t:Date.now(),by:(curUser()||{}).name||"",text:t}];audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${d.no}: ${t}`})};
-    const before=clone({invs,audit});
-    try{d.void=true;logDoc("إلغاء المستند");persistEntries([[K.inv,invs],[K.audit,audit]])}catch(err){({invs,audit}=before);return}
+    const before=clone({invs,audit,jobs,pro,draft});
+    try{
+      d.void=true;logDoc("إلغاء المستند");
+      const entries=[[K.inv,invs],[K.audit,audit]];
+      // Voiding a receipt cancels the payment it applied: move the linked
+      // order's paid back by the amount actually moved and remember it on
+      // the doc, so undo restores exactly that amount.
+      if(d.kind==="rcp"){const moved=shiftLinkedPaid(d,-rcpApplied(d));if(moved!=null){d.paidDelta=-moved;entries.push([K.jobs,jobs],[K.pro,pro],[K.draft,draft])}}
+      persistEntries(entries);
+    }catch(err){({invs,audit,jobs,pro,draft}=before);return}
     after();renderInvs();renderJobs();
-    toast(`انلغت \u2066${d.no}\u2069 (الرقم ما يتكرر)`,"تراجع",()=>{const live=invs.find(x=>x.id===d.id);if(!live)return;try{live.void=false;live.hist=[...(live.hist||[]),{t:Date.now(),by:(curUser()||{}).name||"",text:"تراجع عن الإلغاء"}];audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${live.no}: تراجع عن الإلغاء`});persistEntries([[K.inv,invs],[K.audit,audit]])}catch(err){return}after();renderInvs();renderJobs()})}
+    toast(`انلغت \u2066${d.no}\u2069 (الرقم ما يتكرر)`,"تراجع",()=>{const live=invs.find(x=>x.id===d.id);if(!live)return;const b2=clone({invs,audit,jobs,pro,draft});try{live.void=false;live.hist=[...(live.hist||[]),{t:Date.now(),by:(curUser()||{}).name||"",text:"تراجع عن الإلغاء"}];audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${live.no}: تراجع عن الإلغاء`});const entries=[[K.inv,invs],[K.audit,audit]];if(live.kind==="rcp"){const back=live.paidDelta!=null?num(live.paidDelta):rcpApplied(live);delete live.paidDelta;if(shiftLinkedPaid(live,back)!=null)entries.push([K.jobs,jobs],[K.pro,pro],[K.draft,draft])}persistEntries(entries)}catch(err){({invs,audit,jobs,pro,draft}=b2);return}after();renderInvs();renderJobs()})}
 }
 function invSheet(j){
   const docs=jobDocs(j), inv=activeInv(j), unrec=Math.max(0,num(j.paid)-rcpSum(j)), rest=restOf(j);
@@ -2290,22 +2343,24 @@ function invSheet(j){
   const defAmt=unrec>0.005?unrec:rest;
   const warn=vatPct()>0&&!String(S.trn||"").trim()?`<p class="note bad">الضريبة مفعّلة بس ما كتبت الرقم الضريبي. اكتبه في الإعدادات ← الفواتير والضريبة.</p>`:"";
   sheet(`فواتير: ${j.name}`,`${warn}
-    ${docs.length?`<ul class="clist docs">${docs.map(d=>docRow(d,false)).join("")}</ul>`:`<p class="note">ما فيه فواتير لهالطلب للحين.</p>`}
-    ${changed?`<p class="note bad">الطلب تغيّر بعد الفاتورة ${esc(inv.no)}. ألغها (✕) وأصدر وحدة جديدة.</p>`:""}
-    ${inv?"":`<button type="button" class="btn2 pri2 full" data-o="inv" style="margin-top:12px">إصدار فاتورة · <span class="num">${esc(fmt(j.R.total,2))}</span> ${esc(j.R.cur)}</button>`}
-    ${defAmt>0.005||unrec>0.005?`<h3>سند قبض</h3><p class="note">${unrec>0.005?`فيه <b class="num">${esc(fmt(unrec,2))}</b> مدفوعة بدون سند.`:`الباقي على الزبون <b class="num">${esc(fmt(rest,2))}</b>.`} السند يحدّث المدفوع في الطلب.</p>
+    ${!canFin("view.invoices")?`<p class="note">عرض المستندات المالية يحتاج صلاحية «المالية» أو المالك.</p>`:docs.length?`<ul class="clist docs">${docs.map(d=>docRow(d,false)).join("")}</ul>`:`<p class="note">ما فيه فواتير لهالطلب للحين.</p>`}
+    ${changed&&canFin("view.invoices")?`<p class="note bad">الطلب تغيّر بعد الفاتورة ${esc(inv.no)}. ألغها (✕) وأصدر وحدة جديدة.</p>`:""}
+    ${inv||!canFin("issue.invoice")?"":`<button type="button" class="btn2 pri2 full" data-o="inv" style="margin-top:12px">إصدار فاتورة · <span class="num">${esc(fmt(j.R.total,2))}</span> ${esc(j.R.cur)}</button>`}
+    ${(defAmt>0.005||unrec>0.005)&&canFin("pay")?`<h3>سند قبض</h3><p class="note">${unrec>0.005?`فيه <b class="num">${esc(fmt(unrec,2))}</b> مدفوعة بدون سند.`:`الباقي على الزبون <b class="num">${esc(fmt(rest,2))}</b>.`} السند يحدّث المدفوع في الطلب.</p>
     <div class="grid"><div><label>المبلغ</label><div class="in"><input name="amt" type="number" inputmode="decimal" min="0" step="any" value="${esc(+defAmt.toFixed(2))}"><span>${esc(j.R.cur)}</span></div></div>
     <div><label>طريقة الدفع</label><div class="in"><select name="pm">${PAYM.map(p=>`<option>${p}</option>`).join("")}</select></div></div></div>
     <button type="button" class="btn2 full" data-o="rcp" style="margin-top:10px">إصدار سند قبض</button>`:""}`,body=>{
     body.querySelector(".docs")?.addEventListener("click",e=>onDocClick(e,()=>invSheet(j)));
     const bi=body.querySelector('[data-o="inv"]');
     if(bi)bi.onclick=()=>{
+      if(!allowed("issue.invoice","إصدار فاتورة"))return;
       if(bi.disabled)return;bi.disabled=true;
       let d;try{d=issueInv(j)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}
       invSheet(j);renderInvs();renderJobs();toast(`انحفظت \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>shareDoc(d));
     };
     const br=body.querySelector('[data-o="rcp"]');
     if(br)br.onclick=()=>{
+      if(!allowed("pay","إصدار سند قبض"))return;
       if(br.disabled)return;
       const amt=num(body.querySelector('[name="amt"]').value);
       if(!(amt>0)){toast("اكتب المبلغ");return}
@@ -2320,6 +2375,12 @@ function invSheet(j){
 let iFilter="all";
 function renderInvs(){
   if(!$("invList"))return;
+  if(!canFin("view.invoices")){
+    $("invSum").textContent="";
+    $("invVat").innerHTML="";
+    $("invList").innerHTML=`<li class="note">عرض الفواتير والسندات يحتاج صلاحية «المالية» أو المالك.</li>`;
+    return;
+  }
   const ym=today().slice(0,7), mo=+ym.slice(5,7), qs=Math.floor((mo-1)/3)*3+1;
   const qKey=t=>{const y=t.slice(0,4),m=+t.slice(5,7);return y===ym.slice(0,4)&&m>=qs&&m<qs+3};
   const act=invs.filter(d=>d.kind==="inv"&&!d.void&&d.cur===S.cur);
@@ -2335,6 +2396,7 @@ function renderInvs(){
 $("invList").addEventListener("click",e=>onDocClick(e,()=>{}));
 $("iChips").addEventListener("click",e=>{const b=e.target.closest("button[data-i]");if(!b)return;iFilter=b.dataset.i;document.querySelectorAll("#iChips button").forEach(x=>x.setAttribute("aria-pressed",x===b));renderInvs()});
 $("invCsv").onclick=()=>{
+  if(!allowed("view.invoices","تصدير الفواتير"))return;
   if(!invs.length){toast("ما فيه فواتير للتصدير");return}
   const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
   const rows=[["الرقم","النوع","التاريخ","الزبون","الجوال","قبل الضريبة","الضريبة","الإجمالي","المبلغ المستلم","طريقة الدفع","الحالة","العملة"]]
@@ -2494,6 +2556,7 @@ function persistImportedState(){
   return persistEntries([[K.set,S],[K.mats,mats],[K.prn,printers],[K.spl,spools],[K.logo,logo],[K.draft,draft],[K.jobs,jobs],[K.log,log],[K.shop,shop],[K.prod,prods],[K.exp,exps],[K.inv,invs],[K.pro,pro],[K.audit,audit]]);
 }
 function renderImportedState(){fillSettings();fillTop();renderParts();recalc();refreshAll()}
+let lastImportReconciled=0;
 function applyImportedBackup(d){
   inspectBackup(d);
   assertBackupInventoryTimeline(d);
@@ -2526,6 +2589,22 @@ function applyImportedBackup(d){
     if(Array.isArray(d.audit)){const have=new Set(audit.map(a=>a.id));for(const a of d.audit)if(a&&a.id&&!have.has(a.id)&&typeof a.text==="string"){audit.push({id:String(a.id),t:num(a.t),by:String(a.by||"").slice(0,40),role:String(a.role||""),text:a.text.slice(0,300)});have.add(a.id)}audit.sort((a,b)=>num(b.t)-num(a.t));if(audit.length>1000)audit.length=1000}
     let added=0;
     if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);jobs.push(j);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
+    // One currency everywhere (V8.5.2): documents and expenses take the
+    // shop currency of the merged settings, exactly like orders do via
+    // migrateJob — amounts are labels' companions, never converted.
+    for(const x of invs)if(x)x.cur=S.cur;
+    for(const x of exps)if(x)x.cur=S.cur;
+    // Invoice/payment consistency after a merge (V8.5.2): documents merge by
+    // id but an order that already existed locally keeps its own paid — so a
+    // backup can bring active receipts for it that its paid does not cover.
+    // Receipts are proof of payment: raise paid to cover them (never above
+    // the order total), for print jobs and service orders alike. Re-importing
+    // the same backup changes nothing (ids already merged, sums unchanged).
+    const rcpTotal=(key,id)=>invs.reduce((s,x)=>s+(x&&x.kind==="rcp"&&!x.void&&x[key]===id?num(x.amt):0),0);
+    let reconciled=0;
+    for(const j of jobs){if(!j||!j.R)continue;const want=+Math.min(Math.max(num(j.paid),rcpTotal("job",j.id)),num(j.R.total)).toFixed(2);if(Math.abs(want-num(j.paid))>0.005){j.paid=want;reconciled++}}
+    for(const r of (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[])){if(!r)continue;const want=+Math.min(Math.max(num(r.paid),rcpTotal("svc",r.id)),num(r.price)).toFixed(2);if(Math.abs(want-num(r.paid))>0.005){r.paid=want;reconciled++}}
+    lastImportReconciled=reconciled;
     spools.forEach(s=>{if(s.empty==null)s.empty=num(S.emptyG,250)});
     if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;
     rollback=persistImportedState();
@@ -2560,7 +2639,7 @@ $("impFile").addEventListener("change",async e=>{
     const apply=body.querySelector('[data-o="apply"]');
     apply.onclick=()=>{
       apply.disabled=true;
-      try{const added=applyImportedBackup(d);closeSheet();toast(`تم الاستيراد · ${added} طلب جديد`)}
+      try{const added=applyImportedBackup(d);closeSheet();toast(`تم الاستيراد · ${added} طلب جديد${lastImportReconciled?` · صُحّحت مدفوعات ${lastImportReconciled} طلب لتطابق سنداتها`:""}`)}
       catch(err){
         closeSheet();
         // A successfully rolled-back quota failure is recoverable; do not block
@@ -2640,17 +2719,20 @@ function printResultSheet(j){
 let repKind="month";
 // Confirmed service orders normalised for the unified report: actual cost =
 // direct cost (0 while unknown) + stock cost deducted once at fulfilment.
+// costKnown carries whether the direct cost was ever recorded, so the report
+// can label profits as estimates instead of counting an unknown cost as zero.
 const svcRepRows=()=>{const ymd=ms=>{const d=new Date(ms||0);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
-  return (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(r=>r.status==="confirmed").map(r=>({date:ymd(r.confirmedAt||r.created),total:num(r.price),cost:(r.cost==null?0:num(r.cost))+num(r.stockCost),paid:num(r.paid),cur:S.cur,name:r.name,type:r.type}))};
+  return (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(r=>r.status==="confirmed").map(r=>({date:ymd(r.confirmedAt||r.created),total:num(r.price),cost:(r.cost==null?0:num(r.cost))+num(r.stockCost),costKnown:r.cost!=null,paid:num(r.paid),cur:S.cur,name:r.name,type:r.type}))};
 function repData(kind){const r=PRO.periodRange(kind,Date.now()),sv=svcRepRows();return {r,sv,cur:PRO.reportAll(jobs,sv,exps,r.from,r.to,S.cur),prev:PRO.reportAll(jobs,sv,exps,r.prevFrom,r.prevTo,S.cur)}}
 function renderRep(){
   const {cur:R,prev:P}=repData(repKind);
   const delta=(a,b)=>b>0.005?` <em class="${a>=b?"good":"bad"} num">${a>=b?"+":""}${Math.round((a-b)/b*100)}%</em>`:"";
   $("repStats").innerHTML=`<div class="acc"><small>المبيعات (${esc(S.cur)})</small><b class="num">${esc(fmt(R.revenue,0))}</b>${delta(R.revenue,P.revenue)}</div>
-    <div class="${R.netProfit<0?"late":""}"><small>صافي الربح الحقيقي</small><b class="num">${esc(fmt(R.netProfit,0))}</b>${delta(R.netProfit,P.netProfit)}</div>
+    <div class="${R.netProfit<0?"late":""}"><small>${R.costComplete?"صافي الربح الحقيقي":"صافي الربح (تقديري)"}</small><b class="num">${esc(fmt(R.netProfit,0))}</b>${delta(R.netProfit,P.netProfit)}</div>
     <div><small>تكلفة الطلبات + المصاريف</small><b class="num">${esc(fmt(R.cost+R.expenses,0))}</b></div>
     <div><small>غير محصّل</small><b class="num">${esc(fmt(R.receivable,0))}</b></div>`;
-  const bd=R.services&&(R.services.orders||R.print.orders)?`<h3 class="h3">حسب النوع</h3><ul class="legend2l"><li><span>طباعة ثلاثية الأبعاد</span><b class="num">${esc(fmt(R.print.revenue,0))}</b><em class="num">الربح ${esc(fmt(R.print.grossProfit,0))}</em></li><li><span>الخدمات</span><b class="num">${esc(fmt(R.services.revenue,0))}</b><em class="num">الربح ${esc(fmt(R.services.grossProfit,0))}</em></li></ul>`:"";
+  const estNote=R.costComplete?"":`<p class="note bad">تنبيه: ${esc(fmt(R.unknownCost,0))} طلب بدون تكلفة معروفة — أرباحه محسوبة بدون تكلفة، فالربح المعروض تقديري لين تكتمل تكاليفه.</p>`;
+  const bd=estNote+(R.services&&(R.services.orders||R.print.orders)?`<h3 class="h3">حسب النوع</h3><ul class="legend2l"><li><span>طباعة ثلاثية الأبعاد</span><b class="num">${esc(fmt(R.print.revenue,0))}</b><em class="num">الربح${R.print.costComplete?"":" (تقديري)"} ${esc(fmt(R.print.grossProfit,0))}</em></li><li><span>الخدمات</span><b class="num">${esc(fmt(R.services.revenue,0))}</b><em class="num">الربح${R.services.costComplete?"":" (تقديري)"} ${esc(fmt(R.services.grossProfit,0))}</em></li></ul>`:"");
   $("repBest").innerHTML=bd+(R.best.length?`<h3 class="h3">الأكثر ربحاً</h3><ul class="legend2l">${R.best.map(b=>`<li><span>${esc(b.name)}</span><b class="num">${esc(fmt(b.profit,0))}</b><em class="num">× ${esc(fmt(b.q,0))}</em></li>`).join("")}</ul>`:R.services&&R.services.orders?"":`<p class="note">ما فيه طلبات في هالفترة.</p>`);
   document.querySelectorAll("#repSeg button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.r===repKind)));
 }
@@ -2659,7 +2741,7 @@ $("repCsv").onclick=()=>{
   if(!allowed("view.finance","تصدير التقرير"))return;
   const {r,cur:R,sv}=repData(repKind);
   const inR=s=>String(s||"")>=r.from&&String(s||"")<=r.to;
-  const rows=[["الفترة",r.from+" → "+r.to],["المبيعات",R.revenue.toFixed(2)],["تكلفة الطلبات",R.cost.toFixed(2)],["المصاريف",R.expenses.toFixed(2)],["صافي الربح",R.netProfit.toFixed(2)],["غير محصّل",R.receivable.toFixed(2)],
+  const rows=[["الفترة",r.from+" → "+r.to],["المبيعات",R.revenue.toFixed(2)],["تكلفة الطلبات",R.cost.toFixed(2)],["المصاريف",R.expenses.toFixed(2)],["صافي الربح",R.netProfit.toFixed(2)],["حالة التكلفة",R.costComplete?"مكتملة":"تقديرية — "+R.unknownCost+" طلب بدون تكلفة معروفة"],["غير محصّل",R.receivable.toFixed(2)],
     ["مبيعات الطباعة",R.print.revenue.toFixed(2)],["ربح الطباعة",R.print.grossProfit.toFixed(2)],["مبيعات الخدمات",R.services.revenue.toFixed(2)],["تكلفة الخدمات",R.services.cost.toFixed(2)],["ربح الخدمات",R.services.grossProfit.toFixed(2)],[],
     ["التاريخ","الطلب","الحالة","السعر","التكلفة","الربح","المدفوع"]]
     .concat(jobs.filter(j=>inR(j.date)).map(j=>[j.date,j.name,STATUS[j.st],j.R.total.toFixed(2),j.R.totalCost.toFixed(2),(j.R.total-j.R.totalCost).toFixed(2),num(j.paid).toFixed(2)]))
