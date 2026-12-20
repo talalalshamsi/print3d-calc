@@ -7,12 +7,14 @@ The existing Cloudflare Worker `incira-orders-api` was inspected read-only on 20
 - `read-only-auth.mjs`: complete least-privilege authorization and bounded keyset pagination.
 - `prepare-worker.mjs`: deterministic transformer that refuses any baseline drift and writes a complete single-module candidate without overwriting an existing output file.
 - `test-candidate.mjs`: integration checks against the complete candidate with an in-memory synthetic D1 double.
+- `test-end-to-end.mjs`: exact client and Worker linked via an actual in-memory SQLite database (Node 24); verifies 405 synthetic orders, tied timestamps, no inventory/source writes, interrupted pagination, and retries.
 
 The private deployed source and full generated candidate are NOT committed to this public repository. To reproduce the candidate, use the verified Cloudflare Worker source (only the JavaScript module, not the multipart transport wrapper), then:
 ```sh
 node worker-contract/prepare-worker.mjs /private/original-worker.mjs /private/candidate-worker.mjs
 node --check /private/candidate-worker.mjs
 node worker-contract/test-candidate.mjs /private/candidate-worker.mjs
+node worker-contract/test-end-to-end.mjs /private/candidate-worker.mjs
 node --test tests/*.test.cjs
 ```
 Expected candidate SHA-256: `3bc4455fa97a167956926373ecaa9ac0a26dfa935463f676975988f9a3b82e22`.
