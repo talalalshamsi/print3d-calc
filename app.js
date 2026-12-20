@@ -2661,6 +2661,8 @@ function applyImportedBackup(d,fxRate){
   // currency is converted at the rate the owner entered in the preview.
   // No rate -> no restore: relabelling foreign amounts as shop currency
   // (the old behaviour) would silently falsify every financial record.
+  const currencies=new Set([d.S?.cur,d.settings?.cur,...(d.invs||[]).map(x=>x?.cur),...(d.jobs||[]).map(x=>x?.R?.cur),...(d.exps||[]).map(x=>x?.cur),...(d.pro?.serviceDrafts||[]).map(x=>x?.cur)].filter(x=>typeof x==="string"&&x.trim()).map(curKey));
+  if(currencies.size>1)throw new Error("النسخة تحتوي عملات مختلطة؛ لا يمكن تحويلها بسعر واحد");
   const shopCur=S.cur, bCur=backupCurOf(d), fxNeeded=!!(bCur&&shopCur&&curKey(bCur)!==curKey(shopCur));
   const fx=fxNeeded?num(fxRate):1;
   if(fxNeeded&&!(fx>0))throw new Error(`عملة النسخة (${bCur}) مختلفة عن عملة المتجر (${shopCur}) — حدّد سعر التحويل في معاينة الاستعادة حتى تُحوَّل المبالغ بدل ترحيلها بعملة خاطئة`);
@@ -2671,11 +2673,11 @@ function applyImportedBackup(d,fxRate){
     assignBackupState(clone(before));
     if(d.v>=4){
       if(d.S)S={...SET_DEF,...d.S};
-      if(fxNeeded)S.cur=shopCur;   // amounts are converted INTO the shop currency; the shop keeps its own
+      S.cur=shopCur;   // amounts are converted INTO the shop currency; the shop keeps its own
       if(Array.isArray(d.printers)&&d.printers.length)printers=d.printers;
       if(Array.isArray(d.spools))spools=d.spools;
       if(typeof d.logo==="string"&&d.logo.startsWith("data:image/"))logo=d.logo;
-    }else if(d.settings){for(const k of Object.keys(SET_DEF))if(d.settings[k]!=null)S[k]=String(d.settings[k]);if(fxNeeded)S.cur=shopCur}
+    }else if(d.settings){for(const k of Object.keys(SET_DEF))if(d.settings[k]!=null)S[k]=String(d.settings[k]);S.cur=shopCur}
     if(Array.isArray(d.mats)&&d.mats.every(m=>m&&typeof m.n==="string"&&isFinite(+m.p)&&isFinite(+m.d)))mats=d.mats.map(m=>({n:m.n,d:+m.d,p:fxNeeded?+(+m.p*fx).toFixed(2):+m.p,...(m.min!=null?{min:+m.min}:{})}));
     if(Array.isArray(d.log))log=d.log;
     if(Array.isArray(d.shop))shop=d.shop;
@@ -2767,8 +2769,8 @@ function applyImportedBackup(d,fxRate){
     for(const j of jobs)if(j&&j.R&&touchedJobs.has(j.id)&&(rcpTotal("job",j.id)>num(j.R.total)+0.005||num(j.paid)>num(j.R.total)+0.005))throw new Error("تعارض سندات القبض مع إجمالي الطلب");
     for(const r of (pro.serviceDrafts||[]))if(r&&touchedSvcs.has(r.id)&&(rcpTotal("svc",r.id)>num(r.price)+0.005||num(r.paid)>num(r.price)+0.005))throw new Error("تعارض سندات القبض مع إجمالي الخدمة");
     let reconciled=0;
-    for(const j of jobs){if(!j||!j.R)continue;const want=+Math.min(Math.max(num(j.paid),rcpTotal("job",j.id)),num(j.R.total)).toFixed(2);if(Math.abs(want-num(j.paid))>0.005){j.paid=want;if(j.d)j.d.paid=String(want||"");if(draft.editId===j.id)draft.paid=String(want||"");reconciled++}}
-    for(const r of (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[])){if(!r)continue;const want=+Math.min(Math.max(num(r.paid),rcpTotal("svc",r.id)),num(r.price)).toFixed(2);if(Math.abs(want-num(r.paid))>0.005){r.paid=want;reconciled++}}
+    for(const j of jobs){if(!j||!j.R||!touchedJobs.has(j.id))continue;const want=+Math.min(Math.max(num(j.paid),rcpTotal("job",j.id)),num(j.R.total)).toFixed(2);if(Math.abs(want-num(j.paid))>0.005){j.paid=want;if(j.d)j.d.paid=String(want||"");if(draft.editId===j.id)draft.paid=String(want||"");reconciled++}}
+    for(const r of (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[])){if(!r||!touchedSvcs.has(r.id))continue;const want=+Math.min(Math.max(num(r.paid),rcpTotal("svc",r.id)),num(r.price)).toFixed(2);if(Math.abs(want-num(r.paid))>0.005){r.paid=want;reconciled++}}
     lastImportReconciled=reconciled;
     spools.forEach(s=>{if(s.empty==null)s.empty=num(S.emptyG,250)});
     if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;
