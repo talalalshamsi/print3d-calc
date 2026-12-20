@@ -139,3 +139,14 @@ test("storage failure during void or un-void rolls everything back and reports f
   assert.equal(c.unvoidDocument(live), false);
   assert.equal(c.invs[0].void, true); assert.equal(c.invs[0].paidDelta, 100); assert.equal(job(c).paid, 0);
 });
+
+
+test("replacement receipt blocks restoration of the cancelled receipt",()=>{
+ const c=setup();const j=job(c);const d=c.issueRcp(j,200,"cash");assert.equal(c.voidDocument(d),true);
+ c.issueRcp(j,200,"cash");const before=JSON.stringify([c.invs,c.jobs,c.audit]);assert.equal(c.unvoidDocument(d),false);assert.equal(JSON.stringify([c.invs,c.jobs,c.audit]),before);
+});
+test("role change blocks both cancellation and restoration",()=>{
+ const c=setup();const d=c.issueSvcRcp(svc(c),100,"cash");assert.equal(c.voidDocument(d),true);
+ c.curRole=()=>"orders";assert.equal(c.unvoidDocument(d),false);assert.equal(svc(c).paid,0);
+ c.curRole=()=>"owner";assert.equal(c.unvoidDocument(d),true);c.curRole=()=>"orders";assert.equal(c.voidDocument(d),false);
+});
