@@ -61,9 +61,23 @@ test("re-importing the same backup neither duplicates documents nor double-count
   assert.equal(job(c).paid, 80); assert.equal(svc(c).paid, 30); assert.equal(c.reconciled(), 0);
 });
 
-test("reconciled paid is capped at the order total", () => {
+test("over-total receipts carried by a backup are rejected atomically (ChatGPT guard supersedes the V8.5.2 silent cap)", () => {
+  // ChatGPT's conflict guard (pushed on top of V8.5.3) rejects a backup whose
+  // own receipts exceed the linked order's total, and the clone/rollback
+  // design leaves every record untouched. Sara's V8.5.2 cap-and-continue
+  // behaviour is superseded for backup-carried conflicts.
   const { c } = setup();
-  c.apply(fixture([rcp("r9", { job: "j1", amt: 250, total: 200 })]));
+  assert.throws(() => c.apply(fixture([rcp("r9", { job: "j1", amt: 250, total: 200 })])), /تعارض سندات القبض/);
+  assert.equal(c.invs.length, 0);
+  assert.equal(job(c).paid, 0);
+});
+
+test("a pre-existing local over-total record never blocks an unrelated import (V8.5.4 guard scoping)", () => {
+  const { c } = setup();
+  job(c).paid = 250; // local drift the backup does not touch (e.g. total reduced after full payment)
+  c.apply(fixture([rcp("r1", { svc: "s1", amt: 30, total: 100 })]));
+  assert.equal(svc(c).paid, 30);
+  // reconciliation still enforces the invariant paid <= total on the local record
   assert.equal(job(c).paid, 200);
 });
 
@@ -80,4 +94,46 @@ test("a higher locally recorded paid is never lowered by a restore", () => {
   c.apply(fixture([rcp("r1", { job: "j1", amt: 80, total: 200 })]));
   assert.equal(job(c).paid, 150);
   assert.equal(c.reconciled(), 0);
+});
+
+/* ---------- backup ordering + repeat imports (owner acceptance j/k/l) ---------- */
+
+test("(l) importing the same backup three times changes nothing after the first", () => {
+  const { c } = setup();
+  const d = fixture([rcp("r1", { job: "j1", amt: 80, total: 200 })]);
+  c.apply(d);
+  assert.equal(job(c).paid, 80); assert.equal(c.reconciled(), 1);
+  c.apply(JSON.parse(JSON.stringify(d)));
+  assert.equal(c.invs.length, 1); assert.equal(job(c).paid, 80); assert.equal(c.reconciled(), 0);
+  c.apply(JSON.parse(JSON.stringify(d)));
+  assert.equal(c.invs.length, 1); assert.equal(job(c).paid, 80); assert.equal(c.reconciled(), 0);
+});
+
+test("(j) an older backup never overwrites newer local data", () => {
+  const { c } = setup();
+  job(c).paid = 150; // newer local state: more paid than the old backup knows
+  c.invs.push(rcp("r1", { job: "j1", amt: 100, total: 200, applied: 0, void: true })); // locally cancelled since
+  const d = fixture([rcp("r1", { job: "j1", amt: 100, total: 200 })]); // the old backup still shows it active
+  d.jobs = [{ id: "j1", name: "نسخة قديمة", st: "confirmed", date: "2026-12-18", paid: 80, R: { total: 200, totalCost: 50, cur: "AED", items: [] } }];
+  c.apply(d);
+  assert.equal(c.invs.length, 1);
+  assert.equal(c.invs[0].void, true);   // the local cancellation is never resurrected by an older backup
+  assert.equal(job(c).paid, 150);      // newer local paid is not lowered or replaced
+  assert.equal(job(c).name, "طلب موجود"); // the local record itself stands
+});
+
+test("(k) a newer backup over older local data adds new records and adopts its cancellations", () => {
+  const { c } = setup();
+  job(c).paid = 100;
+  c.invs.push(rcp("r1", { job: "j1", amt: 100, total: 200, applied: 100 }));
+  const d = {
+    app: "print3d-calc", v: 7,
+    jobs: [{ id: "j2", name: "طلب جديد", st: "confirmed", date: "2026-12-20", paid: 0, R: { total: 300, totalCost: 60, cur: "AED", items: [] } }],
+    invs: [rcp("r1", { job: "j1", amt: 100, total: 200, applied: 100, void: true }), rcp("r2", { job: "j2", amt: 120, total: 300 })],
+  };
+  c.apply(d);
+  assert.equal(c.invs.find(x => x.id === "r1").void, true);  // cancellation adopted
+  assert.equal(job(c).paid, 0);                              // and its payment backed out exactly
+  const j2 = c.jobs.find(j => j.id === "j2");
+  assert.ok(j2); assert.equal(j2.paid, 120);                 // new order added and reconciled to its receipt
 });

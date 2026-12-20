@@ -86,6 +86,21 @@ test("with a rate, incoming amounts are converted into the shop currency — loc
   assert.equal(job(c).paid, 100); assert.equal(job(c).R.total, 200); assert.equal(doc(c, "r1").amt, 100);
 });
 
+test("FX conversion keeps signed adjustments, converts string amounts, and never writes NaN (V8.5.4)", () => {
+  const { c } = setup();
+  const d = {
+    app: "print3d-calc", v: 7, S: { cur: "SAR", emptyG: 250 },
+    jobs: [{ id: "j9", name: "طلب أجنبي", st: "confirmed", date: "2026-12-19", paid: 0, R: { total: 400, totalCost: 100, cur: "SAR", items: [], adj: [["خصم", -40]] } }],
+    invs: [{ id: "r9", kind: "rcp", no: "RCP-0009", svc: "s1", t: "2026-12-19", ts: 6, name: "زبون", phone: "", method: "كاش", amt: "40", applied: 40, total: 100, paid: 40, sub: "—", cur: "SAR", adj: [{ amt: -20 }] }],
+  };
+  c.apply(d, 0.5);
+  const j9 = c.jobs.find(j => j.id === "j9");
+  assert.equal(j9.R.adj[0][1], -20);          // signed adjustment survives conversion, halved
+  assert.equal(doc(c, "r9").amt, 20);         // string amount converts numerically
+  assert.equal(doc(c, "r9").adj[0].amt, -10); // document adjustment keeps its sign
+  assert.equal(doc(c, "r9").sub, 0);          // non-numeric input converts to 0, never NaN
+});
+
 test("«AED» and «درهم» are one currency: a label variant needs no rate and converts nothing", () => {
   const { c } = setup();
   c.S.cur = "درهم";   // the app's shipped default spelling

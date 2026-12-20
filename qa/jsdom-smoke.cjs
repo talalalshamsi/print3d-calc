@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.5.3","version shows v8.5.3");
+ok($("ver").textContent==="v8.5.4","version shows v8.5.4");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -104,6 +104,11 @@ nav("home");$("planNew").click();ok(pro().plan.length===30&&$("planList").childr
 d.querySelector('#planList [data-p="done"]').click();ok(pro().plan.filter(x=>x.done).length===1,"plan item marked posted (manually)");
 nav("stock");w.__draw.rects=0;$("a4Labels").click();await new Promise(r=>setTimeout(r,400));
 ok(w.__draw.rects>100&&w.__draw.text.length>0,"A4 label sheet draws the spool QR labels");
+// currency change is blocked while financial records exist (ChatGPT guard, acceptance b)
+nav("settings");
+const curSel=$("cur"),curWas=curSel.value;
+type(curSel,curWas==="درهم"?"ريال":"درهم");
+ok(curSel.value===curWas,"currency change blocked while financial records exist");
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
 store.p3dcalc_lang_v1="en";

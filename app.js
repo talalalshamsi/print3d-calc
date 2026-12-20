@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.5.3";
+const APP_VERSION="8.5.4";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -2640,7 +2640,7 @@ const CUR_ALIASES={"AED":"AED","درهم":"AED","د.إ":"AED","دإ":"AED","DIRH
 "EUR":"EUR","يورو":"EUR","€":"EUR","GBP":"GBP","£":"GBP","جنيه إسترليني":"GBP"};
 function curKey(c){const t=String(c||"").trim().replace(/\s+/g," ");return CUR_ALIASES[t]||CUR_ALIASES[t.toUpperCase()]||t.toUpperCase()}
 function convBackupDoc(x,fx,cur){
-  const c=clone(x), m=v=>v==null?v:+((Number(v)*fx).toFixed(2));
+  const c=clone(x), m=v=>v==null?v:+(((parseFloat(v)*fx)||0).toFixed(2));   // parseFloat keeps signed amounts (discount adjustments) and leading-number strings; non-numeric input converts to 0, never NaN (V8.5.4)
   for(const k of ["amt","total","paid","sub","vat","applied","paidDelta"])if(c[k]!=null)c[k]=m(c[k]);
   if(Array.isArray(c.lines))for(const l of c.lines)if(l&&l.amt!=null)l.amt=m(l.amt);
   if(Array.isArray(c.adj))for(const a of c.adj)if(a&&a.amt!=null)a.amt=m(a.amt);
@@ -2691,9 +2691,11 @@ function applyImportedBackup(d,fxRate){
     // whose number collides with an existing one is renumbered — numbers
     // are never reused — with the change recorded in its history.
     const adoptedVoidRcps=[]; let docConflicts=0;
+    const touchedJobs=new Set(),touchedSvcs=new Set();   // records this backup actually carries — the over-total guard below is scoped to them (V8.5.4)
     if(Array.isArray(d.invs)){const byId=new Map(invs.map(x=>[x.id,x]));for(const raw of d.invs){
       if(!(raw&&raw.id&&raw.no&&(raw.kind==="inv"||raw.kind==="rcp")))continue;
       const x=fxNeeded?convBackupDoc(raw,fx,shopCur):raw, local=byId.get(x.id);
+      if(x.job)touchedJobs.add(x.job);if(x.svc)touchedSvcs.add(x.svc);
       if(!local){
         if(invs.some(o=>o&&o.id!==x.id&&o.kind===x.kind&&o.no===x.no)){
           const nn=nextNoFor(x.kind,invs);
@@ -2716,13 +2718,13 @@ function applyImportedBackup(d,fxRate){
       if(isRecord(d.pro.cust)){for(const [k,v] of Object.entries(d.pro.cust))if(isRecord(v))pro.cust[String(k).slice(0,80)]={notes:String(v.notes||"").slice(0,300),prefs:String(v.prefs||"").slice(0,300),t:num(v.t)}}
       if(Array.isArray(d.pro.svc))pro.svc=d.pro.svc.filter(isRecord).map(PRO.cleanService);
       if(isRecord(d.pro.policy))pro.policy={deposit:String(d.pro.policy.deposit||"").slice(0,200),changes:String(d.pro.policy.changes||"").slice(0,200),delivery:String(d.pro.policy.delivery||"").slice(0,200)};
-      if(Array.isArray(d.pro.serviceDrafts)){const have=new Set((pro.serviceDrafts||[]).map(x=>x.id));if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];for(const x of d.pro.serviceDrafts)if(!have.has(x.id)){const rec=clone(x);if(fxNeeded)for(const k of ["price","paid","cost","stockCost"])if(rec[k]!=null)rec[k]=+(num(rec[k])*fx).toFixed(2);pro.serviceDrafts.push(rec);have.add(x.id)}}
+      if(Array.isArray(d.pro.serviceDrafts)){const have=new Set((pro.serviceDrafts||[]).map(x=>x.id));if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];for(const x of d.pro.serviceDrafts)if(!have.has(x.id)){const rec=clone(x);if(fxNeeded)for(const k of ["price","paid","cost","stockCost"])if(rec[k]!=null)rec[k]=+(num(rec[k])*fx).toFixed(2);pro.serviceDrafts.push(rec);have.add(x.id);touchedSvcs.add(x.id)}}
       if(Array.isArray(d.pro.acc))pro.acc=d.pro.acc.map(a=>({id:String(a.id),name:String(a.name).slice(0,60),qty:num(a.qty),unit:String(a.unit||"حبة").slice(0,12),min:num(a.min),price:fxNeeded?+(num(a.price)*fx).toFixed(2):num(a.price)}));
       if(Array.isArray(d.pro.tasks)){const have=new Set(pro.tasks.map(t=>t.id));for(const t of d.pro.tasks)if(t&&t.id&&!have.has(t.id)&&typeof t.text==="string"){pro.tasks.push({id:String(t.id),text:t.text.slice(0,160),t:num(t.t),done:!!t.done});have.add(t.id)}}
     }
     if(Array.isArray(d.audit)){const have=new Set(audit.map(a=>a.id));for(const a of d.audit)if(a&&a.id&&!have.has(a.id)&&typeof a.text==="string"){audit.push({id:String(a.id),t:num(a.t),by:String(a.by||"").slice(0,40),role:String(a.role||""),text:a.text.slice(0,300)});have.add(a.id)}audit.sort((a,b)=>num(b.t)-num(a.t));if(audit.length>1000)audit.length=1000}
     let added=0;
-    if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);if(fxNeeded){const m=v=>v==null?v:+((Number(v)*fx).toFixed(2));j.R.total=m(j.R.total);j.R.totalCost=m(j.R.totalCost);if(Array.isArray(j.R.adj))j.R.adj=j.R.adj.map(a=>Array.isArray(a)?[a[0],m(a[1])]:a);if(Array.isArray(j.R.bd))j.R.bd=j.R.bd.map(p=>Array.isArray(p)?[p[0],+((num(p[1])*fx).toFixed(3))]:p);if(j.paid!=null)j.paid=m(j.paid);if(j.d&&j.d.paid){const pv=parseFloat(j.d.paid);if(isFinite(pv))j.d.paid=String(+(pv*fx).toFixed(2))}}jobs.push(j);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
+    if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);if(fxNeeded){const m=v=>v==null?v:+(((parseFloat(v)*fx)||0).toFixed(2));j.R.total=m(j.R.total);j.R.totalCost=m(j.R.totalCost);if(Array.isArray(j.R.adj))j.R.adj=j.R.adj.map(a=>Array.isArray(a)?[a[0],m(a[1])]:a);if(Array.isArray(j.R.bd))j.R.bd=j.R.bd.map(p=>Array.isArray(p)?[p[0],+((num(p[1])*fx).toFixed(3))]:p);if(j.paid!=null)j.paid=m(j.paid);if(j.d&&j.d.paid){const pv=parseFloat(j.d.paid);if(isFinite(pv))j.d.paid=String(+(pv*fx).toFixed(2))}}jobs.push(j);touchedJobs.add(j.id);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
     // Adopted cancellations back their payment out (V8.5.3): a receipt the
     // backup voided no longer counts, so the linked order's paid drops by
     // exactly what that receipt applied — clamped to [0, total] — and the
@@ -2755,9 +2757,15 @@ function applyImportedBackup(d,fxRate){
     // Receipts are proof of payment: raise paid to cover them (never above
     // the order total), for print jobs and service orders alike. Re-importing
     // the same backup changes nothing (ids already merged, sums unchanged).
+    // Over-total guard (ChatGPT's conflict guard, scoped by Sara in V8.5.4):
+    // receipts a backup carries that exceed their order's total reject the
+    // whole restore atomically — but only for records this backup actually
+    // touches. A pre-existing local over-total state (e.g. a total reduced
+    // after full payment) never blocks an unrelated import; the
+    // reconciliation below still caps its paid at the total.
     const rcpTotal=(key,id)=>invs.reduce((s,x)=>s+(x&&x.kind==="rcp"&&!x.void&&x[key]===id?num(x.amt):0),0);
-    for(const j of jobs)if(j&&j.R&&(rcpTotal("job",j.id)>num(j.R.total)+0.005||num(j.paid)>num(j.R.total)+0.005))throw new Error("تعارض سندات القبض مع إجمالي الطلب");
-    for(const r of (pro.serviceDrafts||[]))if(r&&(rcpTotal("svc",r.id)>num(r.price)+0.005||num(r.paid)>num(r.price)+0.005))throw new Error("تعارض سندات القبض مع إجمالي الخدمة");
+    for(const j of jobs)if(j&&j.R&&touchedJobs.has(j.id)&&(rcpTotal("job",j.id)>num(j.R.total)+0.005||num(j.paid)>num(j.R.total)+0.005))throw new Error("تعارض سندات القبض مع إجمالي الطلب");
+    for(const r of (pro.serviceDrafts||[]))if(r&&touchedSvcs.has(r.id)&&(rcpTotal("svc",r.id)>num(r.price)+0.005||num(r.paid)>num(r.price)+0.005))throw new Error("تعارض سندات القبض مع إجمالي الخدمة");
     let reconciled=0;
     for(const j of jobs){if(!j||!j.R)continue;const want=+Math.min(Math.max(num(j.paid),rcpTotal("job",j.id)),num(j.R.total)).toFixed(2);if(Math.abs(want-num(j.paid))>0.005){j.paid=want;if(j.d)j.d.paid=String(want||"");if(draft.editId===j.id)draft.paid=String(want||"");reconciled++}}
     for(const r of (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[])){if(!r)continue;const want=+Math.min(Math.max(num(r.paid),rcpTotal("svc",r.id)),num(r.price)).toFixed(2);if(Math.abs(want-num(r.paid))>0.005){r.paid=want;reconciled++}}
