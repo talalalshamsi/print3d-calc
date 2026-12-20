@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.5.2";
+const APP_VERSION="8.5.3";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -2165,6 +2165,46 @@ function shiftLinkedPaid(d,delta){
   }
   return null;
 }
+/* ----- document void / un-void (V8.5.3) -----
+   One shared implementation behind the void button, the toast undo and the
+   persistent «استعادة» action on voided rows. Until now the only way back
+   from a void was the transient toast: once it expired (or the app was
+   reloaded) a voided receipt could never be restored, even though the
+   paidDelta needed for the exact inverse stays stored on the document.
+   voidDocument/unvoidDocument are exact inverses — same state snapshot,
+   same atomic persist with full rollback, same history + audit entries —
+   so undo works identically from the toast and from the ledger, at any
+   time. Both are no-ops (returning false) when the document is already in
+   the target state. */
+function voidDocument(d){
+  if(!d||d.void)return false;
+  const before=clone({invs,audit,jobs,pro,draft});
+  try{
+    d.void=true;
+    d.hist=[...(Array.isArray(d.hist)?d.hist:[]),{t:Date.now(),by:(curUser()||{}).name||"",text:"إلغاء المستند"}];
+    audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${d.no}: إلغاء المستند`});
+    const entries=[[K.inv,invs],[K.audit,audit]];
+    // Voiding a receipt cancels the payment it applied: move the linked
+    // order's paid back by the amount actually moved and remember it on
+    // the doc, so un-voiding restores exactly that amount.
+    if(d.kind==="rcp"){const moved=shiftLinkedPaid(d,-rcpApplied(d));if(moved!=null){d.paidDelta=-moved;entries.push([K.jobs,jobs],[K.pro,pro],[K.draft,draft])}}
+    persistEntries(entries);
+  }catch(err){({invs,audit,jobs,pro,draft}=before);return false}
+  return true;
+}
+function unvoidDocument(d){
+  if(!d||!d.void)return false;
+  const before=clone({invs,audit,jobs,pro,draft});
+  try{
+    d.void=false;
+    d.hist=[...(Array.isArray(d.hist)?d.hist:[]),{t:Date.now(),by:(curUser()||{}).name||"",text:"تراجع عن الإلغاء"}];
+    audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${d.no}: تراجع عن الإلغاء`});
+    const entries=[[K.inv,invs],[K.audit,audit]];
+    if(d.kind==="rcp"){const back=d.paidDelta!=null?num(d.paidDelta):rcpApplied(d);delete d.paidDelta;if(shiftLinkedPaid(d,back)!=null)entries.push([K.jobs,jobs],[K.pro,pro],[K.draft,draft])}
+    persistEntries(entries);
+  }catch(err){({invs,audit,jobs,pro,draft}=before);return false}
+  return true;
+}
 function docText(d){
   const m=v=>fmt(v,2)+" "+d.cur, L=[`${docTitle(d)} ${d.no}`+(S.shopName?`\n${S.shopName}`:"")];
   if(d.void)L.push("⚠️ ملغاة");
@@ -2311,7 +2351,7 @@ function docRow(d,withName){
   const amt=d.kind==="rcp"?d.amt:d.total, rest=d.kind==="inv"&&!d.void?(j?restOf(j):sr?svcRestOf(sr):d.total-d.paid):0;
   const chip=d.void?`<span class="due late">ملغاة</span>`:d.kind==="rcp"?`<span class="due ok">${esc(d.for)}</span>`:rest>0.005?`<span class="due soon">باقي <b class="num">${esc(fmt(rest,2))}</b></span>`:`<span class="due paid">مدفوعة ✓</span>`;
   return `<li data-doc="${esc(d.id)}"${d.void?' class="void"':""}><div><b><span class="num" dir="ltr">${esc(d.no)}</span> · ${esc(docTitle(d))}</b><small>${withName?esc(d.name)+" · ":""}<span class="num">${esc(d.t)}</span> · <b class="num">${esc(fmt(amt,2))}</b> ${esc(d.cur)}${d.kind==="inv"&&d.vat>0?` · ضريبة <span class="num">${esc(fmt(d.vat,2))}</span>`:""}</small><span>${chip}</span></div>
-    <button type="button" class="btn2 sm" data-act="dpdf" aria-label="PDF عاجي للمشاركة">PDF</button><button type="button" class="btn2 sm" data-act="dprint" aria-label="PDF أبيض للطباعة">طباعة</button><button type="button" class="ib" data-act="dwa" aria-label="واتساب">${ICON.wa}</button>${d.void||!canFin("void.invoice")?"":`<button type="button" class="ib del" data-act="dvoid" aria-label="إلغاء">✕</button>`}</li>`;
+    <button type="button" class="btn2 sm" data-act="dpdf" aria-label="PDF عاجي للمشاركة">PDF</button><button type="button" class="btn2 sm" data-act="dprint" aria-label="PDF أبيض للطباعة">طباعة</button><button type="button" class="ib" data-act="dwa" aria-label="واتساب">${ICON.wa}</button>${d.void&&canFin("void.invoice")?`<button type="button" class="btn2 sm" data-act="dunvoid">استعادة</button>`:""}${d.void||!canFin("void.invoice")?"":`<button type="button" class="ib del" data-act="dvoid" aria-label="إلغاء">✕</button>`}</li>`;
 }
 function onDocClick(e,after){
   const b=e.target.closest("button[data-act]");if(!b)return;const li=b.closest("[data-doc]");if(!li)return;
@@ -2323,19 +2363,17 @@ function onDocClick(e,after){
   if(b.dataset.act==="dvoid"){
     if(!allowed("void.invoice","إلغاء فاتورة"))return;
     // Approved documents never change silently: a void is logged with who and when, and the number is never reused.
-    const logDoc=t=>{d.hist=[...(Array.isArray(d.hist)?d.hist:[]),{t:Date.now(),by:(curUser()||{}).name||"",text:t}];audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${d.no}: ${t}`})};
-    const before=clone({invs,audit,jobs,pro,draft});
-    try{
-      d.void=true;logDoc("إلغاء المستند");
-      const entries=[[K.inv,invs],[K.audit,audit]];
-      // Voiding a receipt cancels the payment it applied: move the linked
-      // order's paid back by the amount actually moved and remember it on
-      // the doc, so undo restores exactly that amount.
-      if(d.kind==="rcp"){const moved=shiftLinkedPaid(d,-rcpApplied(d));if(moved!=null){d.paidDelta=-moved;entries.push([K.jobs,jobs],[K.pro,pro],[K.draft,draft])}}
-      persistEntries(entries);
-    }catch(err){({invs,audit,jobs,pro,draft}=before);return}
+    if(!voidDocument(d))return;
     after();renderInvs();renderJobs();
-    toast(`انلغت \u2066${d.no}\u2069 (الرقم ما يتكرر)`,"تراجع",()=>{const live=invs.find(x=>x.id===d.id);if(!live)return;const b2=clone({invs,audit,jobs,pro,draft});try{live.void=false;live.hist=[...(live.hist||[]),{t:Date.now(),by:(curUser()||{}).name||"",text:"تراجع عن الإلغاء"}];audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${live.no}: تراجع عن الإلغاء`});const entries=[[K.inv,invs],[K.audit,audit]];if(live.kind==="rcp"){const back=live.paidDelta!=null?num(live.paidDelta):rcpApplied(live);delete live.paidDelta;if(shiftLinkedPaid(live,back)!=null)entries.push([K.jobs,jobs],[K.pro,pro],[K.draft,draft])}persistEntries(entries)}catch(err){({invs,audit,jobs,pro,draft}=b2);return}after();renderInvs();renderJobs()})}
+    toast(`انلغت \u2066${d.no}\u2069 (الرقم ما يتكرر)`,"تراجع",()=>{const live=invs.find(x=>x.id===d.id);if(live&&unvoidDocument(live)){after();renderInvs();renderJobs()}})}
+  if(b.dataset.act==="dunvoid"){
+    if(!allowed("void.invoice","استعادة مستند ملغي"))return;
+    // Persistent undo (V8.5.3): a voided document can be restored from its
+    // ledger row at any time — the exact inverse of the void, not only
+    // while the toast is still on screen.
+    if(!unvoidDocument(d))return;
+    after();renderInvs();renderJobs();
+    toast(`رجعت \u2066${d.no}\u2069 سارية ✓`)}
 }
 function invSheet(j){
   const docs=jobDocs(j), inv=activeInv(j), unrec=Math.max(0,num(j.paid)-rcpSum(j)), rest=restOf(j);
@@ -2557,9 +2595,62 @@ function persistImportedState(){
 }
 function renderImportedState(){fillSettings();fillTop();renderParts();recalc();refreshAll()}
 let lastImportReconciled=0;
-function applyImportedBackup(d){
+let lastImportDocConflicts=0;
+/* ----- currency conversion + document-state conflicts on restore (V8.5.3) -----
+   A backup carries the currency it was made in. Restoring it into a shop
+   whose currency differs must CONVERT the incoming amounts at an explicit
+   rate the owner supplies in the preview — never silently relabel them
+   (the pre-V8.5.3 behaviour) and never guess a rate: without one the
+   restore is refused before anything changes. Local records are already
+   in the shop currency and are never touched by the conversion. */
+function backupCurOf(d){
+  if(!d||typeof d!=="object")return "";
+  const c=(d.S&&d.S.cur)||(d.settings&&d.settings.cur);
+  if(typeof c==="string"&&c.trim())return c.trim().slice(0,12);
+  for(const x of (Array.isArray(d.invs)?d.invs:[]))if(x&&typeof x.cur==="string"&&x.cur.trim())return x.cur.trim().slice(0,12);
+  for(const j of (Array.isArray(d.jobs)?d.jobs:[]))if(j&&j.R&&typeof j.R.cur==="string"&&j.R.cur.trim())return j.R.cur.trim().slice(0,12);
+  for(const x of (Array.isArray(d.exps)?d.exps:[]))if(x&&typeof x.cur==="string"&&x.cur.trim())return x.cur.trim().slice(0,12);
+  return "";
+}
+// Currency is a free-text label in this app (the shipped default is
+// «درهم»), so one currency can arrive under several spellings — «AED»
+// and «درهم» are the same money, not two currencies. Conversion (and
+// its mandatory rate) applies only when the canonical currencies
+// genuinely differ.
+const CUR_ALIASES={"AED":"AED","درهم":"AED","د.إ":"AED","دإ":"AED","DIRHAM":"AED","DIRHAMS":"AED",
+"SAR":"SAR","ر.س":"SAR","ريال":"SAR","ريال سعودي":"SAR","SAUDI RIYAL":"SAR",
+"KWD":"KWD","د.ك":"KWD","دينار":"KWD","دينار كويتي":"KWD",
+"QAR":"QAR","ر.ق":"QAR","ريال قطري":"QAR",
+"OMR":"OMR","ر.ع":"OMR","ريال عماني":"OMR",
+"BHD":"BHD","د.ب":"BHD","دينار بحريني":"BHD",
+"USD":"USD","دولار":"USD","$":"USD","US DOLLAR":"USD",
+"EUR":"EUR","يورو":"EUR","€":"EUR","GBP":"GBP","£":"GBP","جنيه إسترليني":"GBP"};
+function curKey(c){const t=String(c||"").trim().replace(/\s+/g," ");return CUR_ALIASES[t]||CUR_ALIASES[t.toUpperCase()]||t.toUpperCase()}
+function convBackupDoc(x,fx,cur){
+  const c=clone(x), m=v=>v==null?v:+((num(v)*fx).toFixed(2));
+  for(const k of ["amt","total","paid","sub","vat","applied","paidDelta"])if(c[k]!=null)c[k]=m(c[k]);
+  if(Array.isArray(c.lines))for(const l of c.lines)if(l&&l.amt!=null)l.amt=m(l.amt);
+  if(Array.isArray(c.adj))for(const a of c.adj)if(a&&a.amt!=null)a.amt=m(a.amt);
+  c.cur=cur;
+  return c;
+}
+// Next free document number of a kind over an arbitrary list (the live
+// nextNo reads the global ledger; a merge needs it over the working one).
+function nextNoFor(kind,list){
+  const pre=kind==="rcp"?"RCP":(String(S.invPrefix||"").trim().replace(/[^A-Za-z0-9]/g,"").toUpperCase().slice(0,8)||"INV");
+  let n=0;for(const d of list)if(d&&d.kind===kind){const m=String(d.no).match(/(\d+)$/);if(m)n=Math.max(n,+m[1])}
+  return `${pre}-${String(n+1).padStart(4,"0")}`;
+}
+function applyImportedBackup(d,fxRate){
   inspectBackup(d);
   assertBackupInventoryTimeline(d);
+  // Currency conversion at import (V8.5.3): a backup made in another
+  // currency is converted at the rate the owner entered in the preview.
+  // No rate -> no restore: relabelling foreign amounts as shop currency
+  // (the old behaviour) would silently falsify every financial record.
+  const shopCur=S.cur, bCur=backupCurOf(d), fxNeeded=!!(bCur&&shopCur&&curKey(bCur)!==curKey(shopCur));
+  const fx=fxNeeded?num(fxRate):1;
+  if(fxNeeded&&!(fx>0))throw new Error(`عملة النسخة (${bCur}) مختلفة عن عملة المتجر (${shopCur}) — حدّد سعر التحويل في معاينة الاستعادة حتى تُحوَّل المبالغ بدل ترحيلها بعملة خاطئة`);
   const before=captureBackupState();
   let rollback=null;
   try{
@@ -2567,31 +2658,82 @@ function applyImportedBackup(d){
     assignBackupState(clone(before));
     if(d.v>=4){
       if(d.S)S={...SET_DEF,...d.S};
+      if(fxNeeded)S.cur=shopCur;   // amounts are converted INTO the shop currency; the shop keeps its own
       if(Array.isArray(d.printers)&&d.printers.length)printers=d.printers;
       if(Array.isArray(d.spools))spools=d.spools;
       if(typeof d.logo==="string"&&d.logo.startsWith("data:image/"))logo=d.logo;
-    }else if(d.settings){for(const k of Object.keys(SET_DEF))if(d.settings[k]!=null)S[k]=String(d.settings[k])}
-    if(Array.isArray(d.mats)&&d.mats.every(m=>m&&typeof m.n==="string"&&isFinite(+m.p)&&isFinite(+m.d)))mats=d.mats.map(m=>({n:m.n,d:+m.d,p:+m.p,...(m.min!=null?{min:+m.min}:{})}));
+    }else if(d.settings){for(const k of Object.keys(SET_DEF))if(d.settings[k]!=null)S[k]=String(d.settings[k]);if(fxNeeded)S.cur=shopCur}
+    if(Array.isArray(d.mats)&&d.mats.every(m=>m&&typeof m.n==="string"&&isFinite(+m.p)&&isFinite(+m.d)))mats=d.mats.map(m=>({n:m.n,d:+m.d,p:fxNeeded?+(+m.p*fx).toFixed(2):+m.p,...(m.min!=null?{min:+m.min}:{})}));
     if(Array.isArray(d.log))log=d.log;
     if(Array.isArray(d.shop))shop=d.shop;
     if(Array.isArray(d.prods))prods=d.prods;
-    if(Array.isArray(d.exps)){const have=new Set(exps.map(x=>x.id));for(const x of d.exps){if(x&&x.id&&!have.has(x.id)&&num(x.amt)>0&&typeof x.title==="string"){exps.push({id:String(x.id),t:/^\d{4}-\d{2}-\d{2}$/.test(x.t)?x.t:today(),ts:num(x.ts),title:x.title.slice(0,80),amt:num(x.amt),cat:EXP_CATS.includes(x.cat)?x.cat:"أخرى",cur:typeof x.cur==="string"?x.cur.slice(0,12):S.cur});have.add(x.id)}}}
-    if(Array.isArray(d.invs)){const have=new Set(invs.map(x=>x.id));for(const x of d.invs){if(x&&x.id&&x.no&&(x.kind==="inv"||x.kind==="rcp")&&!have.has(x.id)){invs.push(x);have.add(x.id)}}invs.sort((a,b)=>num(b.ts)-num(a.ts))}
+    if(Array.isArray(d.exps)){const have=new Set(exps.map(x=>x.id));for(const x of d.exps){if(x&&x.id&&!have.has(x.id)&&num(x.amt)>0&&typeof x.title==="string"){exps.push({id:String(x.id),t:/^\d{4}-\d{2}-\d{2}$/.test(x.t)?x.t:today(),ts:num(x.ts),title:x.title.slice(0,80),amt:fxNeeded?+(num(x.amt)*fx).toFixed(2):num(x.amt),cat:EXP_CATS.includes(x.cat)?x.cat:"أخرى",cur:typeof x.cur==="string"?x.cur.slice(0,12):S.cur});have.add(x.id)}}}
+    // Document merge with state-conflict resolution (V8.5.3): documents
+    // still merge by id, but when the two copies disagree about the void
+    // state the CANCELLATION wins — in both directions. A void is a
+    // deliberate, audited act: a restore must neither resurrect a locally
+    // voided document (it would double-count its payment) nor silently
+    // keep active a document the backup says was cancelled (its payment
+    // is backed out below, once orders have merged). A brand-new document
+    // whose number collides with an existing one is renumbered — numbers
+    // are never reused — with the change recorded in its history.
+    const adoptedVoidRcps=[]; let docConflicts=0;
+    if(Array.isArray(d.invs)){const byId=new Map(invs.map(x=>[x.id,x]));for(const raw of d.invs){
+      if(!(raw&&raw.id&&raw.no&&(raw.kind==="inv"||raw.kind==="rcp")))continue;
+      const x=fxNeeded?convBackupDoc(raw,fx,shopCur):raw, local=byId.get(x.id);
+      if(!local){
+        if(invs.some(o=>o&&o.id!==x.id&&o.kind===x.kind&&o.no===x.no)){
+          const nn=nextNoFor(x.kind,invs);
+          x.hist=[...(Array.isArray(x.hist)?x.hist:[]),{t:Date.now(),by:"",text:`أعيد ترقيمها عند الاستيراد من ${x.no} إلى ${nn} لتفادي تعارض الرقم مع مستند موجود`}];
+          x.no=nn; docConflicts++;
+        }
+        invs.push(x); byId.set(x.id,x); continue;
+      }
+      if(!!local.void===!!x.void)continue;   // same state: the local copy stands
+      if(x.void){   // the backup's cancellation is adopted
+        local.void=true;
+        local.hist=[...(Array.isArray(local.hist)?local.hist:[]),...(Array.isArray(x.hist)?x.hist:[]),{t:Date.now(),by:"",text:"اعتُمد إلغاء المستند من النسخة الاحتياطية"}];
+        if(local.kind==="rcp")adoptedVoidRcps.push(local);
+        docConflicts++;
+      }
+      // local void + backup active: the local cancellation stands.
+    }invs.sort((a,b)=>num(b.ts)-num(a.ts))}
     if(d.pro&&typeof d.pro==="object"){
       if(Array.isArray(d.pro.users)&&d.pro.users.length){pro.users=d.pro.users.map(u=>({id:String(u.id),name:String(u.name).slice(0,40),role:Object.hasOwn(PRO.ROLES,u.role)?u.role:"orders"}));if(!pro.users.some(u=>u.id===pro.cur))pro.cur=(pro.users.find(u=>u.role==="owner")||{}).id||""}
       if(isRecord(d.pro.cust)){for(const [k,v] of Object.entries(d.pro.cust))if(isRecord(v))pro.cust[String(k).slice(0,80)]={notes:String(v.notes||"").slice(0,300),prefs:String(v.prefs||"").slice(0,300),t:num(v.t)}}
       if(Array.isArray(d.pro.svc))pro.svc=d.pro.svc.filter(isRecord).map(PRO.cleanService);
       if(isRecord(d.pro.policy))pro.policy={deposit:String(d.pro.policy.deposit||"").slice(0,200),changes:String(d.pro.policy.changes||"").slice(0,200),delivery:String(d.pro.policy.delivery||"").slice(0,200)};
-      if(Array.isArray(d.pro.serviceDrafts)){const have=new Set((pro.serviceDrafts||[]).map(x=>x.id));if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];for(const x of d.pro.serviceDrafts)if(!have.has(x.id)){pro.serviceDrafts.push(clone(x));have.add(x.id)}}
-      if(Array.isArray(d.pro.acc))pro.acc=d.pro.acc.map(a=>({id:String(a.id),name:String(a.name).slice(0,60),qty:num(a.qty),unit:String(a.unit||"حبة").slice(0,12),min:num(a.min),price:num(a.price)}));
+      if(Array.isArray(d.pro.serviceDrafts)){const have=new Set((pro.serviceDrafts||[]).map(x=>x.id));if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];for(const x of d.pro.serviceDrafts)if(!have.has(x.id)){const rec=clone(x);if(fxNeeded)for(const k of ["price","paid","cost","stockCost"])if(rec[k]!=null)rec[k]=+(num(rec[k])*fx).toFixed(2);pro.serviceDrafts.push(rec);have.add(x.id)}}
+      if(Array.isArray(d.pro.acc))pro.acc=d.pro.acc.map(a=>({id:String(a.id),name:String(a.name).slice(0,60),qty:num(a.qty),unit:String(a.unit||"حبة").slice(0,12),min:num(a.min),price:fxNeeded?+(num(a.price)*fx).toFixed(2):num(a.price)}));
       if(Array.isArray(d.pro.tasks)){const have=new Set(pro.tasks.map(t=>t.id));for(const t of d.pro.tasks)if(t&&t.id&&!have.has(t.id)&&typeof t.text==="string"){pro.tasks.push({id:String(t.id),text:t.text.slice(0,160),t:num(t.t),done:!!t.done});have.add(t.id)}}
     }
     if(Array.isArray(d.audit)){const have=new Set(audit.map(a=>a.id));for(const a of d.audit)if(a&&a.id&&!have.has(a.id)&&typeof a.text==="string"){audit.push({id:String(a.id),t:num(a.t),by:String(a.by||"").slice(0,40),role:String(a.role||""),text:a.text.slice(0,300)});have.add(a.id)}audit.sort((a,b)=>num(b.t)-num(a.t));if(audit.length>1000)audit.length=1000}
     let added=0;
-    if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);jobs.push(j);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
+    if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);if(fxNeeded){const m=v=>v==null?v:+((num(v)*fx).toFixed(2));j.R.total=m(j.R.total);j.R.totalCost=m(j.R.totalCost);if(Array.isArray(j.R.adj))j.R.adj=j.R.adj.map(a=>Array.isArray(a)?[a[0],m(a[1])]:a);if(Array.isArray(j.R.bd))j.R.bd=j.R.bd.map(p=>Array.isArray(p)?[p[0],+((num(p[1])*fx).toFixed(3))]:p);if(j.paid!=null)j.paid=m(j.paid);if(j.d&&j.d.paid){const pv=parseFloat(j.d.paid);if(isFinite(pv))j.d.paid=String(+(pv*fx).toFixed(2))}}jobs.push(j);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
+    // Adopted cancellations back their payment out (V8.5.3): a receipt the
+    // backup voided no longer counts, so the linked order's paid drops by
+    // exactly what that receipt applied — clamped to [0, total] — and the
+    // moved amount is stored on the document as paidDelta, so a later
+    // un-void from the ledger restores exactly the same amount. Runs after
+    // orders merge and before the raise-to-cover reconciliation below.
+    for(const doc of adoptedVoidRcps){
+      const applied=doc.applied!=null?num(doc.applied):num(doc.amt);
+      if(!(applied>0))continue;
+      let rec=null,total=0;
+      if(doc.job){rec=jobs.find(j=>j.id===doc.job);total=rec&&rec.R?num(rec.R.total):0}
+      else if(doc.svc){rec=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).find(r=>r.id===doc.svc);total=rec?num(rec.price):0}
+      if(!rec)continue;
+      const before=num(rec.paid);
+      rec.paid=+Math.min(total,Math.max(0,before-applied)).toFixed(2);
+      const moved=+(before-num(rec.paid)).toFixed(2);
+      if(moved>0){doc.paidDelta=moved;if(doc.job&&rec.d)rec.d.paid=String(num(rec.paid)||"")}
+    }
+    lastImportDocConflicts=docConflicts;
     // One currency everywhere (V8.5.2): documents and expenses take the
     // shop currency of the merged settings, exactly like orders do via
-    // migrateJob — amounts are labels' companions, never converted.
+    // migrateJob. Since V8.5.3 a foreign-currency backup's amounts have
+    // already been converted into that currency at merge time (above),
+    // so this relabel never falsifies an amount.
     for(const x of invs)if(x)x.cur=S.cur;
     for(const x of exps)if(x)x.cur=S.cur;
     // Invoice/payment consistency after a merge (V8.5.2): documents merge by
@@ -2625,11 +2767,13 @@ $("impFile").addEventListener("change",async e=>{
   try{d=JSON.parse(await f.text());summary=inspectBackup(d);assertBackupInventoryTimeline(d)}
   catch(err){toast(err instanceof SyntaxError?"الملف ليس نسخة JSON صالحة":(err.message||"النسخة غير صالحة"));return}
   const row=(title,items)=>items.length?`<p class="note"><b>${esc(title)}</b> ${esc(items.join("، "))}</p>`:"";
+  const bCur=backupCurOf(d), fxMismatch=!!(bCur&&S.cur&&bCur!==S.cur);
   sheet("معاينة استعادة النسخة",`
     <p class="note">${esc(f.name)} · إصدار ${summary.version}</p>
     <p class="note">لم تتغير بياناتك بعد. راجع ما سيحدث قبل الاستعادة.</p>
     ${row("ستتغير أو تُستبدل:",summary.replaces)}
     ${row("ستُدمج دون تكرار المعرّفات:",summary.merges)}
+    ${fxMismatch?`<p class="note bad">عملة النسخة (${esc(bCur)}) مختلفة عن عملة متجرك (${esc(S.cur)}): ستُحوَّل مبالغ النسخة إلى عملة المتجر بسعر التحويل التالي، وبياناتك الحالية تبقى مبالغها كما هي. بدون سعر تحويل صحيح لن تتم الاستعادة.</p><div class="in"><input data-o="fx" type="number" inputmode="decimal" min="0" step="any" placeholder="سعر التحويل: 1 ${esc(bCur)} = ؟ ${esc(S.cur)}"></div>`:""}
     <p class="note">مسودة الحاسبة الحالية تبقى محفوظة. احفظ نسخة من بياناتك الحالية أولاً إذا عندك بيانات مهمة.</p>
     <div class="btnrow"><button type="button" class="btn2" data-o="save">حفظ نسخة حالية</button><button type="button" class="btn2" data-o="cancel">إلغاء</button></div>
     <button type="button" class="btn2 warn full" data-o="apply" style="margin-top:10px">تأكيد الاستعادة</button>
@@ -2638,8 +2782,11 @@ $("impFile").addEventListener("change",async e=>{
     body.querySelector('[data-o="cancel"]').onclick=closeSheet;
     const apply=body.querySelector('[data-o="apply"]');
     apply.onclick=()=>{
+      const fxEl=body.querySelector('[data-o="fx"]');
+      const fxRate=fxEl?parseFloat(fxEl.value):undefined;
+      if(fxMismatch&&!(fxRate>0)){toast(`حدّد سعر تحويل صحيح من ${bCur} إلى ${S.cur} قبل الاستعادة`);return}
       apply.disabled=true;
-      try{const added=applyImportedBackup(d);closeSheet();toast(`تم الاستيراد · ${added} طلب جديد${lastImportReconciled?` · صُحّحت مدفوعات ${lastImportReconciled} طلب لتطابق سنداتها`:""}`)}
+      try{const added=applyImportedBackup(d,fxRate);closeSheet();toast(`تم الاستيراد · ${added} طلب جديد${lastImportReconciled?` · صُحّحت مدفوعات ${lastImportReconciled} طلب لتطابق سنداتها`:""}${lastImportDocConflicts?` · حُسم تعارض ${lastImportDocConflicts} مستند (الإلغاء يسود دائمًا، والأرقام لا تتكرر)`:""}`)}
       catch(err){
         closeSheet();
         // A successfully rolled-back quota failure is recoverable; do not block
