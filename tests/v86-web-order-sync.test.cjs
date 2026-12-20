@@ -31,14 +31,14 @@ function setup({roleBlocked=false,storageBlocked=false,store=new Map()}={}){
   const flags={failSave:false,failConfig:false};
   const localStorage={
     getItem:k=>store.has(k)?store.get(k):null,
-    setItem:(k,v)=>{if(flags.failConfig&&k==='p3dcalc_websync_v1')throw Error('quota');store.set(k,String(v))},
+    setItem:(k,v)=>{if(flags.failConfig&&k==='p3dcalc_websync_v1:u1')throw Error('quota');store.set(k,String(v))},
     removeItem:k=>store.delete(k),
   };
   const toasts=[],logs=[];
   let n=0;
   const c=vm.createContext({
     pro:{cur:'u1',serviceDrafts:[],acc:[{id:'a1',qty:5}],users:[{id:'u1',role:'owner'}]},
-    storageBlocked,roleBlocksView:()=>roleBlocked,
+    storageBlocked,roleBlocksView:()=>roleBlocked,curRole:()=>roleBlocked?'staff':'owner',AbortController,setTimeout,clearTimeout,
     clone:x=>JSON.parse(JSON.stringify(x)),uid:()=>'draft'+(++n),
     savePro(){if(flags.failSave)throw Error('storage')},
     sheet(){},closeSheet(){},toast(...a){toasts.push(a.map(String).join(' '))},refreshAll(){},esc:String,
@@ -81,7 +81,7 @@ test('credential is memory-only: absent from localStorage, pro, backups and ever
   assert.equal((await c.syncWebOrders(f)).ok,true);
   const dump=[...store.values()].join('\n');
   assert.ok(!dump.includes(RO),'the key must not appear in ANY localStorage value');
-  const cfg=JSON.parse(store.get('p3dcalc_websync_v1'));
+  const cfg=JSON.parse(store.get('p3dcalc_websync_v1:u1'));
   assert.ok(!('token' in cfg)&&!('key' in cfg),'the persisted sync config must not carry a credential field');
   assert.ok(!JSON.stringify(c.pro).includes(RO),'the key must not leak into the pro store');
   assert.ok(!JSON.stringify({app:'print3d-calc',v:7,S:{},pro:c.pro,audit:[]}).includes(RO),'the key must not leak into a backup export');
@@ -142,14 +142,14 @@ test('secure fetch wiring: HTTPS inbox GET with the session key as Bearer, no co
   assert.equal(inbox.opts.cache,'no-store');
 });
 
-test('endpoint is configurable without code change, and https is enforced',async()=>{
+test('endpoint is pinned even when a stored override uses HTTPS',async()=>{
   const {c}=setup();
   c.saveWebSyncConfig({api:'https://orders-mock.example.test',refs:[],lastSyncAt:0,lastOkAt:0});
-  assert.equal(c.webSyncApiBase(),'https://orders-mock.example.test');
+  assert.equal(c.webSyncApiBase(),API);
   c.setWebSyncToken(RO);
   const f=contractFetch([row('w1')]);
   await c.syncWebOrders(f);
-  assert.ok(f.calls[0].url.startsWith('https://orders-mock.example.test/admin/inbox'));
+  assert.equal(f.calls[0].url,API+'/admin/inbox');
   c.saveWebSyncConfig({api:'http://insecure.example.test',refs:[],lastSyncAt:0,lastOkAt:0});
   assert.equal(c.webSyncApiBase(),API,'a non-https override is ignored in favour of the default');
   assert.ok(vm.runInContext('WEB_SYNC_API_DEFAULT',c).startsWith('https://'));
@@ -307,4 +307,11 @@ test('invalid rows are skipped per-row; sparse rows are normalised, never blocki
   assert.equal(res.invalid,2);
   assert.deepEqual(plain(c.pro.serviceDrafts.map(x=>x.webId).sort()),['good','sparse']);
   assert.equal(c.pro.serviceDrafts.find(x=>x.webId==='sparse').fields.find(f=>f.label==='الكمية').value,'');
+});
+
+test('owner switch isolates credentials and sync history',async()=>{
+ const {c}=setup();c.setWebSyncToken(RO);await c.syncWebOrders(contractFetch([row('w1')]));c.pro.cur='u2';assert.equal(c.webSyncHasToken(),false);assert.deepEqual(plain(c.webSyncConfig().refs),[]);assert.equal((await c.syncWebOrders(contractFetch([]))).reason,'unconfigured');
+});
+test('redirects are forbidden and request has an abort signal',async()=>{
+ const {c}=setup();c.setWebSyncToken(RO);const f=contractFetch([]);await c.syncWebOrders(f);assert.equal(f.calls[0].opts.redirect,'error');assert.ok(f.calls[0].opts.signal);
 });
