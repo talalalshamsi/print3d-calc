@@ -739,77 +739,91 @@ function openWebRequestImport(){
 /* BEGIN WEB ORDER SYNC */
 /* Automatic sync of website orders (incira.ae → INCIRA PRO), V8.6.
    Pull-based, idempotent, local-first — design contract:
-   - Transport: HTTPS GET {WEB_SYNC_API}/admin/inbox with the admin token as
-     a Bearer header (the same endpoint + auth the orders panel uses). The
-     token is entered by the owner in the sync sheet and stored ONLY under
-     the dedicated localStorage key WEB_SYNC_KEY: it is not part of the pro
-     or settings stores, so it never enters a backup, an export, or the
-     shipped code. Nothing is hardcoded; without a token the sync is simply
-     unconfigured and never calls the network.
+   - READ-ONLY BY DESIGN: the client only ever issues GET /admin/inbox
+     (the same endpoint the orders panel reads). It never writes to the
+     server — there is no status-marking or any other outbound mutation —
+     so it is built for a DEDICATED READ-ONLY credential, not the full
+     admin key. (The production Worker still provisions only the admin
+     token in this phase; the read-only key is provisioned server-side in
+     a later, separately approved phase. The endpoint is configurable so
+     that key/endpoint pair plugs in with no code change.)
+   - CREDENTIAL HANDLING: the key is entered by the owner per session and
+     held ONLY in a memory variable (webSyncToken). It is never written to
+     localStorage, IndexedDB, a backup/export, the audit log, the console,
+     or any error message; closing the app discards it. The only thing
+     persisted is the non-secret sync state (endpoint override + the
+     tombstone ref set + timestamps) under WEB_SYNC_KEY.
    - Identity/dedupe: the website reference (webId) is the identity. Two
      layers guarantee exactly one PRO record per website order: the local
-     drafts' webIds, plus a persistent tombstone set of already-synced refs
-     kept in the sync config (so even deleting a synced draft locally does
-     not resurrect it on the next sync).
+     drafts' webIds, plus the persistent tombstone set of already-synced
+     refs (so even deleting a synced draft locally does not resurrect it
+     on the next sync).
    - Atomicity/resume: every fetched row is validated with the exact rules
      of the manual file import (parseWebRequests, applied per row so one
-     malformed row cannot block the rest), and the whole batch is persisted
-     with ONE savePro() inside the same clone/rollback pattern as manual
-     import; the tombstone set is written only after the drafts are saved.
-     An interruption anywhere (network drop, storage failure, app closed)
-     therefore leaves either the whole batch or none of it, and re-running
-     the sync lands exactly the missing orders — no duplicates, no losses.
-   - Server bookkeeping: after a successful local save, each new order is
-     marked "imported" on the server via /admin/status (the same call the
-     orders panel uses), best-effort only — a failure there never fails the
-     sync, because the local tombstone is the dedupe authority.
+     malformed row cannot block the rest), and the whole batch is
+     persisted with ONE savePro() inside the same clone/rollback pattern
+     as manual import; the tombstone set advances only after the drafts
+     are saved. An interruption anywhere (network drop, storage failure,
+     app closed) therefore leaves either the whole batch or none of it,
+     and re-running the sync lands exactly the missing orders.
    - Safety: synced orders land as "web-pending" drafts (price 0, paid 0),
      byte-for-byte the same shape the manual import creates via
-     webRequestDraft: no pricing, no payment, no inventory movement until a
-     human prices and confirms them through the existing flow. The gate is
-     the manual import gate: canSyncWebOrders() mirrors the exact checks
-     openWebRequestImport performs (storage healthy + the calc view not
-     blocked for the current role). No customer data leaves the device —
-     the only outbound calls carry the token and, for bookkeeping, order
-     ids the server already owns. */
-const WEB_SYNC_API="https://incira-orders-api.almazaji-ad.workers.dev";
+     webRequestDraft: no pricing, no payment, no inventory movement until
+     a human prices and confirms them through the existing flow. The gate
+     is the manual import gate: canSyncWebOrders() mirrors the exact
+     checks openWebRequestImport performs (storage healthy + the calc
+     view not blocked for the current role). No customer data leaves the
+     device — the only outbound call carries the read-only key to the
+     orders endpoint the business already owns. */
+const WEB_SYNC_API_DEFAULT="https://incira-orders-api.almazaji-ad.workers.dev";
 const WEB_SYNC_KEY="p3dcalc_websync_v1";
 const WEB_ROW_KEYS=["id","name","phone","service","occasion","delivery","emirate","quantity","details"];
+let webSyncToken="";
+function setWebSyncToken(t){webSyncToken=String(t||"").trim()}
+function clearWebSyncToken(){webSyncToken=""}
+function webSyncHasToken(){return !!webSyncToken}
 function webSyncConfig(){
-  const empty={token:"",refs:[],lastSyncAt:0,lastOkAt:0};
+  const empty={api:"",refs:[],lastSyncAt:0,lastOkAt:0};
   try{
     const raw=localStorage.getItem(WEB_SYNC_KEY);
     if(!raw)return empty;
     const c=JSON.parse(raw);
     if(!c||typeof c!=="object"||Array.isArray(c))return empty;
-    return {token:typeof c.token==="string"?c.token:"",refs:Array.isArray(c.refs)?[...new Set(c.refs.filter(x=>typeof x==="string"&&x))]:[],lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)};
+    // A credential is never read from storage: only the non-secret fields
+    // below are honoured, even if an older build wrote more.
+    return {api:typeof c.api==="string"?c.api:"",refs:Array.isArray(c.refs)?[...new Set(c.refs.filter(x=>typeof x==="string"&&x))]:[],lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)};
   }catch(e){return empty}
 }
 function saveWebSyncConfig(cfg){
-  try{localStorage.setItem(WEB_SYNC_KEY,JSON.stringify({token:cfg.token||"",refs:[...new Set(cfg.refs||[])],lastSyncAt:cfg.lastSyncAt||0,lastOkAt:cfg.lastOkAt||0}))}catch(e){/* the config is a resume aid; the drafts' own webIds still dedupe */}
+  try{localStorage.setItem(WEB_SYNC_KEY,JSON.stringify({api:cfg.api||"",refs:[...new Set(cfg.refs||[])],lastSyncAt:cfg.lastSyncAt||0,lastOkAt:cfg.lastOkAt||0}))}catch(e){/* the config is a resume aid; the drafts' own webIds still dedupe */}
+}
+function webSyncApiBase(){
+  const api=webSyncConfig().api;
+  return /^https:\/\/[^\s]+$/.test(api)?api.replace(/\/+$/,""):WEB_SYNC_API_DEFAULT;
 }
 function canSyncWebOrders(){return !storageBlocked&&!roleBlocksView("calc")}
-function webSyncHeaders(token){return {Authorization:"Bearer "+token}}
-async function webSyncFetchInbox(fetchImpl,token){
-  const r=await fetchImpl(WEB_SYNC_API+"/admin/inbox",{method:"GET",headers:webSyncHeaders(token),cache:"no-store",credentials:"omit"});
-  if(r.status===401||r.status===403)throw new Error("unauthorized");
+async function webSyncFetchInbox(fetchImpl,base,token){
+  const r=await fetchImpl(base+"/admin/inbox",{method:"GET",headers:{Authorization:"Bearer "+token},cache:"no-store",credentials:"omit"});
+  if(r.status===401||r.status===403){
+    let code="";
+    try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
+    throw new Error(code==="expired"?"expired":"unauthorized");
+  }
   if(!r.ok)throw new Error("connection");
   const j=await r.json();
   if(!j||j.ok!==true||!Array.isArray(j.requests))throw new Error("connection");
   return j.requests;
 }
-async function webSyncMarkImported(fetchImpl,token,id){
-  try{
-    const r=await fetchImpl(WEB_SYNC_API+"/admin/status",{method:"POST",headers:{...webSyncHeaders(token),"Content-Type":"application/json"},body:JSON.stringify({id,status:"imported"}),cache:"no-store",credentials:"omit"});
-    return !!r.ok;
-  }catch(e){return false}
-}
 async function syncWebOrders(fetchImpl){
   if(!canSyncWebOrders())return {ok:false,reason:"permission"};
   const owner=pro.cur,cfg=webSyncConfig();
-  if(!cfg.token)return {ok:false,reason:"unconfigured"};
+  if(!webSyncToken)return {ok:false,reason:"unconfigured"};
   let rows;
-  try{rows=await webSyncFetchInbox(fetchImpl,cfg.token)}catch(e){return {ok:false,reason:e&&e.message==="unauthorized"?"unauthorized":"connection"}}
+  try{rows=await webSyncFetchInbox(fetchImpl,webSyncApiBase(),webSyncToken)}catch(e){
+    const reason=e&&e.message==="expired"?"expired":e&&e.message==="unauthorized"?"unauthorized":"connection";
+    if(reason!=="connection")clearWebSyncToken();
+    return {ok:false,reason};
+  }
   if(pro.cur!==owner||!canSyncWebOrders())return {ok:false,reason:"permission"};
   const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
   const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.webId).filter(Boolean),...cfg.refs]);
@@ -828,28 +842,30 @@ async function syncWebOrders(fetchImpl){
   const before=clone(pro);
   try{pro.serviceDrafts=[...existing,...added];savePro()}catch(e){pro=before;return {ok:false,reason:"storage"}}
   cfg.refs=[...cfg.refs,...added.map(d=>d.webId)];cfg.lastOkAt=Date.now();saveWebSyncConfig(cfg);
-  for(const d of added)await webSyncMarkImported(fetchImpl,cfg.token,d.webId);
   return {ok:true,added:added.length,skipped:rows.length-added.length-invalid,invalid,total:rows.length};
 }
 function openWebSync(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const owner=pro.cur,cfg=webSyncConfig();
-  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>رمز إدارة طلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(cfg.token?"محفوظ على هذا الجهاز":"أدخل رمز الإدارة")+'"></label><p class="note">الرمز يُحفظ على هذا الجهاز فقط، ولا يدخل في النسخ الاحتياطية أو أي تصدير.</p>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(cfg.token?'<button type="button" class="btn2" data-sync-clear>إزالة الرمز من هذا الجهاز</button>':""),body=>{
+  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><p class="note">المفتاح يبقى في ذاكرة هذه الجلسة فقط ولا يُحفظ على الجهاز إطلاقًا — يُطلب من جديد عند كل فتح للتطبيق، ولا يظهر في أي سجل أو نسخة احتياطية.</p><label>رابط خدمة الطلبات<input type="text" data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
     body.querySelector("[data-sync-manual]").onclick=()=>openWebRequestImport();
     const clear=body.querySelector("[data-sync-clear]");
-    if(clear)clear.onclick=()=>{const c=webSyncConfig();c.token="";saveWebSyncConfig(c);closeSheet();toast("أُزيل الرمز من هذا الجهاز")};
+    if(clear)clear.onclick=()=>{clearWebSyncToken();closeSheet();toast("نُسي المفتاح — سيُطلب عند المزامنة التالية")};
     const btn=body.querySelector("[data-sync-now]");
     btn.onclick=async()=>{
       if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner)return;
       const typed=body.querySelector("[data-sync-token]").value.trim();
+      if(typed)setWebSyncToken(typed);
+      if(!webSyncHasToken()){toast("أدخل مفتاح القراءة أولًا");return}
+      const api=body.querySelector("[data-sync-api]").value.trim();
       const c=webSyncConfig();
-      if(typed&&typed!==c.token){c.token=typed;saveWebSyncConfig(c)}
-      if(!webSyncConfig().token){toast("أدخل رمز الإدارة أولًا");return}
+      if(api&&!/^https:\/\/[^\s]+$/.test(api)){toast("رابط الخدمة يجب أن يبدأ بـ https");return}
+      if(api.replace(/\/+$/,"")!==webSyncApiBase()){c.api=api.replace(/\/+$/,"");saveWebSyncConfig(c)}
       btn.disabled=true;
       let res;
       try{res=await syncWebOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
       btn.disabled=false;
-      if(!res.ok){toast(res.reason==="unauthorized"?"رمز الإدارة غير صحيح":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
+      if(!res.ok){toast(res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
       closeSheet();refreshAll();
       toast(res.added?"تمت مزامنة "+res.added+" طلب جديد للمراجعة":"لا توجد طلبات جديدة");
     };

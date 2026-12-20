@@ -163,10 +163,10 @@ await new Promise(r=>setTimeout(r,50)); // flush jsdom's native hashchange (see 
 $("startNew").click();
 ok(!!d.querySelector('#sheetBody [data-web-sync]'),"smart order sheet offers website-order sync next to manual import");
 d.querySelector('#sheetBody [data-web-sync]').click();
-ok(!!d.querySelector('#sheetBody [data-sync-token]')&&!!d.querySelector('#sheetBody [data-sync-now]'),"sync sheet renders token field and sync button");
-ok(!w.localStorage.getItem("p3dcalc_websync_v1"),"no sync token stored or shipped by default");
+ok(!!d.querySelector('#sheetBody [data-sync-token]')&&!!d.querySelector('#sheetBody [data-sync-now]')&&!!d.querySelector('#sheetBody [data-sync-api]'),"sync sheet renders key field, endpoint field and sync button");
+ok(!w.localStorage.getItem("p3dcalc_websync_v1"),"no sync state stored or shipped by default (the key itself is memory-only)");
 d.querySelector('#sheetBody [data-sync-now]').click();
-ok(/أدخل رمز الإدارة أولًا/.test($("toast").textContent),"sync without a token asks for the admin token and calls nothing");
+ok(/أدخل مفتاح القراءة أولًا/.test($("toast").textContent),"sync without a session key asks for the read-only key and calls nothing");
 d.querySelector('#sheetBody [data-sync-manual]').click();
 ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBody [data-web-sync-open]'),"manual file import fallback preserved, with a route back to sync");
 // English pass on a fresh page with the same storage
