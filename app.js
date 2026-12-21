@@ -118,11 +118,10 @@ function load(){
   prods=readLS(K.prod,[]); if(!Array.isArray(prods))prods=[];
   exps=readLS(K.exp,[]); if(!Array.isArray(exps))exps=[];
   invs=readLS(K.inv,[]); if(!Array.isArray(invs))invs=[];
-  // One currency everywhere (V8.5.2): documents and expenses follow the shop
-  // currency, exactly like orders do in migrateJob — so orders, invoices and
-  // reports can never drift into different currencies after a settings change.
-  exps.forEach(e=>{if(e)e.cur=S.cur});
-  invs.forEach(d=>{if(d)d.cur=S.cur});
+  // Historical financial records keep the currency captured when issued.
+  // Only legacy rows that predate the currency field inherit the shop currency.
+  exps.forEach(e=>{if(e&&!e.cur)e.cur=S.cur});
+  invs.forEach(d=>{if(d&&!d.cur)d.cur=S.cur});
   pro={users:[],cur:"",tasks:[],acc:[],...readLS(K.pro,{})};if(!Array.isArray(pro.users))pro.users=[];if(!Array.isArray(pro.tasks))pro.tasks=[];if(!Array.isArray(pro.acc))pro.acc=[];if(!isRecord(pro.cust))pro.cust={};if(!Array.isArray(pro.plan))pro.plan=[];
   audit=readLS(K.audit,[]);
   for(const jb of jobs){if(jb.R&&!jb.R.bd&&jb.d){const c=compute(jb.d);jb.R.bd=c.parts.map(p=>[p[0],+p[1].toFixed(3)]);jb.R.kwh=+c.kwh.toFixed(3);jb.R.pid=c.pid;jb.R.est=1}}
@@ -626,6 +625,15 @@ function openWebQuote(id){
 }
 function completeServiceOrder(id,owner,usage){
   if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner||!allowed("edit.stock","صرف مخزون الطلب"))return false;
+  // Re-read the shared state before deducting so a second open tab cannot
+  // overwrite a completion that another tab has already saved.
+  let storageSnapshot=null;
+  if(typeof localStorage!=="undefined"&&typeof K!=="undefined"){
+    storageSnapshot=localStorage.getItem(K.pro);
+    if(storageSnapshot){
+      try{const latest=JSON.parse(storageSnapshot);if(isRecord(latest)&&Array.isArray(latest.acc)&&Array.isArray(latest.serviceDrafts))pro=latest}catch{return false}
+    }
+  }
   const r=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="confirmed");
   if(!r||r.fulfilledAt||!Array.isArray(usage)||!Array.isArray(pro.acc)||!Number.isFinite(r.cost)||r.cost<0)return false;
   const seen=new Set(),lines=[];
@@ -638,7 +646,9 @@ function completeServiceOrder(id,owner,usage){
   if(!Number.isFinite(cost))return false;
   const before=clone(pro);
   try{for(const l of lines)pro.acc.find(x=>x.id===l.id).qty-=l.qty;
-    Object.assign(r,{fulfilledAt:Date.now(),stockUsage:lines,stockCost:Math.round(cost*100)/100});savePro();
+    Object.assign(r,{fulfilledAt:Date.now(),stockUsage:lines,stockCost:Math.round(cost*100)/100});
+    if(storageSnapshot!==null&&localStorage.getItem(K.pro)!==storageSnapshot){pro=before;return false}
+    savePro();
   }catch(e){pro=before;return false}
   return true;
 }
@@ -3132,7 +3142,7 @@ $("repCsv").onclick=()=>{
   const rows=[["الفترة",r.from+" → "+r.to],["المبيعات",R.revenue.toFixed(2)],["تكلفة الطلبات",R.cost.toFixed(2)],["المصاريف",R.expenses.toFixed(2)],["صافي الربح",R.netProfit.toFixed(2)],["حالة التكلفة",R.costComplete?"مكتملة":"تقديرية — "+R.unknownCost+" طلب بدون تكلفة معروفة"],["غير محصّل",R.receivable.toFixed(2)],
     ["مبيعات الطباعة",R.print.revenue.toFixed(2)],["ربح الطباعة",R.print.grossProfit.toFixed(2)],["مبيعات الخدمات",R.services.revenue.toFixed(2)],["تكلفة الخدمات",R.services.cost.toFixed(2)],["ربح الخدمات",R.services.grossProfit.toFixed(2)],[],
     ["التاريخ","الطلب","الحالة","السعر","التكلفة","الربح","المدفوع"]]
-    .concat(jobs.filter(j=>inR(j.date)).map(j=>[j.date,j.name,STATUS[j.st],j.R.total.toFixed(2),j.R.totalCost.toFixed(2),(j.R.total-j.R.totalCost).toFixed(2),num(j.paid).toFixed(2)]))
+    .concat(jobs.filter(j=>j.st!=="cancel"&&inR(j.date)).map(j=>[j.date,j.name,STATUS[j.st],j.R.total.toFixed(2),j.R.totalCost.toFixed(2),(j.R.total-j.R.totalCost).toFixed(2),num(j.paid).toFixed(2)]))
     .concat([[],["التاريخ","طلب خدمة","النوع","السعر","التكلفة","الربح","المدفوع"]])
     .concat(sv.filter(x=>inR(x.date)).map(x=>[x.date,x.name,SVC_TYPES[x.type]||x.type||"",x.total.toFixed(2),x.cost.toFixed(2),(x.total-x.cost).toFixed(2),x.paid.toFixed(2)]));
   deliver(`incira-report-${repKind}-${today()}.csv`,"text/csv",PRO.toCSV(rows));
