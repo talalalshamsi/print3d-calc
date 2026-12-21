@@ -2,6 +2,8 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>اطلب طباعة ثلاثية الأبعاد</title>
 <meta name="description" content="اختر القطع والألوان والكمية، وأرسل طلبك في واتساب.">
@@ -12,7 +14,7 @@
 <meta property="og:description" content="اختر القطع والألوان والكمية، وأرسل طلبك في واتساب.">
 <meta property="og:image" content="https://talalalshamsi.github.io/print3d-calc/icon-512.png">
 <link rel="icon" type="image/png" href="favicon-32.png">
-<link rel="preload" href="plex-ar-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="tajawal-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 <style>
 body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
@@ -69,7 +71,7 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
       </div>
     </section>
     <p class="note center">الأسعار تقريبية، ويأكد لك المحل السعر النهائي والموعد في واتساب.</p>
-    <p class="credit">صفحة الطلب من <a href="./" target="_blank" rel="noopener">INCIRA · حاسبة 3D المجانية</a> — ترف · @tarafdesign9</p>
+    <p class="credit">صفحة الطلب من <a href="./" target="_blank" rel="noopener">INCIRA · حاسبة 3D المجانية</a> — <a href="https://www.instagram.com/incira.ae/" target="_blank" rel="noopener">@incira.ae</a></p>
   </div>
 </div></main>
 
@@ -78,6 +80,7 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
   <button type="button" id="send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.3-3.9A8 8 0 1 1 8 18.8z"/></svg>أرسل الطلب</button>
 </div></div>
 <div class="toast" id="toast" role="status"></div>
+<script src="catalog-pricing.js"></script>
 <script src="order.js"></script>
 </body>
 </html>
