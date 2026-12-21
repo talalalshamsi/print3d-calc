@@ -1,5 +1,7 @@
 # INCIRA PRO V8.6.1 — read-only website-order integration
 
+> **Status, 21 December 2026.** The read-only contract below is deployed. The Worker's real source now lives in the private repository `talalalshamsi/incira-orders-worker` (`worker-final.js`), which is the source of truth. `prepare-worker.mjs` and its fixed `BASELINE_SHA256` are kept on purpose as an audit record of the one-time transformation from the 2026-12-20 baseline: the test that it refuses any other source is a safety guard and stays. Do not update the baseline hash to make a newer Worker pass; review changes in `incira-orders-worker` instead. `read-only-auth.mjs` here and the matching block in `worker-final.js` must stay the same text (incira-orders-worker PR #1 brings them back in line; its `test-request-sync.mjs` checks the behaviour).
+
 The existing Cloudflare Worker `incira-orders-api` was inspected read-only on 2026-12-20. Its deployed admin inbox accepted only the full admin credential and returned the newest 200 records. No production code, configuration, credentials, or D1 data were modified.
 
 ## Review candidate

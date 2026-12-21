@@ -26,9 +26,13 @@ for(const [index,[name,g]] of seedOrders.entries()){
   d.getElementById("save").click();
   if(index<seedOrders.length-1){
     d.getElementById("newOrder").click();
-    d.querySelector('#sheetBody [data-service="3d"]').click();
-    type(w,d.querySelector('#sheetBody [data-customer]'),"Synthetic next order");
-    d.querySelector('#sheetBody [data-next]').click();
+    // v8.5+ asks which service first; older releases (v7.4) open a blank calculator directly.
+    const pick=d.querySelector('#sheetBody [data-service="3d"]');
+    if(pick){
+      pick.click();
+      type(w,d.querySelector('#sheetBody [data-customer]'),"Synthetic next order");
+      d.querySelector('#sheetBody [data-next]').click();
+    }
   }
 }
 w.location.hash="orders";w.dispatchEvent(new w.HashChangeEvent("hashchange"));
