@@ -1,5 +1,10 @@
-// Upgrade check: data written by an older release (e.g. v7.4 from main) must open in this build
+// Upgrade check: data written by an older release must open in this build
 // without loss. Run: JSDOM_PATH=.../jsdom node qa/upgrade-smoke.cjs <old-release-dir> <this-repo-dir>
+// BASELINE NOTE (V8.6.1): the seeding flow below drives the smart-order sheet
+// ([data-service="3d"]), which exists from V8.5.x onward — so <old-release-dir>
+// must be a V8.5.5 tree (the PR #37 base), NOT v7.4/main (v7.4 has no such
+// sheet and the seeding step cannot run against it). v7.4-format DATA opening
+// in this build is covered separately by driving v7.4's own save flow.
 // Simulation only (jsdom); a real iPhone over real data is still needed.
 "use strict";
 const {JSDOM,VirtualConsole}=require(process.env.JSDOM_PATH||"jsdom");
