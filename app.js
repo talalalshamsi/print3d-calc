@@ -559,12 +559,93 @@ function clearFormErr(body){
   const e=body.querySelector("[data-form-err]");if(e){e.hidden=true;e.textContent=""}
   for(const f of body.querySelectorAll(".field-err"))f.classList.remove("field-err");
 }
+/* Service-form fields whose label names a date render as native date
+   pickers (type="date"), like «التسليم» already does. Their stored value
+   is the picker's ISO yyyy-mm-dd — the same format «التسليم» has always
+   stored, and every consumer (summary, quote sheet, CSV) prints service
+   field values verbatim, so no conversion is needed anywhere. */
+const SERVICE_DATE_LABEL=/تاريخ|موعد/;
+const SVC_MONTHS={يناير:1,فبراير:2,مارس:3,أبريل:4,ابريل:4,مايو:5,يونيو:6,يوليو:7,أغسطس:8,اغسطس:8,سبتمبر:9,أكتوبر:10,اكتوبر:10,نوفمبر:11,ديسمبر:12};
+const svcIso=(y,m,d)=>{if(!(m>=1&&m<=12&&d>=1&&d<=31))return "";const dt=new Date(y,m-1,d);return dt.getFullYear()===y&&dt.getMonth()===m-1&&dt.getDate()===d?y+"-"+String(m).padStart(2,"0")+"-"+String(d).padStart(2,"0"):""};
+/* Free-text extractor for the service form's «لصق طلب واتساب» box.
+   The calculator's paste (pasteSheet) only decodes the structured #P3D
+   token inside order-link messages — it cannot read a free-text service
+   request — so this small dedicated extractor covers the service form,
+   following the spool form's inline extract pattern. Conservative: it
+   fills only what it can point at (a labelled line, a UAE phone pattern,
+   a recognisable date, a known occasion word) and never touches money
+   fields; everything stays editable for the owner before saving. */
+function parseServicePaste(text,type){
+  const out={fields:{}};
+  const t=String(text||"").replace(/[٠-٩]/g,c=>"٠١٢٣٤٥٦٧٨٩".indexOf(c)).replace(/[۰-۹]/g,c=>"۰۱۲۳۴۵۶۷۸۹".indexOf(c));
+  if(!t.trim())return out;
+  const fields=SERVICE_FIELDS[type]||[];
+  const labelled=(...labels)=>{for(const lb of labels){const m=t.match(new RegExp("(?:^|\\n)\\s*"+lb+"\\s*[:：-]\\s*([^\\n]+)"));if(m)return m[1].trim().replace(/\s+/g," ")}return ""};
+  const ph=t.replace(/[\s\-()]/g,"").match(/(?:\+?971|0)?5\d{8}/);
+  if(ph){let n=ph[0].replace(/^\+/,"");if(n.startsWith("971"))n="0"+n.slice(3);else if(n[0]!=="0")n="0"+n;out.phone=n}
+  const name=labelled("الاسم","اسمي","اسم العميل","اسم الزبون");
+  if(name)out.name=name.slice(0,120);
+  // Dates: ISO, d/m/yyyy, or «d month-name [yyyy]». A تسليم/استلام word
+  // just before a date marks it as the delivery date; a تاريخ/موعد word
+  // marks the occasion date; remaining dates fill occasion first, then
+  // delivery. All output is ISO, ready for the native date inputs.
+  const dates=[],pushDate=(iso,idx)=>{if(iso&&!dates.some(x=>x.iso===iso))dates.push({iso,idx})};
+  for(const m of t.matchAll(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/g))pushDate(svcIso(+m[1],+m[2],+m[3]),m.index);
+  for(const m of t.matchAll(/\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2})\b/g))pushDate(svcIso(+m[3],+m[2],+m[1]),m.index);
+  const monthAlt=Object.keys(SVC_MONTHS).join("|"),nowD=new Date(),todayIso=nowD.getFullYear()+"-"+String(nowD.getMonth()+1).padStart(2,"0")+"-"+String(nowD.getDate()).padStart(2,"0");
+  for(const m of t.matchAll(new RegExp("(\\d{1,2})\\s+("+monthAlt+")(?:\\s+(20\\d{2}))?","g"))){
+    let iso=svcIso(m[3]?+m[3]:nowD.getFullYear(),SVC_MONTHS[m[2]],+m[1]);
+    if(iso&&!m[3]&&iso<todayIso)iso=svcIso(nowD.getFullYear()+1,SVC_MONTHS[m[2]],+m[1]);
+    pushDate(iso,m.index);
+  }
+  const dateIdx=fields.findIndex(x=>SERVICE_DATE_LABEL.test(x));
+  let dueDate="",fieldDate="";
+  for(const d of dates){const before=t.slice(Math.max(0,d.idx-16),d.idx);if(/تسليم|استلام/.test(before)){if(!dueDate)dueDate=d.iso}else if(/تاريخ|موعد/.test(before)){if(!fieldDate)fieldDate=d.iso}}
+  for(const d of dates){if(d.iso!==dueDate&&d.iso!==fieldDate){if(dateIdx>=0&&!fieldDate)fieldDate=d.iso;else if(!dueDate)dueDate=d.iso}}
+  if(dueDate)out.due=dueDate;
+  if(dateIdx>=0&&fieldDate)out.fields[dateIdx]=fieldDate;
+  const setF=(lb,val)=>{const i=fields.indexOf(lb);if(i>=0&&val)out.fields[i]=String(val).slice(0,300)};
+  const occasion=labelled("المناسبة")||(()=>{for(const [re,val] of [[/مولود|مولودة/,"مولود"],[/زفاف|زواج|عرس|ملكة/,"زواج"],[/خطوبة/,"خطوبة"],[/تخرّج|تخرج/,"تخرج"],[/عيد ميلاد/,"عيد ميلاد"],[/حنّة|حنة/,"حنة"],[/عمرة/,"عمرة"]])if(re.test(t))return val;return ""})();
+  if(occasion){setF("المناسبة",occasion);setF("نوع المناسبة",occasion)}
+  if(type==="invite"){
+    const names=labelled("الأسماء","اسم المولود","اسم المولودة","اسم العروس","اسم العريس","اسم الخريج","اسم الخريجة");
+    if(names)setF("الأسماء",names);
+    const kind=/فيديو|متحركة/.test(t)?"فيديو":/دعوة\s*صورة|صورة\s*للدعوة|دعوة\s*ثابتة/.test(t)?"صورة":"";
+    if(kind)setF("نوع الدعوة",kind);
+  }
+  if(type==="event"){
+    const loc=labelled("الموقع","المكان");if(loc)setF("الموقع",loc);
+    const guests=labelled("عدد الضيوف","الضيوف")||(t.match(/(\d+)\s*(?:ضيف|ضيوف|شخص)/)||[])[1];
+    if(guests)setF("عدد الضيوف",guests);
+    const theme=labelled("الثيم");if(theme)setF("الثيم",theme);
+  }
+  if(type==="gift"){
+    const kind=labelled("نوع الهدية");if(kind)setF("نوع الهدية",kind);
+    const qty=labelled("الكمية")||(t.match(/(\d+)\s*(?:قطعة|حبة|هدايا|هدية)/)||[])[1];
+    if(qty)setF("الكمية",qty);
+    const wrap=labelled("التغليف");if(wrap)setF("التغليف",wrap);
+  }
+  if(type==="design")for(const lb of ["نوع التصميم","المقاسات","المتطلبات"]){const val=labelled(lb);if(val)setF(lb,val)}
+  return out;
+}
 function openServiceDraft(type,label){
   if(storageBlocked||roleBlocksView("calc")||!Object.hasOwn(SERVICE_FIELDS,type))return;
   const fields=SERVICE_FIELDS[type];
-  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'" maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><label>تكلفة الخدمة المباشرة (دون المخزون)<input data-cost type="number" min="0" step="0.01"></label><p class="form-err" data-form-err role="alert" hidden></p><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
+  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>رسالة العميل من واتساب (للتعبئة التلقائية)<textarea data-paste rows="3" placeholder="الصق رسالة الطلب كاملة هنا ثم اضغط «تعبئة الحقول من النص»"></textarea></label><button class="btn2" type="button" data-paste-fill>تعبئة الحقول من النص</button><p class="note" data-paste-hint role="status" hidden></p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'"'+(SERVICE_DATE_LABEL.test(x)?' type="date"':'')+' maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><label>تكلفة الخدمة المباشرة (دون المخزون)<input data-cost type="number" min="0" step="0.01"></label><p class="form-err" data-form-err role="alert" hidden></p><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
     const v=k=>body.querySelector('[data-'+k+']').value.trim();
     const el=k=>body.querySelector('[data-'+k+']');
+    body.querySelector("[data-paste-fill]").onclick=()=>{
+      const hint=body.querySelector("[data-paste-hint]");
+      const parsed=parseServicePaste(body.querySelector("[data-paste]").value,type);
+      const filled=[];
+      const put=(elm,val,lb)=>{if(elm&&val&&!elm.value){elm.value=val;filled.push(lb)}};
+      put(el("name"),parsed.name,"اسم العميل");
+      put(el("phone"),parsed.phone,"الهاتف");
+      put(el("due"),parsed.due,"التسليم");
+      for(const [i,val] of Object.entries(parsed.fields))put(body.querySelector('[data-field="'+i+'"]'),val,fields[i]);
+      hint.hidden=false;
+      hint.textContent=filled.length?"تم اقتراح: "+filled.join("، ")+" — راجع كل شيء قبل الحفظ، والباقي عبّه بنفسك.":"ما لقيت بيانات واضحة في النص — عبّ الحقول بنفسك.";
+    };
     // Same rejection set as before, but each case names itself and its field(s).
     const problem=()=>{
       const name=v("name"),price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
@@ -585,9 +666,37 @@ function openServiceDraft(type,label){
       const record={id:uid(),type,name,phone:v("phone"),due:v("due"),price,paid,cost,fields:fields.map((label,i)=>({label,value:body.querySelector('[data-field="'+i+'"]').value.trim()})),created:Date.now(),user:pro.cur};
       const before=clone(pro);
       try{if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];pro.serviceDrafts.push(record);savePro()}catch(e){pro=before;return}
-      closeSheet();toast("تم حفظ مسودة الخدمة");
+      closeSheet();openServiceDraftSaved(record,label);
     };
     return ()=>body.removeEventListener("input",onInput);
+  });
+}
+/* Shared confirmation step for service records (manual drafts and quoted
+   web requests): the one place that flips a record to "confirmed". The
+   drafts list and the post-save sheet both go through here so the
+   behaviour (owner record, rollback on storage failure, web-pending
+   exclusion) can never drift apart. */
+function confirmServiceRecord(record){
+  if(!record||record.status==="confirmed"||record.status==="web-pending")return false;
+  const before=clone(pro);
+  try{record.status="confirmed";record.confirmedAt=Date.now();savePro()}catch(e){pro=before;return false}
+  return true;
+}
+/* Post-save step for a MANUAL service draft: saving used to end with a
+   toast alone, so the confirm button (in «مسودات الخدمات») was easy to
+   miss. This sheet offers the same confirmation immediately, or keeps
+   the record as a draft. Web-pending records never pass through here —
+   they still get priced first via openWebQuote. */
+function openServiceDraftSaved(record,label){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  sheet("تم حفظ المسودة",'<p class="note"><b>'+esc(record.name)+'</b> · '+esc(label)+' · '+esc(String(record.price))+'</p><p class="note">المسودة لا تدخل التقارير ولا تصدر فاتورة بعد. «تأكيد الطلب الآن» يحوّلها إلى طلب فعلي فورًا بنفس خطوة التأكيد المعتادة، أو اتركها مسودة وأكّدها لاحقًا من «مسودات الخدمات».</p><button class="btn2 pri2" type="button" data-confirm-now>تأكيد الطلب الآن</button><button class="btn2" type="button" data-keep-draft>تركها مسودة</button>',body=>{
+    body.querySelector("[data-confirm-now]").onclick=()=>{
+      if(storageBlocked||roleBlocksView("calc"))return;
+      const current=(pro.serviceDrafts||[]).find(x=>x.id===record.id&&x.user===pro.cur);
+      if(!confirmServiceRecord(current)){toast("تعذر التأكيد — المسودة محفوظة كما هي");return}
+      closeSheet();openServiceOrderSummary(record.id);toast("تم تأكيد الطلب ✓");
+    };
+    body.querySelector("[data-keep-draft]").onclick=()=>{closeSheet();toast("تم حفظ مسودة الخدمة")};
   });
 }
 function openWebQuote(id){
@@ -686,9 +795,7 @@ function openServiceDrafts(){
       const quote=e.target.closest("[data-quote-service]");if(quote){openWebQuote(quote.dataset.quoteService);return}
       const button=e.target.closest("[data-confirm-service]");if(!button||storageBlocked||roleBlocksView("calc"))return;
       const record=pro.serviceDrafts.find(x=>x.id===button.dataset.confirmService&&x.user===pro.cur);
-      if(!record||record.status==="confirmed"||record.status==="web-pending")return;
-      const before=clone(pro);
-      try{record.status="confirmed";record.confirmedAt=Date.now();savePro()}catch(e){pro=before;return}
+      if(!confirmServiceRecord(record))return;
       closeSheet();openServiceDrafts();
     });
   });
