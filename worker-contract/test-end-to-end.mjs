@@ -13,7 +13,7 @@ const sql=new DatabaseSync(':memory:');
 sql.exec('CREATE TABLE requests(id TEXT PRIMARY KEY,created_at TEXT NOT NULL,name TEXT,phone TEXT,service TEXT,occasion TEXT,delivery TEXT,emirate TEXT,quantity TEXT,details TEXT,status TEXT)');
 const insert=sql.prepare('INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,?,?,?)');
 const count=405;
-for(let i=0;i<count;i++)insert.run('synthetic-'+String(i).padStart(4,'0'),'2026-12-20 10:'+String(Math.floor(i/100)).padStart(2,'0')+':00','عميلة تجريبية','0500000000','دعوة رقمية','مولود','2027-01-15','العين','10','Synthetic data','new');
+for(let i=0;i<count;i++)insert.run('synthetic-'+String(i).padStart(4,'0'),'2026-12-20 10:00:00','عميلة تجريبية','0500000000','دعوة رقمية','مولود','2027-01-15','العين','10','Synthetic data','new');
 const reads=[],writes=[];
 function wrap(stmt,args=[]){return {bind:(...next)=>wrap(stmt,next),all:async()=>{reads.push(stmt.sourceSQL);return {results:stmt.all(...args)}},run:async()=>{writes.push(stmt.sourceSQL);const r=stmt.run(...args);return {meta:{changes:Number(r.changes)}}}};}
 const admin=['SYNTHETIC','ADMIN','TEST','ONLY','0123456789'].join('-');
@@ -42,6 +42,6 @@ try{
   assert.ok(client.c.pro.serviceDrafts.every(r=>r.status==='web-pending'&&r.price===0&&r.paid===0&&r.stockUsage===undefined));assert.equal(client.c.pro.acc[0].qty,5);assert.equal(writes.length,0);assert.equal(sql.prepare("SELECT count(*) AS n FROM requests WHERE status='new'").get().n,count);pass('no source mutation, stock deductions, prices or paid amount');
   result=await client.c.syncWebOrders(localFetch);assert.equal(result.added,0);assert.equal(client.saves,1);assert.equal(client.c.pro.serviceDrafts.length,count);pass('retry does not duplicate');
   const interrupted=makeClient();interrupted.c.setWebSyncToken(read);let pages=0;result=await interrupted.c.syncWebOrders(async(...args)=>{if(++pages===2)throw Error('synthetic disconnect');return localFetch(...args);});assert.equal(result.reason,'connection');assert.equal(interrupted.c.pro.serviceDrafts.length,0);assert.equal(interrupted.saves,0);assert.equal(interrupted.store.size,0);pass('page-two interruption prevents ALL partial client writes');
-  const wrong=makeClient();wrong.c.setWebSyncToken(admin);result=await wrong.c.syncWebOrders(localFetch);assert.equal(result.reason,'unauthorized');assert.equal(wrong.c.webSyncHasToken(),false);assert.equal(wrong.c.pro.serviceDrafts.length,0);assert.equal(writes.length,0);assert.ok(reads.every(q=>/^SELECT\s/i.test(q)));pass('legacy admin key cannot be used by the real PRO client for sync');
+  const wrong=makeClient();wrong.c.setWebSyncToken(admin);result=await wrong.c.syncWebOrders(localFetch);assert.equal(result.reason,'unauthorized');assert.equal(wrong.c.webSyncHasToken(),false);assert.equal(wrong.c.pro.serviceDrafts.length,0);assert.equal(writes.length,0);assert.ok(reads.length>0);assert.ok(reads.every(q=>/^SELECT\s/i.test(q)));pass('legacy admin key cannot be used by the real PRO client for sync');
   console.log('End-to-end checks: '+checks+'/'+checks);
 }finally{sql.close();}
