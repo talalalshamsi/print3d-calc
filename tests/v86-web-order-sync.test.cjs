@@ -347,3 +347,33 @@ test('failed or repeating cursor aborts the full batch without writes or waterma
   let n=0;const broken=async()=>{if(++n>1)throw Error('offline');return {ok:true,status:200,json:async()=>({ok:true,scope:'inbox:read',requests:[row('not-saved')],nextCursor:'second'})}};
   assert.equal((await c.syncWebOrders(broken)).reason,'connection');assert.equal(JSON.stringify(c.pro),before);
 });
+
+test('F1 scenario: mixed statuses — only rows still new on the server surface as drafts',async()=>{
+  const {c}=setup();seedRefs(c);c.setWebSyncToken(RO);
+  const rows=[row('fresh'),row('already-imported',{status:'imported'}),row('axed',{status:'cancelled'}),row('looked-at',{status:'seen'})];
+  const res=await c.syncWebOrders(contractFetch(rows));
+  assert.equal(res.ok,true);
+  assert.equal(res.added,1,'only the still-new row may be imported');
+  assert.deepEqual(plain(c.pro.serviceDrafts.map(x=>x.webId)),['fresh']);
+  assert.deepEqual(plain(c.webSyncConfig().refs),['fresh'],'tombstones advance only for imported rows');
+  const again=await c.syncWebOrders(contractFetch(rows));
+  assert.equal(again.added,0,'a rerun stays clean');
+});
+
+test('F2 scenario: manual file import writes tombstones, so a locally deleted import cannot resurrect via sync',async()=>{
+  const {c}=setup();seedRefs(c);
+  const fileBtn={disabled:false,onclick:null},syncBtn={onclick:null};
+  const fileInput={files:[{size:1000,text:async()=>JSON.stringify({schema:'incira.web.requests.v1',requests:[row('m1'),row('m2')]})}]};
+  const body={querySelector(sel){return sel==='[data-web-file]'?fileInput:sel==='[data-web-import]'?fileBtn:sel==='[data-web-sync-open]'?syncBtn:null},contains:()=>true};
+  c.sheet=(title,html,mount)=>mount(body);
+  c.openWebRequestImport();
+  assert.equal(typeof fileBtn.onclick,'function','the import sheet wires its button');
+  await fileBtn.onclick();
+  assert.deepEqual(plain(c.pro.serviceDrafts.map(x=>x.webId).sort()),['m1','m2'],'both file rows import as drafts');
+  assert.deepEqual(plain([...c.webSyncConfig().refs].sort()),['m1','m2'],'manual import must persist tombstones for its rows');
+  c.pro.serviceDrafts=c.pro.serviceDrafts.filter(x=>x.webId!=='m1');
+  c.setWebSyncToken(RO);
+  const res=await c.syncWebOrders(contractFetch([row('m1')]));
+  assert.equal(res.added,0,'the tombstone from the manual import blocks resurrection');
+  assert.equal(c.pro.serviceDrafts.length,1);
+});

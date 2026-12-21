@@ -56,7 +56,10 @@ export async function readSyncInbox(req,env,scope){
   try{if(cursors.length)cursor=syncDecodeCursor(cursors[0]);}catch{return {status:400,body:{error:'invalid cursor'}};}
   const columns='SELECT id,created_at,name,phone,service,occasion,delivery,emirate,quantity,details,status FROM requests';
   const order=' ORDER BY created_at DESC,id DESC LIMIT 201';
-  const query=cursor?env.DB.prepare(columns+' WHERE (created_at < ? OR (created_at = ? AND id < ?))'+order).bind(cursor[0],cursor[0],cursor[1]):env.DB.prepare(columns+order);
+  // Only still-new requests are sync candidates (F1): the status lifecycle
+  // moves rows on (seen/imported/cancelled), and a row that already left
+  // 'new' must never surface in PRO as a fresh web order.
+  const query=cursor?env.DB.prepare(columns+" WHERE status='new' AND (created_at < ? OR (created_at = ? AND id < ?))"+order).bind(cursor[0],cursor[0],cursor[1]):env.DB.prepare(columns+" WHERE status='new'"+order);
   const {results}=await query.all();
   if(!Array.isArray(results)||results.length>SYNC_PAGE_SIZE+1)throw Error('invalid inbox page');
   const requests=results.slice(0,SYNC_PAGE_SIZE);

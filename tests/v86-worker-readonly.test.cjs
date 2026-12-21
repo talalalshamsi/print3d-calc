@@ -13,12 +13,27 @@ test('misconfigured, absent, short or identical key fails closed for sync, not l
 test('expired or malformed expiry is rejected; valid future one works',async()=>{for(const expiration of ['2000-01-01T00:00:00Z','not-a-date'])assert.deepEqual(await check('/admin/inbox','GET',read,'1',{...env,SYNC_READ_TOKEN_EXPIRES_AT:expiration}),{mode:'reject',status:401,error:'expired'});assert.equal((await check('/admin/inbox','GET',read,'1',{...env,SYNC_READ_TOKEN_EXPIRES_AT:'2999-01-01T00:00:00Z'})).mode,'read-only');});
 test('malformed marker and oversized authorization fail closed',async()=>{assert.equal((await check('/admin/inbox','GET',read,'anything')).status,403);assert.equal((await check('/admin/inbox','GET','x'.repeat(1100),'1')).status,401);});
 test('source preparation rejects any Worker baseline drift',async()=>{const {prepareWorker}=await import('../worker-contract/prepare-worker.mjs');assert.throws(()=>prepareWorker('not current worker',''),/baseline changed/);});
+test('read-only inbox filters to still-new requests in both page forms (F1)',async()=>{
+  const {readSyncInbox}=await auth;
+  const statements=[];
+  const DB={prepare(sql){const entry={sql,args:[]};statements.push(entry);const stmt={bind(...args){entry.args=args;return stmt},all:async()=>({results:[]})};return stmt}};
+  const first=await readSyncInbox(req('/admin/inbox','GET',read,'1'),{DB},'inbox:read');
+  assert.equal(first.status,200);
+  assert.match(statements[0].sql,/WHERE status='new'/,'page one must carry the status filter');
+  const cursor=Buffer.from(JSON.stringify(['2026-12-20 10:00:00','42'])).toString('base64url');
+  const second=await readSyncInbox(req('/admin/inbox?cursor='+cursor,'GET',read,'1'),{DB},'inbox:read');
+  assert.equal(second.status,200);
+  assert.match(statements[1].sql,/WHERE status='new' AND \(created_at < \? OR \(created_at = \? AND id < \?\)\)/,'the cursor page must keep the filter ahead of the keyset condition');
+  assert.deepEqual(statements[1].args,['2026-12-20 10:00:00','2026-12-20 10:00:00','42']);
+});
 test('read-only inbox pages older orders with a stable bound keyset cursor',async()=>{
   const {readSyncInbox}=await auth;
   const rows=Array.from({length:201},(_,i)=>({id:String(1000-i),created_at:'2026-12-20 10:00:00'}));
   let statements=[];
   const DB={prepare(sql){const entry={sql,args:[]};statements.push(entry);return {all:async()=>({results:rows}),bind(...args){entry.args=args;return {all:async()=>({results:[rows[200]]})}}};}};
   const first=await readSyncInbox(req('/admin/inbox','GET',read,'1'),{DB},'inbox:read');assert.equal(first.body.requests.length,200);assert.ok(first.body.nextCursor);assert.match(statements[0].sql,/ORDER BY created_at DESC,id DESC LIMIT 201/);
+  assert.match(statements[0].sql,/WHERE status='new'/,'the first page must filter to still-new requests (F1)');
   const next=await readSyncInbox(req('/admin/inbox?cursor='+first.body.nextCursor,'GET',read,'1'),{DB},'inbox:read');assert.equal(next.body.nextCursor,null);assert.equal(next.body.requests[0].id,rows[200].id);assert.deepEqual(statements[1].args,[rows[199].created_at,rows[199].created_at,rows[199].id]);assert.match(statements[1].sql,/created_at < \?/);
+  assert.match(statements[1].sql,/WHERE status='new' AND \(created_at < \?/,'the cursor page must keep the status filter (F1)');
   const len=statements.length;assert.equal((await readSyncInbox(req('/admin/inbox?cursor=invalid!', 'GET',read,'1'),{DB},'inbox:read')).status,400);assert.equal(statements.length,len);
 });

@@ -728,9 +728,10 @@ function openWebRequestImport(){
           seen.add(x.id);
           added.push(webRequestDraft(x,owner));
         }
-        if(!added.length){toast("لا توجد طلبات جديدة");return}
+        if(!added.length){addWebSyncRefs(rows.map(x=>x.id));toast("لا توجد طلبات جديدة");return}
         const before=clone(pro);
         try{pro.serviceDrafts=[...existing,...added];savePro()}catch(e){pro=before;throw e}
+        addWebSyncRefs(rows.map(x=>x.id));
         closeSheet();toast("تم استيراد "+added.length+" طلب للمراجعة");
       }catch(e){toast("تعذر استيراد الطلبات")}finally{button.disabled=false}
     };
@@ -776,7 +777,7 @@ function openWebRequestImport(){
      orders endpoint the business already owns. */
 const WEB_SYNC_API_DEFAULT="https://incira-orders-api.almazaji-ad.workers.dev";
 const WEB_SYNC_KEY="p3dcalc_websync_v1";
-const WEB_ROW_KEYS=["id","name","phone","service","occasion","delivery","emirate","quantity","details"];
+const WEB_ROW_KEYS=["id","name","phone","service","occasion","delivery","emirate","quantity","details","status"];
 let webSyncToken="",webSyncOwner=null;
 function setWebSyncToken(t){webSyncToken=String(t||"").trim();webSyncOwner=pro.cur}
 function clearWebSyncToken(){webSyncToken="";webSyncOwner=null}
@@ -795,6 +796,48 @@ function webSyncConfig(){
 }
 function saveWebSyncConfig(cfg){
   try{localStorage.setItem(WEB_SYNC_KEY+":"+encodeURIComponent(pro.cur),JSON.stringify({api:cfg.api||"",refs:[...new Set(cfg.refs||[])],lastSyncAt:cfg.lastSyncAt||0,lastOkAt:cfg.lastOkAt||0}))}catch(e){/* the config is a resume aid; the drafts' own webIds still dedupe */}
+}
+function addWebSyncRefs(ids){
+  // Tombstones for orders that entered through the manual file import:
+  // without them, deleting such a draft locally would let the automatic
+  // sync resurrect it later — the refs are the only memory of the deletion.
+  const cfg=webSyncConfig();
+  const refs=[...new Set([...cfg.refs,...(ids||[]).filter(x=>typeof x==="string"&&x)])];
+  if(refs.length===cfg.refs.length)return;
+  saveWebSyncConfig({...cfg,refs});
+}
+function collectWebSyncBackup(){
+  // The tombstone refs ride along with a backup so a restore on a fresh
+  // device keeps locally deleted synced orders deleted (F2). Refs and
+  // timestamps only: the read-only key is memory-only and is never part
+  // of any export. Returns undefined when no user has refs, so a backup
+  // made without any sync history keeps the exact old shape.
+  const users={};
+  const ids=new Set([...(Array.isArray(pro.users)?pro.users.map(u=>u&&u.id):[]),pro.cur].filter(x=>typeof x==="string"&&x));
+  for(const id of ids){
+    let c=null;
+    try{const raw=localStorage.getItem(WEB_SYNC_KEY+":"+encodeURIComponent(id));if(raw)c=JSON.parse(raw)}catch(e){}
+    if(!c||typeof c!=="object"||Array.isArray(c))continue;
+    const refs=Array.isArray(c.refs)?[...new Set(c.refs.filter(x=>typeof x==="string"&&x))]:[];
+    if(!refs.length)continue;
+    users[id]={refs,lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)};
+  }
+  return Object.keys(users).length?{users}:undefined;
+}
+function mergeWebSyncBackup(section){
+  // Union-merge a restored backup's refs into this device's sync storage:
+  // refs only ever grow, existing per-user settings are preserved, and a
+  // write failure is non-fatal (the refs are a dedupe aid; the drafts'
+  // own webIds still dedupe).
+  if(!section||typeof section!=="object"||Array.isArray(section)||!section.users||typeof section.users!=="object"||Array.isArray(section.users))return;
+  for(const [user,u] of Object.entries(section.users)){
+    if(!u||typeof u!=="object"||Array.isArray(u)||!Array.isArray(u.refs))continue;
+    const key=WEB_SYNC_KEY+":"+encodeURIComponent(user);
+    let cur={api:"",refs:[],lastSyncAt:0,lastOkAt:0};
+    try{const raw=localStorage.getItem(key);if(raw){const c=JSON.parse(raw);if(c&&typeof c==="object"&&!Array.isArray(c))cur={api:typeof c.api==="string"?c.api:"",refs:Array.isArray(c.refs)?c.refs.filter(x=>typeof x==="string"&&x):[],lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)}}}catch(e){}
+    const refs=[...new Set([...cur.refs,...u.refs.filter(x=>typeof x==="string"&&x)])];
+    try{localStorage.setItem(key,JSON.stringify({api:cur.api,refs,lastSyncAt:Math.max(cur.lastSyncAt,num(u.lastSyncAt)),lastOkAt:Math.max(cur.lastOkAt,num(u.lastOkAt))}))}catch(e){/* resume aid only; never fail over it */}
+  }
 }
 function webSyncApiBase(){
   return WEB_SYNC_API_DEFAULT;
@@ -846,6 +889,11 @@ async function syncWebOrders(fetchImpl){
   for(const row of rows){
     const raw={};
     for(const k of WEB_ROW_KEYS)raw[k]=row&&typeof row[k]==="string"?row[k]:"";
+    // Defence in depth for F1: a row whose server status has moved past
+    // 'new' (seen/imported/cancelled) is never surfaced as a fresh web
+    // order, even if an older inbox build returns it. A missing status
+    // (legacy payloads) keeps the previous behaviour.
+    if(raw.status&&raw.status!=="new")continue;
     let x;
     try{x=parseWebRequests({schema:"incira.web.requests.v1",requests:[raw]})[0]}catch(e){invalid++;continue}
     if(seen.has(x.id))continue;
@@ -2679,7 +2727,7 @@ async function deliver(name,type,text){
   return true;
 }
 $("expJson").onclick=async()=>{
-  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit}));
+  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined}));
   if(ok){S.lastBackup=Date.now();writeLS(K.set,S);renderLastBk();renderHome();toast("تمام، أخذت نسخة احتياطية ✓")}
 };
 function renderLastBk(){const lb=num(S.lastBackup);$("lastBk").textContent=lb?`آخر نسخة: ${ymd(new Date(lb))}.`:"ما خذت نسخة للحين."}
@@ -2714,6 +2762,10 @@ function inspectBackup(d){
   if(owns("invs")&&!d.invs.every(x=>x.id&&x.no&&(x.kind==="inv"||x.kind==="rcp")))fail("بيانات المستندات غير صالحة");
   if(owns("pro")&&(!record(d.pro)||d.pro.users!=null&&(!Array.isArray(d.pro.users)||!d.pro.users.every(u=>record(u)&&u.id&&typeof u.name==="string"))||d.pro.tasks!=null&&(!Array.isArray(d.pro.tasks)||!d.pro.tasks.every(t=>record(t)&&t.id))||d.pro.acc!=null&&(!Array.isArray(d.pro.acc)||!d.pro.acc.every(a=>record(a)&&a.id&&typeof a.name==="string"))))fail("بيانات المستخدمين أو المهام غير صالحة");
   if(owns("audit")&&(!Array.isArray(d.audit)||!d.audit.every(a=>record(a)&&a.id)))fail("سجل العمليات غير صالح");
+  if(owns("webSync")&&d.webSync!=null){
+    if(!record(d.webSync)||!record(d.webSync.users))fail("بيانات مزامنة طلبات الموقع غير صالحة");
+    for(const u of Object.values(d.webSync.users))if(!record(u)||!Array.isArray(u.refs)||u.refs.length>5000||!u.refs.every(r=>typeof r==="string"&&r&&r.length<=200))fail("بيانات مزامنة طلبات الموقع غير صالحة");
+  }
   const replaces=[],merges=[];
   if(v>=4&&owns("S")||v<4&&owns("settings"))replaces.push("الإعدادات");
   if(v>=4&&owns("printers"))replaces.push("الطابعات");
@@ -2725,6 +2777,7 @@ function inspectBackup(d){
   if(owns("pro")&&d.pro.serviceDrafts!=null&&(!Array.isArray(d.pro.serviceDrafts)||!d.pro.serviceDrafts.every(x=>record(x)&&typeof x.id==="string"&&typeof x.name==="string"&&typeof x.user==="string"&&["event","invite","gift","design","other"].includes(x.type)&&Number.isFinite(x.price)&&Number.isFinite(x.paid)&&x.price>=0&&x.paid>=0&&x.paid<=x.price&&(x.cost==null||Number.isFinite(x.cost)&&x.cost>=0)&&Array.isArray(x.fields)&&x.fields.every(f=>record(f)&&typeof f.label==="string"&&typeof f.value==="string"))))fail("مسودات الخدمات غير صالحة");
   if(owns("pro")&&Array.isArray(d.pro.acc)&&d.pro.acc.length)replaces.push("الإكسسوارات ("+d.pro.acc.length+")");
   if(owns("pro")&&Array.isArray(d.pro.tasks)&&d.pro.tasks.length)merges.push("المهام ("+d.pro.tasks.length+")");
+  if(owns("webSync")&&record(d.webSync)&&record(d.webSync.users)){const n=Object.values(d.webSync.users).reduce((s,u)=>s+(record(u)&&Array.isArray(u.refs)?u.refs.length:0),0);if(n)merges.push("مراجع طلبات الموقع ("+n+")")}
   if(!replaces.length&&!merges.length)fail("ملف النسخة ما يحتوي أقسام قابلة للاستعادة");
   return {version:v,replaces,merges};
 }
@@ -2992,6 +3045,11 @@ function applyImportedBackup(d,fxRate){
     if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;
     rollback=persistImportedState();
     renderImportedState();
+    // Web-sync tombstones (F2): merge the backup's refs into this device's
+    // sync storage so an order deleted on the source device stays deleted
+    // here. Best-effort and strictly after the state commit: a failure
+    // here must never fail or roll back the restore itself.
+    if(d.webSync&&typeof mergeWebSyncBackup==="function"){try{mergeWebSyncBackup(d.webSync)}catch(e){}}
     return added;
   }catch(err){
     let rollbackFailed=false;
