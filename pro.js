@@ -101,11 +101,16 @@
     return {from:ymd(from),to:ymd(d),prevFrom:ymd(pFrom),prevTo:ymd(pTo)};
   }
   // Revenue = delivered/active orders by order date; real profit = revenue − order cost − other expenses.
+  // A sold order whose cost was never recorded (total > 0 but no positive cost)
+  // has an UNKNOWN cost — it is never silently treated as a zero cost: the
+  // profit figures are then estimates, flagged via costComplete/unknownCost.
+  const costUnknown=r=>pos(r.total)>0&&!(pos(r.totalCost)>0);
   function report(jobs,exps,from,to,cur){
     const inR=s=>String(s||"")>=from&&String(s||"")<=to;
     const sold=(jobs||[]).filter(j=>j.st!=="cancel"&&inR(j.date)&&(!cur||!j.R.cur||j.R.cur===cur));
     const revenue=sold.reduce((a,j)=>a+pos(j.R.total),0);
     const cost=sold.reduce((a,j)=>a+pos(j.R.totalCost),0);
+    const unknownCost=sold.filter(j=>costUnknown(j.R)).length;
     const expenses=(exps||[]).filter(e=>inR(e.t||e.date)&&(!cur||!e.cur||e.cur===cur)).reduce((a,e)=>a+pos(e.amt),0);
     const received=sold.reduce((a,j)=>a+Math.min(pos(j.paid),pos(j.R.total)),0);
     const items=new Map();
@@ -115,7 +120,29 @@
         r.q+=pos(it.q,1);r.revenue+=pos(j.R.total)*share;r.profit+=(pos(j.R.total)-pos(j.R.totalCost))*share;items.set(k,r)}
     }
     const best=[...items.values()].sort((a,b)=>b.profit-a.profit).slice(0,5);
-    return {orders:sold.length,revenue,cost,grossProfit:revenue-cost,expenses,netProfit:revenue-cost-expenses,received,receivable:revenue-received,best};
+    return {orders:sold.length,revenue,cost,grossProfit:revenue-cost,expenses,netProfit:revenue-cost-expenses,received,receivable:revenue-received,best,costComplete:unknownCost===0,unknownCost};
+  }
+  // Unified finance (V8.5): print jobs + confirmed service orders in one report.
+  // services rows are pre-normalised by the caller: {date,total,cost,paid,cur,costKnown}.
+  // cost is the actual cost (direct cost + deducted stock cost). A service whose
+  // direct cost is unknown (costKnown === false) never counts as a zero cost:
+  // its profit is an estimate and the report flags it, exactly like print jobs.
+  // Rows without a costKnown flag fall back to the print rule (total > 0 with
+  // no positive cost = unknown); an explicit costKnown:true with cost 0 is a
+  // real, known zero cost.
+  function reportAll(jobs,services,exps,from,to,cur){
+    const base=report(jobs,exps,from,to,cur);
+    const inR=s=>String(s||"")>=from&&String(s||"")<=to;
+    const sold=(services||[]).filter(r=>r&&inR(r.date)&&(!cur||!r.cur||r.cur===cur));
+    const sRevenue=sold.reduce((a,r)=>a+pos(r.total),0);
+    const sCost=sold.reduce((a,r)=>a+pos(r.cost),0);
+    const sReceived=sold.reduce((a,r)=>a+Math.min(pos(r.paid),pos(r.total)),0);
+    const sUnknown=sold.filter(r=>r.costKnown===false||(r.costKnown==null&&pos(r.total)>0&&!(pos(r.cost)>0))).length;
+    const svc={orders:sold.length,revenue:sRevenue,cost:sCost,grossProfit:sRevenue-sCost,received:sReceived,receivable:sRevenue-sReceived,costComplete:sUnknown===0,unknownCost:sUnknown};
+    return {...base,print:{orders:base.orders,revenue:base.revenue,cost:base.cost,grossProfit:base.grossProfit,received:base.received,receivable:base.receivable,costComplete:base.costComplete,unknownCost:base.unknownCost},services:svc,
+      orders:base.orders+svc.orders,revenue:base.revenue+sRevenue,cost:base.cost+sCost,grossProfit:base.grossProfit+svc.grossProfit,
+      received:base.received+sReceived,receivable:base.receivable+svc.receivable,netProfit:base.netProfit+svc.grossProfit,
+      costComplete:base.costComplete&&svc.costComplete,unknownCost:base.unknownCost+sUnknown};
   }
   function toCSV(rows){return "\ufeff"+rows.map(r=>r.map(c=>{const s=String(c??"");return /[",\n;]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(",")).join("\r\n")}
 
@@ -245,5 +272,5 @@
     return {W,H,per,pages};
   }
 
-  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });

@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.4.0";
+const APP_VERSION="8.6.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -118,6 +118,11 @@ function load(){
   prods=readLS(K.prod,[]); if(!Array.isArray(prods))prods=[];
   exps=readLS(K.exp,[]); if(!Array.isArray(exps))exps=[];
   invs=readLS(K.inv,[]); if(!Array.isArray(invs))invs=[];
+  // One currency everywhere (V8.5.2): documents and expenses follow the shop
+  // currency, exactly like orders do in migrateJob — so orders, invoices and
+  // reports can never drift into different currencies after a settings change.
+  exps.forEach(e=>{if(e)e.cur=S.cur});
+  invs.forEach(d=>{if(d)d.cur=S.cur});
   pro={users:[],cur:"",tasks:[],acc:[],...readLS(K.pro,{})};if(!Array.isArray(pro.users))pro.users=[];if(!Array.isArray(pro.tasks))pro.tasks=[];if(!Array.isArray(pro.acc))pro.acc=[];if(!isRecord(pro.cust))pro.cust={};if(!Array.isArray(pro.plan))pro.plan=[];
   audit=readLS(K.audit,[]);
   for(const jb of jobs){if(jb.R&&!jb.R.bd&&jb.d){const c=compute(jb.d);jb.R.bd=c.parts.map(p=>[p[0],+p[1].toFixed(3)]);jb.R.kwh=+c.kwh.toFixed(3);jb.R.pid=c.pid;jb.R.est=1}}
@@ -134,6 +139,7 @@ function load(){
 }
 function migrateJob(j){
   if(!j||!j.R)return;
+  j.R.cur=S.cur;   // one shop currency for every order (V8.5.2): the label follows the settings, amounts are never converted
   if(j.R.total==null){ // v1–v3 job: price/cost were per piece
     const R=j.R,q=R.q||1;
     j.R={total:R.price*q,totalCost:R.cost*q,w:R.w*q,h:R.h*q,q,cur:R.cur,mat:R.mat,items:[{name:"",mat:R.mat,q,w:R.w,h:R.h}]};
@@ -480,6 +486,10 @@ $("parts").addEventListener("input",e=>{
   if(ek)p.est[ek]=e.target.value;
   partInfo(box,p);saveDraft();recalc();
 });
+$("parts").addEventListener("input",()=>{ // v8.5.5: clear the persistent save error once a weight or a time exists
+  const e=$("jobErr");if(!e||e.hidden)return;
+  const R=quoteState().R;if(R.w>0||R.h>0)clearJobErr();
+});
 $("parts").addEventListener("change",e=>{if(e.target.dataset.k==="spool"){const [,p]=partOf(e.target);if(p){p.spool=e.target.value;saveDraft()}}});
 $("parts").addEventListener("click",e=>{
   const b=e.target.closest("button[data-act]");if(!b)return;
@@ -532,8 +542,427 @@ $("customOn").addEventListener("change",()=>{draft.custom=$("customOn").checked;
 $("rushOn").addEventListener("change",()=>{draft.noRush=!$("rushOn").checked;saveDraft();recalc()});
 $("mChips").addEventListener("click",e=>{const b=e.target.closest("button[data-m]");if(!b)return;$("margin").value=b.dataset.m;draft.margin=b.dataset.m;saveDraft();recalc()});
 $("payChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const t=quoteState().R.total,v=+b.dataset.p;draft.paid=v?String(+(t*v/100).toFixed(2)):"";$("paid").value=draft.paid;saveDraft();recalc()});
-function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
-$("newOrder").onclick=startNewOrder;
+function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();clearJobErr();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
+const SERVICE_FIELDS={event:["نوع المناسبة","الموقع","عدد الضيوف","الثيم"],invite:["نوع الدعوة","المناسبة","الأسماء","التاريخ"],gift:["نوع الهدية","الكمية","التغليف"],design:["نوع التصميم","المقاسات","المتطلبات"],other:["وصف الخدمة"]};
+/* ============ persistent in-form validation errors (v8.5.5) ============ */
+/* A rejected save used to be signalled by the toast alone (~2.4 s, easy to
+   miss, no hint which field). These helpers keep a specific message inside
+   the form until the input is corrected, and highlight the field(s). */
+function showFormErr(body,p){
+  const e=body.querySelector("[data-form-err]");if(!e)return;
+  for(const f of body.querySelectorAll(".field-err"))f.classList.remove("field-err");
+  e.textContent=p.msg;e.hidden=false;
+  for(const f of p.fields)if(f)f.classList.add("field-err");
+  const first=p.fields.find(f=>f);if(first&&first.scrollIntoView)first.scrollIntoView({block:"nearest"});
+}
+function clearFormErr(body){
+  const e=body.querySelector("[data-form-err]");if(e){e.hidden=true;e.textContent=""}
+  for(const f of body.querySelectorAll(".field-err"))f.classList.remove("field-err");
+}
+function openServiceDraft(type,label){
+  if(storageBlocked||roleBlocksView("calc")||!Object.hasOwn(SERVICE_FIELDS,type))return;
+  const fields=SERVICE_FIELDS[type];
+  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'" maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><label>تكلفة الخدمة المباشرة (دون المخزون)<input data-cost type="number" min="0" step="0.01"></label><p class="form-err" data-form-err role="alert" hidden></p><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
+    const v=k=>body.querySelector('[data-'+k+']').value.trim();
+    const el=k=>body.querySelector('[data-'+k+']');
+    // Same rejection set as before, but each case names itself and its field(s).
+    const problem=()=>{
+      const name=v("name"),price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
+      if(!name)return{msg:"اسم العميل مطلوب — اكتب اسم العميل قبل الحفظ",fields:[el("name")]};
+      if(!Number.isFinite(price)||price<0)return{msg:"السعر غير صالح — اكتب سعرًا صحيحًا (صفر أو أكثر)",fields:[el("price")]};
+      if(!Number.isFinite(paid)||paid<0)return{msg:"العربون غير صالح — اكتب مبلغًا صحيحًا (صفر أو أكثر)",fields:[el("paid")]};
+      if(paid>price)return price<=0?{msg:"العربون أكبر من السعر — اكتب السعر أولًا؛ العربون لا يتجاوز السعر",fields:[el("price"),el("paid")]}:{msg:"العربون أكبر من السعر — خفّض العربون أو ارفع السعر",fields:[el("paid"),el("price")]};
+      if(!Number.isFinite(cost)||cost<0)return{msg:"التكلفة غير صالحة — اكتب تكلفة صحيحة (صفر أو أكثر)",fields:[el("cost")]};
+      return null;
+    };
+    const onInput=()=>{if(!body.querySelector("[data-save]"))return;const e=body.querySelector("[data-form-err]");if(e&&!e.hidden){const p=problem();if(p)showFormErr(body,p);else clearFormErr(body)}};
+    body.addEventListener("input",onInput);
+    body.querySelector('[data-save]').onclick=()=>{
+      if(storageBlocked||roleBlocksView("calc"))return;
+      const p=problem();
+      if(p){showFormErr(body,p);toast("راجع الاسم والسعر والعربون والتكلفة");return}
+      const name=v("name"),price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
+      const record={id:uid(),type,name,phone:v("phone"),due:v("due"),price,paid,cost,fields:fields.map((label,i)=>({label,value:body.querySelector('[data-field="'+i+'"]').value.trim()})),created:Date.now(),user:pro.cur};
+      const before=clone(pro);
+      try{if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];pro.serviceDrafts.push(record);savePro()}catch(e){pro=before;return}
+      closeSheet();toast("تم حفظ مسودة الخدمة");
+    };
+    return ()=>body.removeEventListener("input",onInput);
+  });
+}
+function openWebQuote(id){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const owner=pro.cur, record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
+  if(!record)return;
+  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required></label><label>العربون<input data-paid type="number" min="0" step="0.01" value="0"></label><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
+    const v=k=>body.querySelector("[data-"+k+"]").value.trim();
+    const el=k=>body.querySelector("[data-"+k+"]");
+    // Same rejection set as before, but each case names itself and its field(s).
+    const problem=()=>{
+      const price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
+      if(!v("price"))return{msg:"السعر مطلوب — اكتب السعر الإجمالي قبل الحفظ",fields:[el("price")]};
+      if(!v("cost"))return{msg:"التكلفة مطلوبة — اكتب التكلفة المباشرة قبل الحفظ",fields:[el("cost")]};
+      if(!Number.isFinite(price)||price<0)return{msg:"السعر غير صالح — اكتب سعرًا صحيحًا (صفر أو أكثر)",fields:[el("price")]};
+      if(!Number.isFinite(paid)||paid<0)return{msg:"العربون غير صالح — اكتب مبلغًا صحيحًا (صفر أو أكثر)",fields:[el("paid")]};
+      if(!Number.isFinite(cost)||cost<0)return{msg:"التكلفة غير صالحة — اكتب تكلفة صحيحة (صفر أو أكثر)",fields:[el("cost")]};
+      if(paid>price)return{msg:"العربون أكبر من السعر — خفّض العربون أو ارفع السعر",fields:[el("paid"),el("price")]};
+      return null;
+    };
+    const onInput=()=>{if(!body.querySelector("[data-save-quote]"))return;const e=body.querySelector("[data-form-err]");if(e&&!e.hidden){const p=problem();if(p)showFormErr(body,p);else clearFormErr(body)}};
+    body.addEventListener("input",onInput);
+    body.querySelector("[data-save-quote]").onclick=()=>{
+      if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner)return;
+      const current=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
+      if(!current)return;
+      const price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
+      const p=problem();
+      if(p){showFormErr(body,p);toast("راجع السعر والعربون والتكلفة");return}
+      const before=clone(pro);
+      try{Object.assign(current,{price,paid,cost,due:v("due"),status:"quoted",quotedAt:Date.now()});savePro()}catch(e){pro=before;return}
+      closeSheet();openServiceDrafts();
+    };
+    return ()=>body.removeEventListener("input",onInput);
+  });
+}
+function completeServiceOrder(id,owner,usage){
+  if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner||!allowed("edit.stock","صرف مخزون الطلب"))return false;
+  const r=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="confirmed");
+  if(!r||r.fulfilledAt||!Array.isArray(usage)||!Array.isArray(pro.acc)||!Number.isFinite(r.cost)||r.cost<0)return false;
+  const seen=new Set(),lines=[];
+  for(const u of usage){
+    const a=pro.acc.find(x=>x.id===u.id),q=Number(u.qty);
+    if(!a||seen.has(u.id)||!Number.isFinite(q)||q<=0||!Number.isFinite(a.qty)||q>a.qty||!Number.isFinite(a.price)||a.price<0)return false;
+    seen.add(u.id);lines.push({id:a.id,name:a.name,unit:a.unit,qty:q,unitCost:a.price});
+  }
+  const cost=lines.reduce((n,x)=>n+x.qty*x.unitCost,0);
+  if(!Number.isFinite(cost))return false;
+  const before=clone(pro);
+  try{for(const l of lines)pro.acc.find(x=>x.id===l.id).qty-=l.qty;
+    Object.assign(r,{fulfilledAt:Date.now(),stockUsage:lines,stockCost:Math.round(cost*100)/100});savePro();
+  }catch(e){pro=before;return false}
+  return true;
+}
+function openServiceFulfillment(id){
+  if(storageBlocked||roleBlocksView("calc")||!allowed("edit.stock","صرف مخزون الطلب"))return;
+  const owner=pro.cur,r=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="confirmed");
+  if(!r||r.fulfilledAt)return;
+  const items=(pro.acc||[]).filter(a=>Number.isFinite(a.qty)&&a.qty>0);
+  sheet("إكمال الطلب وصرف المخزون",'<p class="note">أدخل الكمية المستهلكة فعلياً فقط. التكلفة تضاف إلى التكلفة المباشرة السابقة.</p>'+items.map(a=>'<label>'+esc(a.name)+' · '+esc(String(a.qty))+' '+esc(a.unit||"")+'<input type="number" min="0" step="any" value="0" data-use="'+esc(a.id)+'"></label>').join("")+'<label><input type="checkbox" data-confirm-usage>أؤكد الكميات وعدم احتساب التكلفة سابقاً</label><button type="button" class="btn2 pri2" data-finish>إكمال وصرف</button>',body=>{
+    body.querySelector("[data-finish]").onclick=()=>{
+      if(!body.querySelector("[data-confirm-usage]").checked)return;
+      const usage=[];
+      for(const el of body.querySelectorAll("[data-use]")){const qty=Number(el.value);if(!Number.isFinite(qty)||qty<0){toast("كمية غير صالحة");return}if(qty>0)usage.push({id:el.dataset.use,qty})}
+      if(!completeServiceOrder(id,owner,usage)){toast("تعذر الإكمال؛ راجع الكميات والصلاحيات");return}
+      closeSheet();renderAcc();renderTips();refreshAll();openServiceOrderSummary(id);
+    };
+  });
+}
+function openServiceOrderSummary(id){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===pro.cur&&x.status==="confirmed");
+  if(!record)return;
+  const money=n=>Number(n).toFixed(2)+" "+S.cur;
+  const docs=svcDocs(record), sinv=activeSvcInv(record), unrec=Math.max(0,num(record.paid)-svcRcpSum(record)), srest=svcRestOf(record);
+  const defAmt=unrec>0.005?unrec:srest;
+  const docsHtml='<h3>الفواتير وسندات القبض</h3>'+(!canFin("view.invoices")?'<p class="note">عرض المستندات المالية يحتاج صلاحية «المالية» أو المالك.</p>':docs.length?'<ul class="clist docs">'+docs.map(d=>docRow(d,false)).join("")+'</ul>':'<p class="note">ما فيه فواتير لهالطلب للحين.</p>')
+    +(sinv||!canFin("issue.invoice")?"":'<button type="button" class="btn2 pri2 full" data-svc-inv>إصدار فاتورة · '+esc(money(record.price))+'</button>')
+    +((defAmt>0.005||unrec>0.005)&&canFin("pay")?'<p class="note">'+(unrec>0.005?'فيه <b class="num">'+esc(fmt(unrec,2))+'</b> مدفوعة بدون سند.':'الباقي على الزبون <b class="num">'+esc(fmt(srest,2))+'</b>.')+' السند يحدّث المدفوع في الطلب.</p><div class="grid"><div><label>المبلغ</label><div class="in"><input data-svc-amt type="number" inputmode="decimal" min="0" step="any" value="'+esc(+defAmt.toFixed(2))+'"><span>'+esc(S.cur)+'</span></div></div><div><label>طريقة الدفع</label><div class="in"><select data-svc-pm>'+PAYM.map(p=>'<option>'+p+'</option>').join("")+'</select></div></div></div><button type="button" class="btn2 full" data-svc-rcp>إصدار سند قبض</button>':"");
+  sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p>مرجع الطلب: '+esc(record.webId||record.id)+'</p><p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'<button type="button" class="btn2" data-fulfill>إكمال وصرف المخزون</button>')+docsHtml+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{
+    const finish=body.querySelector("[data-fulfill]");if(finish)finish.onclick=()=>openServiceFulfillment(id);
+    body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()};
+    const dl=body.querySelector(".docs");if(dl)dl.addEventListener("click",e=>onDocClick(e,()=>openServiceOrderSummary(id)));
+    const bi=body.querySelector("[data-svc-inv]");
+    if(bi)bi.onclick=()=>{if(!allowed("issue.invoice","إصدار فاتورة"))return;if(bi.disabled)return;bi.disabled=true;let d;try{d=issueSvcInv(record)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظت "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
+    const br=body.querySelector("[data-svc-rcp]");
+    if(br)br.onclick=()=>{if(!allowed("pay","إصدار سند قبض"))return;if(br.disabled)return;const amt=num(body.querySelector("[data-svc-amt]").value);if(!(amt>0)){toast("اكتب المبلغ");return}if(amt>num(record.price)-svcRcpSum(record)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}br.disabled=true;let d;try{d=issueSvcRcp(record,amt,body.querySelector("[data-svc-pm]").value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظ "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
+  });
+}
+function openServiceDrafts(){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur);
+  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?"طلب موقع — يحتاج تسعير":x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?'<button type="button" class="btn2" data-quote-service="'+esc(x.id)+'">تسعير الطلب</button>':'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
+    body.addEventListener("click",e=>{
+      const summary=e.target.closest("[data-summary-service]");if(summary){openServiceOrderSummary(summary.dataset.summaryService);return}
+      const quote=e.target.closest("[data-quote-service]");if(quote){openWebQuote(quote.dataset.quoteService);return}
+      const button=e.target.closest("[data-confirm-service]");if(!button||storageBlocked||roleBlocksView("calc"))return;
+      const record=pro.serviceDrafts.find(x=>x.id===button.dataset.confirmService&&x.user===pro.cur);
+      if(!record||record.status==="confirmed"||record.status==="web-pending")return;
+      const before=clone(pro);
+      try{record.status="confirmed";record.confirmedAt=Date.now();savePro()}catch(e){pro=before;return}
+      closeSheet();openServiceDrafts();
+    });
+  });
+}
+let smartOrderPending=null;
+function parseWebRequests(data){
+  if(!data||data.schema!=="incira.web.requests.v1"||!Array.isArray(data.requests)||data.requests.length>1000)throw Error("ملف طلبات غير صالح");
+  const keys=["id","name","phone","service","occasion","delivery","emirate","quantity","details"];
+  const limits=[100,120,40,100,300,10,100,100,4000];
+  return data.requests.map(x=>{
+    if(!x||keys.some((k,i)=>typeof x[k]!=="string"||x[k].length>limits[i])||!x.id.trim()||!x.name.trim()||!x.service.trim())throw Error("بيانات طلب غير صالحة");
+    return Object.fromEntries(keys.map(k=>[k,x[k]]));
+  });
+}
+const WEB_SERVICE_TYPES={"تنسيق مناسبة":"event","دعوة رقمية":"invite","هدايا وتوزيعات":"gift","تصميم خاص":"design"};
+function webRequestDraft(x,owner){
+  return {id:uid(),webId:x.id,type:Object.hasOwn(WEB_SERVICE_TYPES,x.service)?WEB_SERVICE_TYPES[x.service]:"other",name:x.name,phone:x.phone,due:x.delivery,price:0,paid:0,fields:[{label:"الخدمة المطلوبة",value:x.service},{label:"المناسبة",value:x.occasion},{label:"الإمارة",value:x.emirate},{label:"الكمية",value:x.quantity},{label:"التفاصيل",value:x.details}],status:"web-pending",created:Date.now(),user:owner};
+}
+function openWebRequestImport(){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const owner=pro.cur;
+  sheet("استيراد طلبات الموقع",'<p class="note">اختر ملف الطلبات المصدر من لوحة المتجر. تحفظ الطلبات للمراجعة دون تسعير أو خصم مخزون.</p><input type="file" accept=".json,application/json" data-web-file><button type="button" class="btn2 pri2" data-web-import>استيراد</button><button type="button" class="btn2" data-web-sync-open>المزامنة التلقائية بدلًا من الملف</button>',body=>{
+    body.querySelector("[data-web-sync-open]").onclick=()=>openWebSync();
+    const button=body.querySelector("[data-web-import]");
+    button.onclick=async()=>{
+      const file=body.querySelector("[data-web-file]").files[0];
+      if(!file||file.size>5000000||storageBlocked||roleBlocksView("calc")||pro.cur!==owner)return;
+      button.disabled=true;
+      try{
+        const rows=parseWebRequests(JSON.parse(await file.text()));
+        if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner||!body.contains(button))return;
+        const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
+        const seen=new Set(existing.filter(x=>x.user===owner).map(x=>x.webId).filter(Boolean));
+        const added=[];
+        for(const x of rows){
+          if(seen.has(x.id))continue;
+          seen.add(x.id);
+          added.push(webRequestDraft(x,owner));
+        }
+        if(!added.length){addWebSyncRefs(rows.map(x=>x.id));toast("لا توجد طلبات جديدة");return}
+        const before=clone(pro);
+        try{pro.serviceDrafts=[...existing,...added];savePro()}catch(e){pro=before;throw e}
+        addWebSyncRefs(rows.map(x=>x.id));
+        closeSheet();toast("تم استيراد "+added.length+" طلب للمراجعة");
+      }catch(e){toast("تعذر استيراد الطلبات")}finally{button.disabled=false}
+    };
+  });
+}
+/* BEGIN WEB ORDER SYNC */
+/* Automatic sync of website orders (incira.ae → INCIRA PRO), V8.6.
+   Pull-based, idempotent, local-first — design contract:
+   - READ-ONLY BY DESIGN: the client only ever issues GET /admin/inbox
+     (the same endpoint the orders panel reads). It never writes to the
+     server — there is no status-marking or any other outbound mutation —
+     so it is built for a DEDICATED READ-ONLY credential, not the full
+     admin key. (The production Worker still provisions only the admin
+     token in this phase; the read-only key is provisioned server-side in
+     a later, separately approved phase. The endpoint is pinned; the server must assert the read-only scope.)
+   - CREDENTIAL HANDLING: the key is entered by the owner per session and
+     held ONLY in a memory variable (webSyncToken). It is never written to
+     localStorage, IndexedDB, a backup/export, the audit log, the console,
+     or any error message; closing the app discards it. The only thing
+     persisted is the non-secret sync state (legacy endpoint field (ignored) + the
+     tombstone ref set + timestamps) under WEB_SYNC_KEY.
+   - Identity/dedupe: the website reference (webId) is the identity. Two
+     layers guarantee exactly one PRO record per website order: the local
+     drafts' webIds, plus the persistent tombstone set of already-synced
+     refs (so even deleting a synced draft locally does not resurrect it
+     on the next sync).
+   - Atomicity/resume: every fetched row is validated with the exact rules
+     of the manual file import (parseWebRequests, applied per row so one
+     malformed row cannot block the rest), and the whole batch is
+     persisted with ONE savePro() inside the same clone/rollback pattern
+     as manual import; the tombstone set advances only after the drafts
+     are saved. An interruption anywhere (network drop, storage failure,
+     app closed) therefore leaves either the whole batch or none of it,
+     and re-running the sync lands exactly the missing orders.
+   - Safety: synced orders land as "web-pending" drafts (price 0, paid 0),
+     byte-for-byte the same shape the manual import creates via
+     webRequestDraft: no pricing, no payment, no inventory movement until
+     a human prices and confirms them through the existing flow. The gate
+     is the manual import gate: canSyncWebOrders() mirrors the exact
+     checks openWebRequestImport performs (storage healthy + the calc
+     view not blocked for the current role). No customer data leaves the
+     device — the only outbound call carries the read-only key to the
+     orders endpoint the business already owns. */
+const WEB_SYNC_API_DEFAULT="https://incira-orders-api.almazaji-ad.workers.dev";
+const WEB_SYNC_KEY="p3dcalc_websync_v1";
+const WEB_ROW_KEYS=["id","name","phone","service","occasion","delivery","emirate","quantity","details","status"];
+let webSyncToken="",webSyncOwner=null;
+function setWebSyncToken(t){webSyncToken=String(t||"").trim();webSyncOwner=pro.cur}
+function clearWebSyncToken(){webSyncToken="";webSyncOwner=null}
+function webSyncHasToken(){return !!webSyncToken&&webSyncOwner===pro.cur}
+function webSyncConfig(){
+  const empty={api:"",refs:[],lastSyncAt:0,lastOkAt:0};
+  try{
+    const raw=localStorage.getItem(WEB_SYNC_KEY+":"+encodeURIComponent(pro.cur));
+    if(!raw)return empty;
+    const c=JSON.parse(raw);
+    if(!c||typeof c!=="object"||Array.isArray(c))return empty;
+    // A credential is never read from storage: only the non-secret fields
+    // below are honoured, even if an older build wrote more.
+    return {api:typeof c.api==="string"?c.api:"",refs:Array.isArray(c.refs)?[...new Set(c.refs.filter(x=>typeof x==="string"&&x))]:[],lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)};
+  }catch(e){return empty}
+}
+function saveWebSyncConfig(cfg){
+  try{localStorage.setItem(WEB_SYNC_KEY+":"+encodeURIComponent(pro.cur),JSON.stringify({api:cfg.api||"",refs:[...new Set(cfg.refs||[])],lastSyncAt:cfg.lastSyncAt||0,lastOkAt:cfg.lastOkAt||0}))}catch(e){/* the config is a resume aid; the drafts' own webIds still dedupe */}
+}
+function addWebSyncRefs(ids){
+  // Tombstones for orders that entered through the manual file import:
+  // without them, deleting such a draft locally would let the automatic
+  // sync resurrect it later — the refs are the only memory of the deletion.
+  const cfg=webSyncConfig();
+  const refs=[...new Set([...cfg.refs,...(ids||[]).filter(x=>typeof x==="string"&&x)])];
+  if(refs.length===cfg.refs.length)return;
+  saveWebSyncConfig({...cfg,refs});
+}
+function collectWebSyncBackup(){
+  // The tombstone refs ride along with a backup so a restore on a fresh
+  // device keeps locally deleted synced orders deleted (F2). Refs and
+  // timestamps only: the read-only key is memory-only and is never part
+  // of any export. Returns undefined when no user has refs, so a backup
+  // made without any sync history keeps the exact old shape.
+  const users={};
+  const ids=new Set([...(Array.isArray(pro.users)?pro.users.map(u=>u&&u.id):[]),pro.cur].filter(x=>typeof x==="string"&&x));
+  for(const id of ids){
+    let c=null;
+    try{const raw=localStorage.getItem(WEB_SYNC_KEY+":"+encodeURIComponent(id));if(raw)c=JSON.parse(raw)}catch(e){}
+    if(!c||typeof c!=="object"||Array.isArray(c))continue;
+    const refs=Array.isArray(c.refs)?[...new Set(c.refs.filter(x=>typeof x==="string"&&x))]:[];
+    if(!refs.length)continue;
+    users[id]={refs,lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)};
+  }
+  return Object.keys(users).length?{users}:undefined;
+}
+function mergeWebSyncBackup(section){
+  // Union-merge a restored backup's refs into this device's sync storage:
+  // refs only ever grow, existing per-user settings are preserved, and a
+  // write failure is non-fatal (the refs are a dedupe aid; the drafts'
+  // own webIds still dedupe).
+  if(!section||typeof section!=="object"||Array.isArray(section)||!section.users||typeof section.users!=="object"||Array.isArray(section.users))return;
+  for(const [user,u] of Object.entries(section.users)){
+    if(!u||typeof u!=="object"||Array.isArray(u)||!Array.isArray(u.refs))continue;
+    const key=WEB_SYNC_KEY+":"+encodeURIComponent(user);
+    let cur={api:"",refs:[],lastSyncAt:0,lastOkAt:0};
+    try{const raw=localStorage.getItem(key);if(raw){const c=JSON.parse(raw);if(c&&typeof c==="object"&&!Array.isArray(c))cur={api:typeof c.api==="string"?c.api:"",refs:Array.isArray(c.refs)?c.refs.filter(x=>typeof x==="string"&&x):[],lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)}}}catch(e){}
+    const refs=[...new Set([...cur.refs,...u.refs.filter(x=>typeof x==="string"&&x)])];
+    try{localStorage.setItem(key,JSON.stringify({api:cur.api,refs,lastSyncAt:Math.max(cur.lastSyncAt,num(u.lastSyncAt)),lastOkAt:Math.max(cur.lastOkAt,num(u.lastOkAt))}))}catch(e){/* resume aid only; never fail over it */}
+  }
+}
+function webSyncApiBase(){
+  return WEB_SYNC_API_DEFAULT;
+}
+function canSyncWebOrders(){return !storageBlocked&&!roleBlocksView("calc")&&curRole()==="owner"}
+async function webSyncFetchInbox(fetchImpl,base,token){
+  if(base!==WEB_SYNC_API_DEFAULT)throw new Error("connection");
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),12000);
+  try{
+    const rows=[],seenCursors=new Set();
+    let cursor=null;
+    for(let page=0;page<100;page++){
+      const url=base+"/admin/inbox"+(cursor===null?"":"?cursor="+encodeURIComponent(cursor));
+      const r=await fetchImpl(url,{method:"GET",headers:{Authorization:"Bearer "+token,"X-INCIRA-SYNC":"1"},cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
+      if(r.status===401||r.status===403){
+        let code="";
+        try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
+        throw new Error(code==="expired"?"expired":"unauthorized");
+      }
+      if(!r.ok)throw new Error("connection");
+      const j=await r.json();
+      if(!j||j.ok!==true||!Array.isArray(j.requests))throw new Error("connection");
+      if(j.scope!=="inbox:read")throw new Error("unauthorized");
+      if(j.requests.length>200)throw new Error("connection");
+      rows.push(...j.requests);
+      if(j.nextCursor===null)return rows;
+      if(typeof j.nextCursor!=="string"||!j.nextCursor||j.nextCursor.length>1024||!/^[A-Za-z0-9_-]+$/.test(j.nextCursor)||seenCursors.has(j.nextCursor)||j.requests.length===0)throw new Error("connection");
+      seenCursors.add(j.nextCursor);cursor=j.nextCursor;
+    }
+    // A partial batch is never imported as if complete.
+    throw new Error("connection");
+  }finally{clearTimeout(timer)}
+}
+async function syncWebOrders(fetchImpl){
+  if(!canSyncWebOrders())return {ok:false,reason:"permission"};
+  const owner=pro.cur,cfg=webSyncConfig(),token=webSyncToken;
+  if(!webSyncHasToken())return {ok:false,reason:"unconfigured"};
+  let rows;
+  try{rows=await webSyncFetchInbox(fetchImpl,webSyncApiBase(),token)}catch(e){
+    const reason=e&&e.message==="expired"?"expired":e&&e.message==="unauthorized"?"unauthorized":"connection";
+    if(reason!=="connection"&&webSyncOwner===owner&&webSyncToken===token)clearWebSyncToken();
+    return {ok:false,reason};
+  }
+  if(pro.cur!==owner||!canSyncWebOrders()||!webSyncHasToken()||webSyncToken!==token)return {ok:false,reason:"permission"};
+  const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
+  const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.webId).filter(Boolean),...cfg.refs]);
+  const added=[];let invalid=0;
+  for(const row of rows){
+    const raw={};
+    for(const k of WEB_ROW_KEYS)raw[k]=row&&typeof row[k]==="string"?row[k]:"";
+    // Defence in depth for F1: a row whose server status has moved past
+    // 'new' (seen/imported/cancelled) is never surfaced as a fresh web
+    // order, even if an older inbox build returns it. A missing status
+    // (legacy payloads) keeps the previous behaviour.
+    if(raw.status&&raw.status!=="new")continue;
+    let x;
+    try{x=parseWebRequests({schema:"incira.web.requests.v1",requests:[raw]})[0]}catch(e){invalid++;continue}
+    if(seen.has(x.id))continue;
+    seen.add(x.id);
+    added.push(webRequestDraft(x,owner));
+  }
+  cfg.lastSyncAt=Date.now();
+  if(!added.length){saveWebSyncConfig(cfg);return {ok:true,added:0,skipped:rows.length-invalid,invalid,total:rows.length}}
+  const before=clone(pro);
+  try{pro.serviceDrafts=[...existing,...added];savePro()}catch(e){pro=before;return {ok:false,reason:"storage"}}
+  cfg.refs=[...cfg.refs,...added.map(d=>d.webId)];cfg.lastOkAt=Date.now();saveWebSyncConfig(cfg);
+  return {ok:true,added:added.length,skipped:rows.length-added.length-invalid,invalid,total:rows.length};
+}
+function openWebSync(){
+  if(!canSyncWebOrders())return;
+  const owner=pro.cur,cfg=webSyncConfig();
+  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><p class="note">المفتاح يبقى في ذاكرة هذه الجلسة فقط ولا يُحفظ على الجهاز إطلاقًا — يُطلب من جديد عند كل فتح للتطبيق، ولا يظهر في أي سجل أو نسخة احتياطية.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
+    body.querySelector("[data-sync-manual]").onclick=()=>openWebRequestImport();
+    const clear=body.querySelector("[data-sync-clear]");
+    if(clear)clear.onclick=()=>{clearWebSyncToken();closeSheet();toast("نُسي المفتاح — سيُطلب عند المزامنة التالية")};
+    const btn=body.querySelector("[data-sync-now]");
+    btn.onclick=async()=>{
+      if(!canSyncWebOrders()||pro.cur!==owner)return;
+      const typed=body.querySelector("[data-sync-token]").value.trim();
+      if(typed)setWebSyncToken(typed);
+      if(!webSyncHasToken()){toast("أدخل مفتاح القراءة أولًا");return}
+      body.querySelector("[data-sync-token]").value="";
+      btn.disabled=true;
+      let res;
+      try{res=await syncWebOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
+      btn.disabled=false;
+      if(!res.ok){toast(res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
+      closeSheet();refreshAll();
+      toast(res.added?"تمت مزامنة "+res.added+" طلب جديد للمراجعة":"لا توجد طلبات جديدة");
+    };
+  });
+}
+/* END WEB ORDER SYNC */
+function openSmartOrder(){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const services=[["3d","طباعة ثلاثية الأبعاد"],["event","تنسيق مناسبات"],["invite","دعوات إلكترونية"],["gift","هدايا وتوزيعات"],["design","تصميم خاص"],["other","طلب آخر"]];
+  sheet("طلب جديد — اختر الخدمة",'<p class="note">اختر الخدمة؛ الخدمات غير الطباعية تحفظ كمسودات محلية.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+'>'+esc(label)+'</button>').join("")+'<button type="button" class="btn2" data-service-drafts>مسودات الخدمات</button><button type="button" class="btn2" data-web-requests>استيراد طلبات الموقع</button><button type="button" class="btn2" data-web-sync>مزامنة طلبات الموقع</button></div>',body=>{
+    body.querySelector('[data-service-drafts]').onclick=openServiceDrafts;
+    body.querySelector('[data-web-requests]').onclick=openWebRequestImport;
+    body.querySelector('[data-web-sync]').onclick=openWebSync;
+    for(const [id,label] of services)if(id!=="3d")body.querySelector('[data-service="'+id+'"]').onclick=()=>openServiceDraft(id,label);
+    body.querySelector('[data-service="3d"]').onclick=()=>{
+      closeSheet();
+      sheet("بيانات طلب الطباعة",'<label>اسم العميل<input data-customer autocomplete="off"></label><label>رقم الهاتف<input data-phone type="tel"></label><label>موعد التسليم<input data-due type="date"></label><button type="button" class="btn2 pri2" data-next>متابعة تفاصيل الطباعة</button><button type="button" class="btn2" data-clear>مسح بيانات النموذج</button>',form=>{
+        const name=form.querySelector("[data-customer]"),phone=form.querySelector("[data-phone]"),due=form.querySelector("[data-due]");
+        if(smartOrderPending&&smartOrderPending.user===pro.cur){name.value=smartOrderPending.name;phone.value=smartOrderPending.phone;due.value=smartOrderPending.due}
+        const remember=()=>{smartOrderPending={user:pro.cur,name:name.value,phone:phone.value,due:due.value}};
+        form.addEventListener("input",remember);
+        name.onchange=()=>{const old=jobs.find(j=>j.name===name.value.trim()&&j.phone);if(old&&!phone.value)phone.value=old.phone;remember()};
+        form.querySelector("[data-clear]").onclick=()=>{name.value="";phone.value="";due.value="";smartOrderPending=null};
+        form.querySelector("[data-next]").onclick=()=>{
+          if(storageBlocked||roleBlocksView("calc"))return;
+          if(!name.value.trim()){toast("أدخل اسم العميل");return}
+          const values={name:name.value.trim(),phone:phone.value.trim(),due:due.value};
+          const prev=clone(draft), candidate={...newDraft(),...values};
+          try{persistEntries([[K.draft,candidate]])}catch(e){toast("تعذر حفظ الطلب الجديد");return}
+          draft=candidate;smartOrderPending=null;closeSheet();fillTop();renderParts();recalc();location.hash="calc";
+          if(hasContent(prev))toast("بديت طلب جديد","رجّع السابق",()=>{try{persistEntries([[K.draft,prev]])}catch(e){return}draft=prev;fillTop();renderParts();recalc()});
+        };
+      });
+    };
+  });
+}
+$("newOrder").onclick=openSmartOrder;
 $("reprice").onclick=()=>{const q=quoteState();if(!q.existing||!q.same)return;draft.reprice=!draft.reprice;saveDraft();recalc()};
 const hasContent=d=>!!(d&&(d.name.trim()||d.parts.some(p=>num(p.w)>0||num(p.h)>0)));
 
@@ -690,7 +1119,8 @@ const restOf=j=>Math.max(0,j.R.total-num(j.paid));
 function saveJob(){
   if(storageBlocked)return;
   const q=quoteState(), {R,existing:ex,preserved}=q;
-  if(!(R.w>0)&&!(R.h>0)){toast("اكتب وزن ووقت القطعة أول");return}
+  if(!(R.w>0)&&!(R.h>0)){toast("اكتب وزن ووقت القطعة أول");showJobErr();return}
+  clearJobErr();
   if(ex&&!preserved&&hasPriceChange(ex.R,R)){
     // An in-app dialog works even when native browser dialogs are unavailable/suppressed.
     // Consent is bound to this exact order, draft and recalculated result, never transferable.
@@ -728,6 +1158,18 @@ function saveJob(){
     return;
   }
   commitJob(q);
+}
+function showJobErr(){
+  const e=$("jobErr");if(!e)return;
+  e.textContent="لا يمكن حفظ الطلب بعد — اكتب وزن القطعة أو وقتها أولًا";
+  e.hidden=false;
+  const parts=$("parts");if(!parts||!parts.querySelectorAll)return;
+  for(const inp of parts.querySelectorAll('[data-k="w"],[data-k="h"]'))if(!(num(inp.value)>0)){const w=inp.closest(".in");if(w)w.classList.add("field-err")}
+}
+function clearJobErr(){
+  const e=$("jobErr");if(e){e.hidden=true;e.textContent=""}
+  const parts=$("parts");if(!parts||!parts.querySelectorAll)return;
+  for(const f of parts.querySelectorAll(".field-err"))f.classList.remove("field-err");
 }
 function commitJob(q){
   if(storageBlocked)return;
@@ -1050,6 +1492,12 @@ function allowed(action,what){
   if(typeof toast==="function")toast(`صلاحية «${PRO.ROLES[curRole()]}» ما تسمح: ${what||action}`);
   return false;
 }
+// Financial-document permissions (V8.5.2 audit): view = view.invoices,
+// issue invoice = issue.invoice, issue receipt = pay, cancel = void.invoice
+// (owner only, via PRO.canDo's sensitive list). Every entry point that shows
+// or acts on a financial document checks these — see docRow, onDocClick,
+// invSheet, openServiceOrderSummary, renderInvs and the CSV export.
+const canFin=action=>PRO.canDo(curRole(),action);
 function histAdd(j,text){
   const u=curUser(),e={t:Date.now(),by:u?u.name:"",text};
   if(!Array.isArray(j.hist))j.hist=[];
@@ -1100,6 +1548,7 @@ function setJobPaid(j,value){
 function jobAction(j,act){
   if(act==="next"&&NEXT[j.st])setStatus(j,NEXT[j.st][0]);
   if(act==="paid"){
+    if(!allowed("pay","تسجيل دفع الطلب"))return;
     const prev=num(j.paid),target=j.R.total;
     if(setJobPaid(j,target))toast("تمام، الطلب مدفوع بالكامل","تراجع",()=>{const live=jobs.find(x=>x.id===j.id);if(live&&live.paid===target)setJobPaid(live,prev)});
   }
@@ -1661,7 +2110,7 @@ function renderHome(){
   renderSeason();renderIdle();renderReviews();
   $("homeMonth").innerHTML=`<div class="acc"><small>مبيعات هالشهر</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total),0))}</b></div><div><small>ربح هالشهر</small><b class="num">${esc(fmt(sum(thisMo,j=>j.R.total-j.R.totalCost),0))}</b></div><div><small>فلوس عند الزباين</small><b class="num">${esc(fmt(sum(mine,restOf),0))}</b></div><div><small>طلبات مفتوحة</small><b class="num">${open.length}</b></div>`;
 }
-$("startNew").onclick=startNewOrder;
+$("startNew").onclick=openSmartOrder;
 $("winList").addEventListener("click",onCustClick);
 $("winAll").addEventListener("click",()=>{cFilter="idle";setTimeout(()=>{document.querySelectorAll("#cChips button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.c==="idle"));$("custCard").open=true;renderCustomers();$("custCard").scrollIntoView({block:"start"})},60)});
 $("backupNow").onclick=()=>$("expJson").click();
@@ -1684,6 +2133,7 @@ function fillSettings(){
   renderLogo();renderMats();renderPrinters();renderProds();renderFailHint();renderLastBk();renderOL();
 }
 for(const k of IN_IDS)$(k).addEventListener("input",()=>{
+  if(k==="cur"&&$(k).value!==S.cur&&(jobs.length||invs.length||exps.length||(pro.serviceDrafts||[]).length)){ $(k).value=S.cur;toast("لا يمكن تغيير العملة مع وجود سجلات مالية.");return; }
   S[k]=$(k).value;writeLS(K.set,S);
   if(k==="cur"){renderMats();refreshAll()}
   if(k==="shopName")$("shopSub").textContent=S.shopName||"طباعة ثلاثية الأبعاد";
@@ -1894,7 +2344,7 @@ function issueRcp(j,amt,method){
   const got=rcpSum(j)+amt;if(got>prevPaid)j.paid=+Math.min(got,j.R.total).toFixed(2);
   const paidNow=num(j.paid), tot=+j.R.total.toFixed(2);
   const kindTxt=paidNow>=tot-0.005?(amt>=tot-0.005?"سداد كامل المبلغ":"سداد الباقي"):(got-amt<0.005?"عربون":"دفعة");
-  const d={id:uid(),kind:"rcp",no:nextNo("rcp"),job:j.id,t:today(),ts:Date.now(),name:j.name,phone:j.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),cur:j.R.cur};
+  const d={id:uid(),kind:"rcp",no:nextNo("rcp"),job:j.id,t:today(),ts:Date.now(),name:j.name,phone:j.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),applied:+(paidNow-prevPaid).toFixed(2),cur:j.R.cur};
   try{
     invs.unshift(d);
     const entries=[[K.inv,invs],[K.jobs,jobs]];
@@ -1908,6 +2358,129 @@ function issueRcp(j,amt,method){
     throw e;
   }
   return d;
+}
+/* ----- invoices & receipts for service orders (V8.5): same documents ledger,
+   linked by d.svc instead of d.job. Payments update the record's paid exactly
+   like job receipts do, so deposit / instalment / remainder always agree. ----- */
+const SVC_TYPES={event:"تنسيق مناسبات",invite:"دعوات إلكترونية",gift:"هدايا وتوزيعات",design:"تصميم خاص",other:"طلب آخر"};
+const svcDocs=r=>invs.filter(d=>d.svc===r.id);
+const activeSvcInv=r=>invs.find(d=>d.svc===r.id&&d.kind==="inv"&&!d.void);
+const svcRcpSum=r=>invs.filter(d=>d.svc===r.id&&d.kind==="rcp"&&!d.void).reduce((s,d)=>s+d.amt,0);
+const svcRestOf=r=>Math.max(0,num(r.price)-num(r.paid));
+const svcById=id=>(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).find(x=>x.id===id);
+const svcRecord=id=>(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).find(x=>x.id===id&&x.user===pro.cur);
+function issueSvcInv(r){
+  if(storageBlocked)throw new Error("storage blocked");
+  r=svcRecord(r.id);
+  if(!r||r.status!=="confirmed")throw new Error("service order unavailable");
+  const existing=activeSvcInv(r);if(existing)return existing;
+  const tot=+num(r.price).toFixed(2), v=vatPct(), vat=v?+(tot-tot/(1+v/100)).toFixed(2):0;
+  const label=SVC_TYPES[r.type]||"خدمة";
+  const detail=(r.fields||[]).map(f=>f.value).filter(Boolean).join(" · ").slice(0,120);
+  const d={id:uid(),kind:"inv",svc:r.id,svcType:r.type,no:nextNo("inv"),t:today(),ts:Date.now(),name:r.name,phone:r.phone||"",
+    lines:[{d:detail?`${label} — ${detail}`:label,m:"",q:1,amt:tot}],adj:[],total:tot,vatPct:v,vat,sub:+(tot-vat).toFixed(2),
+    paid:+Math.min(num(r.paid),tot).toFixed(2),cur:S.cur,trn:v?String(S.trn||"").trim():"",due:r.due||""};
+  const before=clone(invs);
+  try{invs.unshift(d);persistEntries([[K.inv,invs]])}
+  catch(e){invs=before;throw e}
+  return d;
+}
+function issueSvcRcp(r,amt,method){
+  if(storageBlocked)throw new Error("storage blocked");
+  r=svcRecord(r.id);amt=+Number(amt).toFixed(2);
+  if(!r||r.status!=="confirmed"||!Number.isFinite(amt)||!(amt>0)||amt>num(r.price)-svcRcpSum(r)+0.005)throw new Error("invalid receipt");
+  const before=clone({invs,pro});
+  const prevPaid=num(r.paid);
+  const got=svcRcpSum(r)+amt;if(got>prevPaid)r.paid=+Math.min(got,num(r.price)).toFixed(2);
+  const paidNow=num(r.paid), tot=+num(r.price).toFixed(2);
+  const kindTxt=paidNow>=tot-0.005?(amt>=tot-0.005?"سداد كامل المبلغ":"سداد الباقي"):(got-amt<0.005?"عربون":"دفعة");
+  const d={id:uid(),kind:"rcp",svc:r.id,svcType:r.type,no:nextNo("rcp"),t:today(),ts:Date.now(),name:r.name,phone:r.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),applied:+(paidNow-prevPaid).toFixed(2),cur:S.cur};
+  try{invs.unshift(d);persistEntries([[K.inv,invs],[K.pro,pro]])}
+  catch(e){invs=before.invs;pro=before.pro;throw e}
+  return d;
+}
+/* ----- receipt void / undo accounting (V8.5.2) -----
+   A receipt drives the linked order's paid (the app says so on the receipt
+   form itself: «السند يحدّث المدفوع في الطلب»), so voiding a receipt must move
+   paid back by exactly what that receipt applied, and undoing the void must
+   restore exactly the same amount. `applied` is recorded on the receipt at
+   issuance (a receipt documenting an already-paid deposit applies 0, so
+   voiding it never erases a direct payment); receipts issued before this
+   field existed fall back to their full amount. The void handler stores the
+   delta it actually moved on the doc (paidDelta) so undo is its exact
+   inverse in both worlds. paid always stays inside [0, order total]. */
+const rcpApplied=d=>d&&d.kind==="rcp"?(d.applied!=null?num(d.applied):num(d.amt)):0;
+// Moves the linked order's paid by delta (clamped to [0, total]) and returns
+// the delta actually moved, or null when no linked record exists.
+function shiftLinkedPaid(d,delta){
+  if(!d||d.kind!=="rcp"||!delta)return null;
+  if(d.job){
+    const j=jobs.find(x=>x.id===d.job);if(!j||!j.R)return null;
+    const before=num(j.paid);
+    j.paid=+Math.min(num(j.R.total),Math.max(0,before+delta)).toFixed(2);
+    if(j.d)j.d.paid=String(num(j.paid)||"");
+    if(typeof draft!=="undefined"&&draft&&draft.editId===j.id)draft.paid=String(num(j.paid)||"");
+    return +(j.paid-before).toFixed(2);
+  }
+  if(d.svc){
+    const r=svcById(d.svc);if(!r)return null;
+    const before=num(r.paid);
+    r.paid=+Math.min(num(r.price),Math.max(0,before+delta)).toFixed(2);
+    return +(r.paid-before).toFixed(2);
+  }
+  return null;
+}
+/* ----- document void / un-void (V8.5.3) -----
+   One shared implementation behind the void button, the toast undo and the
+   persistent «استعادة» action on voided rows. Until now the only way back
+   from a void was the transient toast: once it expired (or the app was
+   reloaded) a voided receipt could never be restored, even though the
+   paidDelta needed for the exact inverse stays stored on the document.
+   voidDocument/unvoidDocument are exact inverses — same state snapshot,
+   same atomic persist with full rollback, same history + audit entries —
+   so undo works identically from the toast and from the ledger, at any
+   time. Both are no-ops (returning false) when the document is already in
+   the target state. */
+function voidDocument(d){
+  if(storageBlocked||curRole()!=="owner"||!d)return false;
+  d=invs.find(x=>x.id===d.id);
+  if(!d||d.void)return false;
+  const before=clone({invs,audit,jobs,pro,draft});
+  try{
+    d.void=true;
+    d.hist=[...(Array.isArray(d.hist)?d.hist:[]),{t:Date.now(),by:(curUser()||{}).name||"",text:"إلغاء المستند"}];
+    audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${d.no}: إلغاء المستند`});
+    const entries=[[K.inv,invs],[K.audit,audit]];
+    // Voiding a receipt cancels the payment it applied: move the linked
+    // order's paid back by the amount actually moved and remember it on
+    // the doc, so un-voiding restores exactly that amount.
+    if(d.kind==="rcp"){const moved=shiftLinkedPaid(d,-rcpApplied(d));if(moved!=null){d.paidDelta=-moved;entries.push([K.jobs,jobs],[K.pro,pro],[K.draft,draft])}}
+    persistEntries(entries);
+  }catch(err){({invs,audit,jobs,pro,draft}=before);return false}
+  return true;
+}
+function unvoidDocument(d){
+  if(storageBlocked||curRole()!=="owner"||!d)return false;
+  d=invs.find(x=>x.id===d.id);
+  if(!d||!d.void)return false;
+  if(d.kind==="rcp"){
+    const rec=d.job?jobs.find(x=>x.id===d.job):svcById(d.svc);
+    if(!rec)return false;
+    const total=d.job?num(rec.R.total):num(rec.price);
+    const active=d.job?rcpSum(rec):svcRcpSum(rec);
+    const back=d.paidDelta!=null?num(d.paidDelta):rcpApplied(d);
+    if(active+num(d.amt)>total+0.005||num(rec.paid)+back>total+0.005||num(rec.paid)+back+0.005<active+num(d.amt))return false;
+  }
+  const before=clone({invs,audit,jobs,pro,draft});
+  try{
+    d.void=false;
+    d.hist=[...(Array.isArray(d.hist)?d.hist:[]),{t:Date.now(),by:(curUser()||{}).name||"",text:"تراجع عن الإلغاء"}];
+    audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${d.no}: تراجع عن الإلغاء`});
+    const entries=[[K.inv,invs],[K.audit,audit]];
+    if(d.kind==="rcp"){const back=d.paidDelta!=null?num(d.paidDelta):rcpApplied(d);delete d.paidDelta;if(shiftLinkedPaid(d,back)!=null)entries.push([K.jobs,jobs],[K.pro,pro],[K.draft,draft])}
+    persistEntries(entries);
+  }catch(err){({invs,audit,jobs,pro,draft}=before);return false}
+  return true;
 }
 function docText(d){
   const m=v=>fmt(v,2)+" "+d.cur, L=[`${docTitle(d)} ${d.no}`+(S.shopName?`\n${S.shopName}`:"")];
@@ -2051,26 +2624,33 @@ async function shareDoc(d,style="ivory"){
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
 }
 function docRow(d,withName){
-  const j=jobs.find(x=>x.id===d.job);
-  const amt=d.kind==="rcp"?d.amt:d.total, rest=d.kind==="inv"&&!d.void?(j?restOf(j):d.total-d.paid):0;
+  const j=jobs.find(x=>x.id===d.job), sr=d.svc?svcById(d.svc):null;
+  const amt=d.kind==="rcp"?d.amt:d.total, rest=d.kind==="inv"&&!d.void?(j?restOf(j):sr?svcRestOf(sr):d.total-d.paid):0;
   const chip=d.void?`<span class="due late">ملغاة</span>`:d.kind==="rcp"?`<span class="due ok">${esc(d.for)}</span>`:rest>0.005?`<span class="due soon">باقي <b class="num">${esc(fmt(rest,2))}</b></span>`:`<span class="due paid">مدفوعة ✓</span>`;
   return `<li data-doc="${esc(d.id)}"${d.void?' class="void"':""}><div><b><span class="num" dir="ltr">${esc(d.no)}</span> · ${esc(docTitle(d))}</b><small>${withName?esc(d.name)+" · ":""}<span class="num">${esc(d.t)}</span> · <b class="num">${esc(fmt(amt,2))}</b> ${esc(d.cur)}${d.kind==="inv"&&d.vat>0?` · ضريبة <span class="num">${esc(fmt(d.vat,2))}</span>`:""}</small><span>${chip}</span></div>
-    <button type="button" class="btn2 sm" data-act="dpdf" aria-label="PDF عاجي للمشاركة">PDF</button><button type="button" class="btn2 sm" data-act="dprint" aria-label="PDF أبيض للطباعة">طباعة</button><button type="button" class="ib" data-act="dwa" aria-label="واتساب">${ICON.wa}</button>${d.void?"":`<button type="button" class="ib del" data-act="dvoid" aria-label="إلغاء">✕</button>`}</li>`;
+    <button type="button" class="btn2 sm" data-act="dpdf" aria-label="PDF عاجي للمشاركة">PDF</button><button type="button" class="btn2 sm" data-act="dprint" aria-label="PDF أبيض للطباعة">طباعة</button><button type="button" class="ib" data-act="dwa" aria-label="واتساب">${ICON.wa}</button>${d.void&&canFin("void.invoice")?`<button type="button" class="btn2 sm" data-act="dunvoid">استعادة</button>`:""}${d.void||!canFin("void.invoice")?"":`<button type="button" class="ib del" data-act="dvoid" aria-label="إلغاء">✕</button>`}</li>`;
 }
 function onDocClick(e,after){
   const b=e.target.closest("button[data-act]");if(!b)return;const li=b.closest("[data-doc]");if(!li)return;
   const d=invs.find(x=>x.id===li.dataset.doc);if(!d)return;
+  if(b.dataset.act==="dpdf"||b.dataset.act==="dprint"||b.dataset.act==="dwa"){if(!allowed("view.invoices","عرض المستندات المالية"))return}
   if(b.dataset.act==="dpdf")shareDoc(d,"ivory");
   if(b.dataset.act==="dprint")shareDoc(d,"print");
   if(b.dataset.act==="dwa")docWA(d);
   if(b.dataset.act==="dvoid"){
     if(!allowed("void.invoice","إلغاء فاتورة"))return;
     // Approved documents never change silently: a void is logged with who and when, and the number is never reused.
-    const logDoc=t=>{d.hist=[...(Array.isArray(d.hist)?d.hist:[]),{t:Date.now(),by:(curUser()||{}).name||"",text:t}];audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${d.no}: ${t}`})};
-    const before=clone({invs,audit});
-    try{d.void=true;logDoc("إلغاء المستند");persistEntries([[K.inv,invs],[K.audit,audit]])}catch(err){({invs,audit}=before);return}
+    if(!voidDocument(d))return;
     after();renderInvs();renderJobs();
-    toast(`انلغت \u2066${d.no}\u2069 (الرقم ما يتكرر)`,"تراجع",()=>{const live=invs.find(x=>x.id===d.id);if(!live)return;try{live.void=false;live.hist=[...(live.hist||[]),{t:Date.now(),by:(curUser()||{}).name||"",text:"تراجع عن الإلغاء"}];audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${live.no}: تراجع عن الإلغاء`});persistEntries([[K.inv,invs],[K.audit,audit]])}catch(err){return}after();renderInvs();renderJobs()})}
+    toast(`انلغت \u2066${d.no}\u2069 (الرقم ما يتكرر)`,"تراجع",()=>{const live=invs.find(x=>x.id===d.id);if(live&&unvoidDocument(live)){after();renderInvs();renderJobs()}})}
+  if(b.dataset.act==="dunvoid"){
+    if(!allowed("void.invoice","استعادة مستند ملغي"))return;
+    // Persistent undo (V8.5.3): a voided document can be restored from its
+    // ledger row at any time — the exact inverse of the void, not only
+    // while the toast is still on screen.
+    if(!unvoidDocument(d)){toast("تعذر استعادة المستند: تحقق من الصلاحية والمدفوع والسندات الحالية.");return;}
+    after();renderInvs();renderJobs();
+    toast(`رجعت \u2066${d.no}\u2069 سارية ✓`)}
 }
 function invSheet(j){
   const docs=jobDocs(j), inv=activeInv(j), unrec=Math.max(0,num(j.paid)-rcpSum(j)), rest=restOf(j);
@@ -2078,22 +2658,24 @@ function invSheet(j){
   const defAmt=unrec>0.005?unrec:rest;
   const warn=vatPct()>0&&!String(S.trn||"").trim()?`<p class="note bad">الضريبة مفعّلة بس ما كتبت الرقم الضريبي. اكتبه في الإعدادات ← الفواتير والضريبة.</p>`:"";
   sheet(`فواتير: ${j.name}`,`${warn}
-    ${docs.length?`<ul class="clist docs">${docs.map(d=>docRow(d,false)).join("")}</ul>`:`<p class="note">ما فيه فواتير لهالطلب للحين.</p>`}
-    ${changed?`<p class="note bad">الطلب تغيّر بعد الفاتورة ${esc(inv.no)}. ألغها (✕) وأصدر وحدة جديدة.</p>`:""}
-    ${inv?"":`<button type="button" class="btn2 pri2 full" data-o="inv" style="margin-top:12px">إصدار فاتورة · <span class="num">${esc(fmt(j.R.total,2))}</span> ${esc(j.R.cur)}</button>`}
-    ${defAmt>0.005||unrec>0.005?`<h3>سند قبض</h3><p class="note">${unrec>0.005?`فيه <b class="num">${esc(fmt(unrec,2))}</b> مدفوعة بدون سند.`:`الباقي على الزبون <b class="num">${esc(fmt(rest,2))}</b>.`} السند يحدّث المدفوع في الطلب.</p>
+    ${!canFin("view.invoices")?`<p class="note">عرض المستندات المالية يحتاج صلاحية «المالية» أو المالك.</p>`:docs.length?`<ul class="clist docs">${docs.map(d=>docRow(d,false)).join("")}</ul>`:`<p class="note">ما فيه فواتير لهالطلب للحين.</p>`}
+    ${changed&&canFin("view.invoices")?`<p class="note bad">الطلب تغيّر بعد الفاتورة ${esc(inv.no)}. ألغها (✕) وأصدر وحدة جديدة.</p>`:""}
+    ${inv||!canFin("issue.invoice")?"":`<button type="button" class="btn2 pri2 full" data-o="inv" style="margin-top:12px">إصدار فاتورة · <span class="num">${esc(fmt(j.R.total,2))}</span> ${esc(j.R.cur)}</button>`}
+    ${(defAmt>0.005||unrec>0.005)&&canFin("pay")?`<h3>سند قبض</h3><p class="note">${unrec>0.005?`فيه <b class="num">${esc(fmt(unrec,2))}</b> مدفوعة بدون سند.`:`الباقي على الزبون <b class="num">${esc(fmt(rest,2))}</b>.`} السند يحدّث المدفوع في الطلب.</p>
     <div class="grid"><div><label>المبلغ</label><div class="in"><input name="amt" type="number" inputmode="decimal" min="0" step="any" value="${esc(+defAmt.toFixed(2))}"><span>${esc(j.R.cur)}</span></div></div>
     <div><label>طريقة الدفع</label><div class="in"><select name="pm">${PAYM.map(p=>`<option>${p}</option>`).join("")}</select></div></div></div>
     <button type="button" class="btn2 full" data-o="rcp" style="margin-top:10px">إصدار سند قبض</button>`:""}`,body=>{
     body.querySelector(".docs")?.addEventListener("click",e=>onDocClick(e,()=>invSheet(j)));
     const bi=body.querySelector('[data-o="inv"]');
     if(bi)bi.onclick=()=>{
+      if(!allowed("issue.invoice","إصدار فاتورة"))return;
       if(bi.disabled)return;bi.disabled=true;
       let d;try{d=issueInv(j)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}
       invSheet(j);renderInvs();renderJobs();toast(`انحفظت \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>shareDoc(d));
     };
     const br=body.querySelector('[data-o="rcp"]');
     if(br)br.onclick=()=>{
+      if(!allowed("pay","إصدار سند قبض"))return;
       if(br.disabled)return;
       const amt=num(body.querySelector('[name="amt"]').value);
       if(!(amt>0)){toast("اكتب المبلغ");return}
@@ -2108,6 +2690,12 @@ function invSheet(j){
 let iFilter="all";
 function renderInvs(){
   if(!$("invList"))return;
+  if(!canFin("view.invoices")){
+    $("invSum").textContent="";
+    $("invVat").innerHTML="";
+    $("invList").innerHTML=`<li class="note">عرض الفواتير والسندات يحتاج صلاحية «المالية» أو المالك.</li>`;
+    return;
+  }
   const ym=today().slice(0,7), mo=+ym.slice(5,7), qs=Math.floor((mo-1)/3)*3+1;
   const qKey=t=>{const y=t.slice(0,4),m=+t.slice(5,7);return y===ym.slice(0,4)&&m>=qs&&m<qs+3};
   const act=invs.filter(d=>d.kind==="inv"&&!d.void&&d.cur===S.cur);
@@ -2117,12 +2705,13 @@ function renderInvs(){
   let list=invs;
   if(iFilter==="inv")list=invs.filter(d=>d.kind==="inv");
   if(iFilter==="rcp")list=invs.filter(d=>d.kind==="rcp");
-  if(iFilter==="unpaid")list=invs.filter(d=>{if(d.kind!=="inv"||d.void)return false;const j=jobs.find(x=>x.id===d.job);return (j?restOf(j):d.total-d.paid)>0.005});
+  if(iFilter==="unpaid")list=invs.filter(d=>{if(d.kind!=="inv"||d.void)return false;const j=jobs.find(x=>x.id===d.job),sr=d.svc?svcById(d.svc):null;return (j?restOf(j):sr?svcRestOf(sr):d.total-d.paid)>0.005});
   $("invList").innerHTML=list.length?list.slice(0,60).map(d=>docRow(d,true)).join(""):`<li class="note">${invs.length?"ما فيه شي هنا.":"افتح أي طلب واضغط زر الفاتورة 🧾 عشان تصدر أول فاتورة."}</li>`;
 }
 $("invList").addEventListener("click",e=>onDocClick(e,()=>{}));
 $("iChips").addEventListener("click",e=>{const b=e.target.closest("button[data-i]");if(!b)return;iFilter=b.dataset.i;document.querySelectorAll("#iChips button").forEach(x=>x.setAttribute("aria-pressed",x===b));renderInvs()});
 $("invCsv").onclick=()=>{
+  if(!allowed("view.invoices","تصدير الفواتير"))return;
   if(!invs.length){toast("ما فيه فواتير للتصدير");return}
   const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
   const rows=[["الرقم","النوع","التاريخ","الزبون","الجوال","قبل الضريبة","الضريبة","الإجمالي","المبلغ المستلم","طريقة الدفع","الحالة","العملة"]]
@@ -2138,7 +2727,7 @@ async function deliver(name,type,text){
   return true;
 }
 $("expJson").onclick=async()=>{
-  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit}));
+  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined}));
   if(ok){S.lastBackup=Date.now();writeLS(K.set,S);renderLastBk();renderHome();toast("تمام، أخذت نسخة احتياطية ✓")}
 };
 function renderLastBk(){const lb=num(S.lastBackup);$("lastBk").textContent=lb?`آخر نسخة: ${ymd(new Date(lb))}.`:"ما خذت نسخة للحين."}
@@ -2173,6 +2762,10 @@ function inspectBackup(d){
   if(owns("invs")&&!d.invs.every(x=>x.id&&x.no&&(x.kind==="inv"||x.kind==="rcp")))fail("بيانات المستندات غير صالحة");
   if(owns("pro")&&(!record(d.pro)||d.pro.users!=null&&(!Array.isArray(d.pro.users)||!d.pro.users.every(u=>record(u)&&u.id&&typeof u.name==="string"))||d.pro.tasks!=null&&(!Array.isArray(d.pro.tasks)||!d.pro.tasks.every(t=>record(t)&&t.id))||d.pro.acc!=null&&(!Array.isArray(d.pro.acc)||!d.pro.acc.every(a=>record(a)&&a.id&&typeof a.name==="string"))))fail("بيانات المستخدمين أو المهام غير صالحة");
   if(owns("audit")&&(!Array.isArray(d.audit)||!d.audit.every(a=>record(a)&&a.id)))fail("سجل العمليات غير صالح");
+  if(owns("webSync")&&d.webSync!=null){
+    if(!record(d.webSync)||!record(d.webSync.users))fail("بيانات مزامنة طلبات الموقع غير صالحة");
+    for(const u of Object.values(d.webSync.users))if(!record(u)||!Array.isArray(u.refs)||u.refs.length>5000||!u.refs.every(r=>typeof r==="string"&&r&&r.length<=200))fail("بيانات مزامنة طلبات الموقع غير صالحة");
+  }
   const replaces=[],merges=[];
   if(v>=4&&owns("S")||v<4&&owns("settings"))replaces.push("الإعدادات");
   if(v>=4&&owns("printers"))replaces.push("الطابعات");
@@ -2181,12 +2774,32 @@ function inspectBackup(d){
   for(const [k,label] of [["mats","المواد"],["log","سجل المخزون"],["shop","قائمة المشتريات"],["prods","المنتجات"]])if(owns(k))replaces.push(label);
   for(const [k,label] of [["jobs","الطلبات"],["exps","المصاريف"],["invs","الفواتير والسندات"],["audit","سجل العمليات"]])if(owns(k))merges.push(label+" ("+d[k].length+")");
   if(owns("pro")&&Array.isArray(d.pro.users)&&d.pro.users.length)replaces.push("المستخدمين ("+d.pro.users.length+")");
+  if(owns("pro")&&d.pro.serviceDrafts!=null&&(!Array.isArray(d.pro.serviceDrafts)||!d.pro.serviceDrafts.every(x=>record(x)&&typeof x.id==="string"&&typeof x.name==="string"&&typeof x.user==="string"&&["event","invite","gift","design","other"].includes(x.type)&&Number.isFinite(x.price)&&Number.isFinite(x.paid)&&x.price>=0&&x.paid>=0&&x.paid<=x.price&&(x.cost==null||Number.isFinite(x.cost)&&x.cost>=0)&&Array.isArray(x.fields)&&x.fields.every(f=>record(f)&&typeof f.label==="string"&&typeof f.value==="string"))))fail("مسودات الخدمات غير صالحة");
   if(owns("pro")&&Array.isArray(d.pro.acc)&&d.pro.acc.length)replaces.push("الإكسسوارات ("+d.pro.acc.length+")");
   if(owns("pro")&&Array.isArray(d.pro.tasks)&&d.pro.tasks.length)merges.push("المهام ("+d.pro.tasks.length+")");
+  if(owns("webSync")&&record(d.webSync)&&record(d.webSync.users)){const n=Object.values(d.webSync.users).reduce((s,u)=>s+(record(u)&&Array.isArray(u.refs)?u.refs.length:0),0);if(n)merges.push("مراجع طلبات الموقع ("+n+")")}
   if(!replaces.length&&!merges.length)fail("ملف النسخة ما يحتوي أقسام قابلة للاستعادة");
   return {version:v,replaces,merges};
 }
 function backupInventoryConflict(d){
+  const localServices=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
+  const savedServices=Array.isArray(d.pro?.serviceDrafts)?d.pro.serviceDrafts:[];
+  const localById=new Map(localServices.map(x=>[x.id,x]));
+  const savedById=new Map(savedServices.map(x=>[x.id,x]));
+  const replacesAcc=Array.isArray(d.pro?.acc);
+  const conflict={name:"مخزون طلبات الخدمات"};
+  const fulfilled=x=>!!x?.fulfilledAt;
+  const serviceFootprint=x=>JSON.stringify([x.user,x.fulfilledAt,x.stockCost,x.stockUsage]);
+  for(const saved of savedServices){
+    const current=localById.get(saved.id);
+    if(current&&(fulfilled(saved)||fulfilled(current))&&serviceFootprint(saved)!==serviceFootprint(current))return conflict;
+    if(fulfilled(saved)&&!current&&!replacesAcc)return conflict;
+  }
+  if(replacesAcc&&localServices.some(fulfilled)){
+    if(localServices.some(x=>fulfilled(x)&&(!savedById.has(x.id)||serviceFootprint(savedById.get(x.id))!==serviceFootprint(x))))return conflict;
+    const signature=items=>JSON.stringify(items.map(a=>[String(a.id),num(a.qty),num(a.price),String(a.unit||"حبة")]).sort((a,b)=>a[0].localeCompare(b[0])));
+    if(!Array.isArray(pro.acc)||signature(d.pro.acc)!==signature(pro.acc))return conflict;
+  }
   // Replacing an older stock snapshot while keeping newer local orders would
   // disconnect delivered/printing orders from the grams they consumed.
   if(!Array.isArray(d.spools)&&!Array.isArray(d.log))return null;
@@ -2263,9 +2876,65 @@ function persistImportedState(){
   return persistEntries([[K.set,S],[K.mats,mats],[K.prn,printers],[K.spl,spools],[K.logo,logo],[K.draft,draft],[K.jobs,jobs],[K.log,log],[K.shop,shop],[K.prod,prods],[K.exp,exps],[K.inv,invs],[K.pro,pro],[K.audit,audit]]);
 }
 function renderImportedState(){fillSettings();fillTop();renderParts();recalc();refreshAll()}
-function applyImportedBackup(d){
+let lastImportReconciled=0;
+let lastImportDocConflicts=0;
+/* ----- currency conversion + document-state conflicts on restore (V8.5.3) -----
+   A backup carries the currency it was made in. Restoring it into a shop
+   whose currency differs must CONVERT the incoming amounts at an explicit
+   rate the owner supplies in the preview — never silently relabel them
+   (the pre-V8.5.3 behaviour) and never guess a rate: without one the
+   restore is refused before anything changes. Local records are already
+   in the shop currency and are never touched by the conversion. */
+function backupCurOf(d){
+  if(!d||typeof d!=="object")return "";
+  const c=(d.S&&d.S.cur)||(d.settings&&d.settings.cur);
+  if(typeof c==="string"&&c.trim())return c.trim().slice(0,12);
+  for(const x of (Array.isArray(d.invs)?d.invs:[]))if(x&&typeof x.cur==="string"&&x.cur.trim())return x.cur.trim().slice(0,12);
+  for(const j of (Array.isArray(d.jobs)?d.jobs:[]))if(j&&j.R&&typeof j.R.cur==="string"&&j.R.cur.trim())return j.R.cur.trim().slice(0,12);
+  for(const x of (Array.isArray(d.exps)?d.exps:[]))if(x&&typeof x.cur==="string"&&x.cur.trim())return x.cur.trim().slice(0,12);
+  return "";
+}
+// Currency is a free-text label in this app (the shipped default is
+// «درهم»), so one currency can arrive under several spellings — «AED»
+// and «درهم» are the same money, not two currencies. Conversion (and
+// its mandatory rate) applies only when the canonical currencies
+// genuinely differ.
+const CUR_ALIASES={"AED":"AED","درهم":"AED","د.إ":"AED","دإ":"AED","DIRHAM":"AED","DIRHAMS":"AED",
+"SAR":"SAR","ر.س":"SAR","ريال":"SAR","ريال سعودي":"SAR","SAUDI RIYAL":"SAR",
+"KWD":"KWD","د.ك":"KWD","دينار":"KWD","دينار كويتي":"KWD",
+"QAR":"QAR","ر.ق":"QAR","ريال قطري":"QAR",
+"OMR":"OMR","ر.ع":"OMR","ريال عماني":"OMR",
+"BHD":"BHD","د.ب":"BHD","دينار بحريني":"BHD",
+"USD":"USD","دولار":"USD","$":"USD","US DOLLAR":"USD",
+"EUR":"EUR","يورو":"EUR","€":"EUR","GBP":"GBP","£":"GBP","جنيه إسترليني":"GBP"};
+function curKey(c){const t=String(c||"").trim().replace(/\s+/g," ");return CUR_ALIASES[t]||CUR_ALIASES[t.toUpperCase()]||t.toUpperCase()}
+function convBackupDoc(x,fx,cur){
+  const c=clone(x), m=v=>v==null?v:+(((parseFloat(v)*fx)||0).toFixed(2));   // parseFloat keeps signed amounts (discount adjustments) and leading-number strings; non-numeric input converts to 0, never NaN (V8.5.4)
+  for(const k of ["amt","total","paid","sub","vat","applied","paidDelta"])if(c[k]!=null)c[k]=m(c[k]);
+  if(Array.isArray(c.lines))for(const l of c.lines)if(l&&l.amt!=null)l.amt=m(l.amt);
+  if(Array.isArray(c.adj))for(const a of c.adj)if(a&&a.amt!=null)a.amt=m(a.amt);
+  c.cur=cur;
+  return c;
+}
+// Next free document number of a kind over an arbitrary list (the live
+// nextNo reads the global ledger; a merge needs it over the working one).
+function nextNoFor(kind,list){
+  const pre=kind==="rcp"?"RCP":(String(S.invPrefix||"").trim().replace(/[^A-Za-z0-9]/g,"").toUpperCase().slice(0,8)||"INV");
+  let n=0;for(const d of list)if(d&&d.kind===kind){const m=String(d.no).match(/(\d+)$/);if(m)n=Math.max(n,+m[1])}
+  return `${pre}-${String(n+1).padStart(4,"0")}`;
+}
+function applyImportedBackup(d,fxRate){
   inspectBackup(d);
   assertBackupInventoryTimeline(d);
+  // Currency conversion at import (V8.5.3): a backup made in another
+  // currency is converted at the rate the owner entered in the preview.
+  // No rate -> no restore: relabelling foreign amounts as shop currency
+  // (the old behaviour) would silently falsify every financial record.
+  const currencies=new Set([d.S?.cur,d.settings?.cur,...(d.invs||[]).map(x=>x?.cur),...(d.jobs||[]).map(x=>x?.R?.cur),...(d.exps||[]).map(x=>x?.cur),...(d.pro?.serviceDrafts||[]).map(x=>x?.cur)].filter(x=>typeof x==="string"&&x.trim()).map(curKey));
+  if(currencies.size>1)throw new Error("النسخة تحتوي عملات مختلطة؛ لا يمكن تحويلها بسعر واحد");
+  const shopCur=S.cur, bCur=backupCurOf(d), fxNeeded=!!(bCur&&shopCur&&curKey(bCur)!==curKey(shopCur));
+  const fx=fxNeeded?num(fxRate):1;
+  if(fxNeeded&&!(fx>0))throw new Error(`عملة النسخة (${bCur}) مختلفة عن عملة المتجر (${shopCur}) — حدّد سعر التحويل في معاينة الاستعادة حتى تُحوَّل المبالغ بدل ترحيلها بعملة خاطئة`);
   const before=captureBackupState();
   let rollback=null;
   try{
@@ -2273,31 +2942,114 @@ function applyImportedBackup(d){
     assignBackupState(clone(before));
     if(d.v>=4){
       if(d.S)S={...SET_DEF,...d.S};
+      S.cur=shopCur;   // amounts are converted INTO the shop currency; the shop keeps its own
       if(Array.isArray(d.printers)&&d.printers.length)printers=d.printers;
       if(Array.isArray(d.spools))spools=d.spools;
       if(typeof d.logo==="string"&&d.logo.startsWith("data:image/"))logo=d.logo;
-    }else if(d.settings){for(const k of Object.keys(SET_DEF))if(d.settings[k]!=null)S[k]=String(d.settings[k])}
-    if(Array.isArray(d.mats)&&d.mats.every(m=>m&&typeof m.n==="string"&&isFinite(+m.p)&&isFinite(+m.d)))mats=d.mats.map(m=>({n:m.n,d:+m.d,p:+m.p,...(m.min!=null?{min:+m.min}:{})}));
+    }else if(d.settings){for(const k of Object.keys(SET_DEF))if(d.settings[k]!=null)S[k]=String(d.settings[k]);S.cur=shopCur}
+    if(Array.isArray(d.mats)&&d.mats.every(m=>m&&typeof m.n==="string"&&isFinite(+m.p)&&isFinite(+m.d)))mats=d.mats.map(m=>({n:m.n,d:+m.d,p:fxNeeded?+(+m.p*fx).toFixed(2):+m.p,...(m.min!=null?{min:+m.min}:{})}));
     if(Array.isArray(d.log))log=d.log;
     if(Array.isArray(d.shop))shop=d.shop;
     if(Array.isArray(d.prods))prods=d.prods;
-    if(Array.isArray(d.exps)){const have=new Set(exps.map(x=>x.id));for(const x of d.exps){if(x&&x.id&&!have.has(x.id)&&num(x.amt)>0&&typeof x.title==="string"){exps.push({id:String(x.id),t:/^\d{4}-\d{2}-\d{2}$/.test(x.t)?x.t:today(),ts:num(x.ts),title:x.title.slice(0,80),amt:num(x.amt),cat:EXP_CATS.includes(x.cat)?x.cat:"أخرى",cur:typeof x.cur==="string"?x.cur.slice(0,12):S.cur});have.add(x.id)}}}
-    if(Array.isArray(d.invs)){const have=new Set(invs.map(x=>x.id));for(const x of d.invs){if(x&&x.id&&x.no&&(x.kind==="inv"||x.kind==="rcp")&&!have.has(x.id)){invs.push(x);have.add(x.id)}}invs.sort((a,b)=>num(b.ts)-num(a.ts))}
+    if(Array.isArray(d.exps)){const have=new Set(exps.map(x=>x.id));for(const x of d.exps){if(x&&x.id&&!have.has(x.id)&&num(x.amt)>0&&typeof x.title==="string"){exps.push({id:String(x.id),t:/^\d{4}-\d{2}-\d{2}$/.test(x.t)?x.t:today(),ts:num(x.ts),title:x.title.slice(0,80),amt:fxNeeded?+(num(x.amt)*fx).toFixed(2):num(x.amt),cat:EXP_CATS.includes(x.cat)?x.cat:"أخرى",cur:typeof x.cur==="string"?x.cur.slice(0,12):S.cur});have.add(x.id)}}}
+    // Document merge with state-conflict resolution (V8.5.3): documents
+    // still merge by id, but when the two copies disagree about the void
+    // state the CANCELLATION wins — in both directions. A void is a
+    // deliberate, audited act: a restore must neither resurrect a locally
+    // voided document (it would double-count its payment) nor silently
+    // keep active a document the backup says was cancelled (its payment
+    // is backed out below, once orders have merged). A brand-new document
+    // whose number collides with an existing one is renumbered — numbers
+    // are never reused — with the change recorded in its history.
+    const adoptedVoidRcps=[]; let docConflicts=0;
+    const touchedJobs=new Set(),touchedSvcs=new Set();   // records this backup actually carries — the over-total guard below is scoped to them (V8.5.4)
+    if(Array.isArray(d.invs)){const byId=new Map(invs.map(x=>[x.id,x]));for(const raw of d.invs){
+      if(!(raw&&raw.id&&raw.no&&(raw.kind==="inv"||raw.kind==="rcp")))continue;
+      const x=fxNeeded?convBackupDoc(raw,fx,shopCur):raw, local=byId.get(x.id);
+      if(x.job)touchedJobs.add(x.job);if(x.svc)touchedSvcs.add(x.svc);
+      if(!local){
+        if(invs.some(o=>o&&o.id!==x.id&&o.kind===x.kind&&o.no===x.no)){
+          const nn=nextNoFor(x.kind,invs);
+          x.hist=[...(Array.isArray(x.hist)?x.hist:[]),{t:Date.now(),by:"",text:`أعيد ترقيمها عند الاستيراد من ${x.no} إلى ${nn} لتفادي تعارض الرقم مع مستند موجود`}];
+          x.no=nn; docConflicts++;
+        }
+        invs.push(x); byId.set(x.id,x); continue;
+      }
+      if(!!local.void===!!x.void)continue;   // same state: the local copy stands
+      if(x.void){   // the backup's cancellation is adopted
+        local.void=true;
+        local.hist=[...(Array.isArray(local.hist)?local.hist:[]),...(Array.isArray(x.hist)?x.hist:[]),{t:Date.now(),by:"",text:"اعتُمد إلغاء المستند من النسخة الاحتياطية"}];
+        if(local.kind==="rcp")adoptedVoidRcps.push(local);
+        docConflicts++;
+      }
+      // local void + backup active: the local cancellation stands.
+    }invs.sort((a,b)=>num(b.ts)-num(a.ts))}
     if(d.pro&&typeof d.pro==="object"){
       if(Array.isArray(d.pro.users)&&d.pro.users.length){pro.users=d.pro.users.map(u=>({id:String(u.id),name:String(u.name).slice(0,40),role:Object.hasOwn(PRO.ROLES,u.role)?u.role:"orders"}));if(!pro.users.some(u=>u.id===pro.cur))pro.cur=(pro.users.find(u=>u.role==="owner")||{}).id||""}
       if(isRecord(d.pro.cust)){for(const [k,v] of Object.entries(d.pro.cust))if(isRecord(v))pro.cust[String(k).slice(0,80)]={notes:String(v.notes||"").slice(0,300),prefs:String(v.prefs||"").slice(0,300),t:num(v.t)}}
       if(Array.isArray(d.pro.svc))pro.svc=d.pro.svc.filter(isRecord).map(PRO.cleanService);
       if(isRecord(d.pro.policy))pro.policy={deposit:String(d.pro.policy.deposit||"").slice(0,200),changes:String(d.pro.policy.changes||"").slice(0,200),delivery:String(d.pro.policy.delivery||"").slice(0,200)};
-      if(Array.isArray(d.pro.acc))pro.acc=d.pro.acc.map(a=>({id:String(a.id),name:String(a.name).slice(0,60),qty:num(a.qty),unit:String(a.unit||"حبة").slice(0,12),min:num(a.min),price:num(a.price)}));
+      if(Array.isArray(d.pro.serviceDrafts)){const have=new Set((pro.serviceDrafts||[]).map(x=>x.id));if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];for(const x of d.pro.serviceDrafts)if(!have.has(x.id)){const rec=clone(x);if(fxNeeded)for(const k of ["price","paid","cost","stockCost"])if(rec[k]!=null)rec[k]=+(num(rec[k])*fx).toFixed(2);pro.serviceDrafts.push(rec);have.add(x.id);touchedSvcs.add(x.id)}}
+      if(Array.isArray(d.pro.acc))pro.acc=d.pro.acc.map(a=>({id:String(a.id),name:String(a.name).slice(0,60),qty:num(a.qty),unit:String(a.unit||"حبة").slice(0,12),min:num(a.min),price:fxNeeded?+(num(a.price)*fx).toFixed(2):num(a.price)}));
       if(Array.isArray(d.pro.tasks)){const have=new Set(pro.tasks.map(t=>t.id));for(const t of d.pro.tasks)if(t&&t.id&&!have.has(t.id)&&typeof t.text==="string"){pro.tasks.push({id:String(t.id),text:t.text.slice(0,160),t:num(t.t),done:!!t.done});have.add(t.id)}}
     }
     if(Array.isArray(d.audit)){const have=new Set(audit.map(a=>a.id));for(const a of d.audit)if(a&&a.id&&!have.has(a.id)&&typeof a.text==="string"){audit.push({id:String(a.id),t:num(a.t),by:String(a.by||"").slice(0,40),role:String(a.role||""),text:a.text.slice(0,300)});have.add(a.id)}audit.sort((a,b)=>num(b.t)-num(a.t));if(audit.length>1000)audit.length=1000}
     let added=0;
-    if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);jobs.push(j);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
+    if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);if(fxNeeded){const m=v=>v==null?v:+(((parseFloat(v)*fx)||0).toFixed(2));j.R.total=m(j.R.total);j.R.totalCost=m(j.R.totalCost);if(Array.isArray(j.R.adj))j.R.adj=j.R.adj.map(a=>Array.isArray(a)?[a[0],m(a[1])]:a);if(Array.isArray(j.R.bd))j.R.bd=j.R.bd.map(p=>Array.isArray(p)?[p[0],+((num(p[1])*fx).toFixed(3))]:p);if(j.paid!=null)j.paid=m(j.paid);if(j.d&&j.d.paid){const pv=parseFloat(j.d.paid);if(isFinite(pv))j.d.paid=String(+(pv*fx).toFixed(2))}}jobs.push(j);touchedJobs.add(j.id);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
+    // Adopted cancellations back their payment out (V8.5.3): a receipt the
+    // backup voided no longer counts, so the linked order's paid drops by
+    // exactly what that receipt applied — clamped to [0, total] — and the
+    // moved amount is stored on the document as paidDelta, so a later
+    // un-void from the ledger restores exactly the same amount. Runs after
+    // orders merge and before the raise-to-cover reconciliation below.
+    for(const doc of adoptedVoidRcps){
+      const applied=doc.applied!=null?num(doc.applied):num(doc.amt);
+      if(!(applied>0))continue;
+      let rec=null,total=0;
+      if(doc.job){rec=jobs.find(j=>j.id===doc.job);total=rec&&rec.R?num(rec.R.total):0}
+      else if(doc.svc){rec=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).find(r=>r.id===doc.svc);total=rec?num(rec.price):0}
+      if(!rec)continue;
+      const before=num(rec.paid);
+      rec.paid=+Math.min(total,Math.max(0,before-applied)).toFixed(2);
+      const moved=+(before-num(rec.paid)).toFixed(2);
+      if(moved>0){doc.paidDelta=moved;if(doc.job&&rec.d)rec.d.paid=String(num(rec.paid)||"")}
+    }
+    lastImportDocConflicts=docConflicts;
+    // One currency everywhere (V8.5.2): documents and expenses take the
+    // shop currency of the merged settings, exactly like orders do via
+    // migrateJob. Since V8.5.3 a foreign-currency backup's amounts have
+    // already been converted into that currency at merge time (above),
+    // so this relabel never falsifies an amount.
+    for(const x of invs)if(x)x.cur=S.cur;
+    for(const x of exps)if(x)x.cur=S.cur;
+    // Invoice/payment consistency after a merge (V8.5.2): documents merge by
+    // id but an order that already existed locally keeps its own paid — so a
+    // backup can bring active receipts for it that its paid does not cover.
+    // Receipts are proof of payment: raise paid to cover them (never above
+    // the order total), for print jobs and service orders alike. Re-importing
+    // the same backup changes nothing (ids already merged, sums unchanged).
+    // Over-total guard (ChatGPT's conflict guard, scoped by Sara in V8.5.4):
+    // receipts a backup carries that exceed their order's total reject the
+    // whole restore atomically — but only for records this backup actually
+    // touches. A pre-existing local over-total state (e.g. a total reduced
+    // after full payment) never blocks an unrelated import; the
+    // reconciliation below still caps its paid at the total.
+    const rcpTotal=(key,id)=>invs.reduce((s,x)=>s+(x&&x.kind==="rcp"&&!x.void&&x[key]===id?num(x.amt):0),0);
+    for(const j of jobs)if(j&&j.R&&touchedJobs.has(j.id)&&(rcpTotal("job",j.id)>num(j.R.total)+0.005||num(j.paid)>num(j.R.total)+0.005))throw new Error("تعارض سندات القبض مع إجمالي الطلب");
+    for(const r of (pro.serviceDrafts||[]))if(r&&touchedSvcs.has(r.id)&&(rcpTotal("svc",r.id)>num(r.price)+0.005||num(r.paid)>num(r.price)+0.005))throw new Error("تعارض سندات القبض مع إجمالي الخدمة");
+    let reconciled=0;
+    for(const j of jobs){if(!j||!j.R||!touchedJobs.has(j.id))continue;const want=+Math.min(Math.max(num(j.paid),rcpTotal("job",j.id)),num(j.R.total)).toFixed(2);if(Math.abs(want-num(j.paid))>0.005){j.paid=want;if(j.d)j.d.paid=String(want||"");if(draft.editId===j.id)draft.paid=String(want||"");reconciled++}}
+    for(const r of (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[])){if(!r||!touchedSvcs.has(r.id))continue;const want=+Math.min(Math.max(num(r.paid),rcpTotal("svc",r.id)),num(r.price)).toFixed(2);if(Math.abs(want-num(r.paid))>0.005){r.paid=want;reconciled++}}
+    lastImportReconciled=reconciled;
     spools.forEach(s=>{if(s.empty==null)s.empty=num(S.emptyG,250)});
     if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;
     rollback=persistImportedState();
     renderImportedState();
+    // Web-sync tombstones (F2): merge the backup's refs into this device's
+    // sync storage so an order deleted on the source device stays deleted
+    // here. Best-effort and strictly after the state commit: a failure
+    // here must never fail or roll back the restore itself.
+    if(d.webSync&&typeof mergeWebSyncBackup==="function"){try{mergeWebSyncBackup(d.webSync)}catch(e){}}
     return added;
   }catch(err){
     let rollbackFailed=false;
@@ -2314,11 +3066,13 @@ $("impFile").addEventListener("change",async e=>{
   try{d=JSON.parse(await f.text());summary=inspectBackup(d);assertBackupInventoryTimeline(d)}
   catch(err){toast(err instanceof SyntaxError?"الملف ليس نسخة JSON صالحة":(err.message||"النسخة غير صالحة"));return}
   const row=(title,items)=>items.length?`<p class="note"><b>${esc(title)}</b> ${esc(items.join("، "))}</p>`:"";
+  const bCur=backupCurOf(d), fxMismatch=!!(bCur&&S.cur&&bCur!==S.cur);
   sheet("معاينة استعادة النسخة",`
     <p class="note">${esc(f.name)} · إصدار ${summary.version}</p>
     <p class="note">لم تتغير بياناتك بعد. راجع ما سيحدث قبل الاستعادة.</p>
     ${row("ستتغير أو تُستبدل:",summary.replaces)}
     ${row("ستُدمج دون تكرار المعرّفات:",summary.merges)}
+    ${fxMismatch?`<p class="note bad">عملة النسخة (${esc(bCur)}) مختلفة عن عملة متجرك (${esc(S.cur)}): ستُحوَّل مبالغ النسخة إلى عملة المتجر بسعر التحويل التالي، وبياناتك الحالية تبقى مبالغها كما هي. بدون سعر تحويل صحيح لن تتم الاستعادة.</p><div class="in"><input data-o="fx" type="number" inputmode="decimal" min="0" step="any" placeholder="سعر التحويل: 1 ${esc(bCur)} = ؟ ${esc(S.cur)}"></div>`:""}
     <p class="note">مسودة الحاسبة الحالية تبقى محفوظة. احفظ نسخة من بياناتك الحالية أولاً إذا عندك بيانات مهمة.</p>
     <div class="btnrow"><button type="button" class="btn2" data-o="save">حفظ نسخة حالية</button><button type="button" class="btn2" data-o="cancel">إلغاء</button></div>
     <button type="button" class="btn2 warn full" data-o="apply" style="margin-top:10px">تأكيد الاستعادة</button>
@@ -2327,8 +3081,11 @@ $("impFile").addEventListener("change",async e=>{
     body.querySelector('[data-o="cancel"]').onclick=closeSheet;
     const apply=body.querySelector('[data-o="apply"]');
     apply.onclick=()=>{
+      const fxEl=body.querySelector('[data-o="fx"]');
+      const fxRate=fxEl?parseFloat(fxEl.value):undefined;
+      if(fxMismatch&&!(fxRate>0)){toast(`حدّد سعر تحويل صحيح من ${bCur} إلى ${S.cur} قبل الاستعادة`);return}
       apply.disabled=true;
-      try{const added=applyImportedBackup(d);closeSheet();toast(`تم الاستيراد · ${added} طلب جديد`)}
+      try{const added=applyImportedBackup(d,fxRate);closeSheet();toast(`تم الاستيراد · ${added} طلب جديد${lastImportReconciled?` · صُحّحت مدفوعات ${lastImportReconciled} طلب لتطابق سنداتها`:""}${lastImportDocConflicts?` · حُسم تعارض ${lastImportDocConflicts} مستند (الإلغاء يسود دائمًا، والأرقام لا تتكرر)`:""}`)}
       catch(err){
         closeSheet();
         // A successfully rolled-back quota failure is recoverable; do not block
@@ -2406,25 +3163,36 @@ function printResultSheet(j){
 }
 
 let repKind="month";
-function repData(kind){const r=PRO.periodRange(kind,Date.now());return {r,cur:PRO.report(jobs,exps,r.from,r.to,S.cur),prev:PRO.report(jobs,exps,r.prevFrom,r.prevTo,S.cur)}}
+// Confirmed service orders normalised for the unified report: actual cost =
+// direct cost (0 while unknown) + stock cost deducted once at fulfilment.
+// costKnown carries whether the direct cost was ever recorded, so the report
+// can label profits as estimates instead of counting an unknown cost as zero.
+const svcRepRows=()=>{const ymd=ms=>{const d=new Date(ms||0);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+  return (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(r=>r.status==="confirmed").map(r=>({date:ymd(r.confirmedAt||r.created),total:num(r.price),cost:(r.cost==null?0:num(r.cost))+num(r.stockCost),costKnown:r.cost!=null,paid:num(r.paid),cur:S.cur,name:r.name,type:r.type}))};
+function repData(kind){const r=PRO.periodRange(kind,Date.now()),sv=svcRepRows();return {r,sv,cur:PRO.reportAll(jobs,sv,exps,r.from,r.to,S.cur),prev:PRO.reportAll(jobs,sv,exps,r.prevFrom,r.prevTo,S.cur)}}
 function renderRep(){
   const {cur:R,prev:P}=repData(repKind);
   const delta=(a,b)=>b>0.005?` <em class="${a>=b?"good":"bad"} num">${a>=b?"+":""}${Math.round((a-b)/b*100)}%</em>`:"";
   $("repStats").innerHTML=`<div class="acc"><small>المبيعات (${esc(S.cur)})</small><b class="num">${esc(fmt(R.revenue,0))}</b>${delta(R.revenue,P.revenue)}</div>
-    <div class="${R.netProfit<0?"late":""}"><small>صافي الربح الحقيقي</small><b class="num">${esc(fmt(R.netProfit,0))}</b>${delta(R.netProfit,P.netProfit)}</div>
+    <div class="${R.netProfit<0?"late":""}"><small>${R.costComplete?"صافي الربح الحقيقي":"صافي الربح (تقديري)"}</small><b class="num">${esc(fmt(R.netProfit,0))}</b>${delta(R.netProfit,P.netProfit)}</div>
     <div><small>تكلفة الطلبات + المصاريف</small><b class="num">${esc(fmt(R.cost+R.expenses,0))}</b></div>
     <div><small>غير محصّل</small><b class="num">${esc(fmt(R.receivable,0))}</b></div>`;
-  $("repBest").innerHTML=R.best.length?`<h3 class="h3">الأكثر ربحاً</h3><ul class="legend2l">${R.best.map(b=>`<li><span>${esc(b.name)}</span><b class="num">${esc(fmt(b.profit,0))}</b><em class="num">× ${esc(fmt(b.q,0))}</em></li>`).join("")}</ul>`:`<p class="note">ما فيه طلبات في هالفترة.</p>`;
+  const estNote=R.costComplete?"":`<p class="note bad">تنبيه: ${esc(fmt(R.unknownCost,0))} طلب بدون تكلفة معروفة — أرباحه محسوبة بدون تكلفة، فالربح المعروض تقديري لين تكتمل تكاليفه.</p>`;
+  const bd=estNote+(R.services&&(R.services.orders||R.print.orders)?`<h3 class="h3">حسب النوع</h3><ul class="legend2l"><li><span>طباعة ثلاثية الأبعاد</span><b class="num">${esc(fmt(R.print.revenue,0))}</b><em class="num">الربح${R.print.costComplete?"":" (تقديري)"} ${esc(fmt(R.print.grossProfit,0))}</em></li><li><span>الخدمات</span><b class="num">${esc(fmt(R.services.revenue,0))}</b><em class="num">الربح${R.services.costComplete?"":" (تقديري)"} ${esc(fmt(R.services.grossProfit,0))}</em></li></ul>`:"");
+  $("repBest").innerHTML=bd+(R.best.length?`<h3 class="h3">الأكثر ربحاً</h3><ul class="legend2l">${R.best.map(b=>`<li><span>${esc(b.name)}</span><b class="num">${esc(fmt(b.profit,0))}</b><em class="num">× ${esc(fmt(b.q,0))}</em></li>`).join("")}</ul>`:R.services&&R.services.orders?"":`<p class="note">ما فيه طلبات في هالفترة.</p>`);
   document.querySelectorAll("#repSeg button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.r===repKind)));
 }
 $("repSeg").addEventListener("click",e=>{const b=e.target.closest("button[data-r]");if(!b)return;repKind=b.dataset.r;renderRep()});
 $("repCsv").onclick=()=>{
   if(!allowed("view.finance","تصدير التقرير"))return;
-  const {r,cur:R}=repData(repKind);
+  const {r,cur:R,sv}=repData(repKind);
   const inR=s=>String(s||"")>=r.from&&String(s||"")<=r.to;
-  const rows=[["الفترة",r.from+" → "+r.to],["المبيعات",R.revenue.toFixed(2)],["تكلفة الطلبات",R.cost.toFixed(2)],["المصاريف",R.expenses.toFixed(2)],["صافي الربح",R.netProfit.toFixed(2)],["غير محصّل",R.receivable.toFixed(2)],[],
+  const rows=[["الفترة",r.from+" → "+r.to],["المبيعات",R.revenue.toFixed(2)],["تكلفة الطلبات",R.cost.toFixed(2)],["المصاريف",R.expenses.toFixed(2)],["صافي الربح",R.netProfit.toFixed(2)],["حالة التكلفة",R.costComplete?"مكتملة":"تقديرية — "+R.unknownCost+" طلب بدون تكلفة معروفة"],["غير محصّل",R.receivable.toFixed(2)],
+    ["مبيعات الطباعة",R.print.revenue.toFixed(2)],["ربح الطباعة",R.print.grossProfit.toFixed(2)],["مبيعات الخدمات",R.services.revenue.toFixed(2)],["تكلفة الخدمات",R.services.cost.toFixed(2)],["ربح الخدمات",R.services.grossProfit.toFixed(2)],[],
     ["التاريخ","الطلب","الحالة","السعر","التكلفة","الربح","المدفوع"]]
-    .concat(jobs.filter(j=>inR(j.date)).map(j=>[j.date,j.name,STATUS[j.st],j.R.total.toFixed(2),j.R.totalCost.toFixed(2),(j.R.total-j.R.totalCost).toFixed(2),num(j.paid).toFixed(2)]));
+    .concat(jobs.filter(j=>inR(j.date)).map(j=>[j.date,j.name,STATUS[j.st],j.R.total.toFixed(2),j.R.totalCost.toFixed(2),(j.R.total-j.R.totalCost).toFixed(2),num(j.paid).toFixed(2)]))
+    .concat([[],["التاريخ","طلب خدمة","النوع","السعر","التكلفة","الربح","المدفوع"]])
+    .concat(sv.filter(x=>inR(x.date)).map(x=>[x.date,x.name,SVC_TYPES[x.type]||x.type||"",x.total.toFixed(2),x.cost.toFixed(2),(x.total-x.cost).toFixed(2),x.paid.toFixed(2)]));
   deliver(`incira-report-${repKind}-${today()}.csv`,"text/csv",PRO.toCSV(rows));
 };
 
