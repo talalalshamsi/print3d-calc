@@ -15,6 +15,14 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
+const smokeSource=fs.readFileSync(path.join(__dirname,'../qa/jsdom-smoke.cjs'),'utf8');
+
+test('browser smoke gate expects the shipped application version',()=>{
+  const appVersion=source.match(/const APP_VERSION="([^"]+)"/);
+  const smokeVersion=smokeSource.match(/\$\("ver"\)\.textContent==="v([^"]+)"/);
+  assert.ok(appVersion&&smokeVersion,'application and browser-smoke version assertions exist');
+  assert.equal(smokeVersion[1],appVersion[1]);
+});
 
 const plain=x=>JSON.parse(JSON.stringify(x));
 // Synthetic keys are assembled from fragments at runtime: three distinct
