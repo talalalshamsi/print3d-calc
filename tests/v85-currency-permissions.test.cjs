@@ -38,11 +38,15 @@ test("migrateJob normalises every order to the shop currency", () => {
   assert.equal(legacy.R.cur, "درهم");
 });
 
-test("no hardcoded currency remains in the service summary, and restores stamp the shop currency", () => {
+test("historical documents keep their stored currency and legacy rows inherit the shop currency", () => {
   assert.ok(!appSrc.includes('+" AED"'), "service summary must not hardcode AED");
   assert.ok(appSrc.includes('Number(n).toFixed(2)+" "+S.cur'), "service summary money() uses S.cur");
   assert.ok(appSrc.includes("if(x)x.cur=S.cur"), "restore normalises document/expense currency");
-  assert.ok(appSrc.includes("e.cur=S.cur") && appSrc.includes("d.cur=S.cur"), "load normalises document/expense currency");
+  assert.ok(appSrc.includes("if(e&&!e.cur)e.cur=S.cur") && appSrc.includes("if(d&&!d.cur)d.cur=S.cur"), "load fills only missing document/expense currency");
+});
+
+test("CSV order details exclude cancelled orders just like report totals", () => {
+  assert.ok(appSrc.includes('jobs.filter(j=>j.st!=="cancel"&&inR(j.date))'));
 });
 
 /* ---------- permissions matrix ---------- */
