@@ -22,7 +22,9 @@ export async function evaluateInboxCredential(req,env,path){
   if(read.length<SYNC_TOKEN_MIN||!admin||read===admin){
     return marked?reject(401,'unauthorized'):{mode:'legacy'};
   }
-  const supplied=await syncDigest(auth), expected=await syncDigest('Bearer '+read);
+  const bearer=auth.match(/^Bearer[ \t]+(.+)$/i);
+  if(!bearer)return marked?reject(401,'unauthorized'):{mode:'legacy'};
+  const supplied=await syncDigest('Bearer '+bearer[1]), expected=await syncDigest('Bearer '+read);
   const matches=syncSame(supplied,expected);
   if(!matches)return marked?reject(401,'unauthorized'):{mode:'legacy'};
   // Even on public write routes, presenting this credential cannot mutate
@@ -31,7 +33,7 @@ export async function evaluateInboxCredential(req,env,path){
   const expires=env.SYNC_READ_TOKEN_EXPIRES_AT;
   if(expires!==undefined&&expires!==null&&expires!==''){
     const expiry=typeof expires==='string'?Date.parse(expires):NaN;
-    if(!Number.isFinite(expiry)||Date.now()>=expiry)return reject(401,'expired');
+    if(!Number.isFinite(expiry)||Date.now()>=expiry)return marked?reject(401,'expired'):{mode:'legacy'};
   }
   return {mode:'read-only',scope:SYNC_SCOPE};
 }
@@ -40,13 +42,14 @@ export async function evaluateInboxCredential(req,env,path){
 // admin inbox's 200-row limit; bound parameters, not interpolated SQL.
 const SYNC_PAGE_SIZE=200;
 function syncEncodeCursor(row){
-  return btoa(JSON.stringify([row.created_at,row.id])).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+  const bytes=new TextEncoder().encode(JSON.stringify([row.created_at,row.id]));
+  return btoa(Array.from(bytes,b=>String.fromCharCode(b)).join('')).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
 }
 function syncDecodeCursor(value){
-  if(typeof value!=='string'||!value||value.length>1024||!/^[A-Za-z0-9_-]+$/.test(value))throw Error('invalid cursor');
+  if(typeof value!=='string'||!value||value.length>4096||!/^[A-Za-z0-9_-]+$/.test(value))throw Error('invalid cursor');
   const base=value.replace(/-/g,'+').replace(/_/g,'/');
-  const fields=JSON.parse(atob(base+'='.repeat((4-base.length%4)%4)));
-  if(!Array.isArray(fields)||fields.length!==2||fields.some(v=>typeof v!=='string'||!v||v.length>200||!/^[\x20-\x7E]+$/.test(v)))throw Error('invalid cursor');
+  const fields=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(base+'='.repeat((4-base.length%4)%4)),c=>c.charCodeAt(0))));
+  if(!Array.isArray(fields)||fields.length!==2||fields.some(v=>typeof v!=='string'||!v||v.length>200))throw Error('invalid cursor');
   return fields;
 }
 export async function readSyncInbox(req,env,scope){
