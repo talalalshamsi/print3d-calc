@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.5.5";
+const APP_VERSION="8.6.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -703,10 +703,15 @@ function parseWebRequests(data){
     return Object.fromEntries(keys.map(k=>[k,x[k]]));
   });
 }
+const WEB_SERVICE_TYPES={"تنسيق مناسبة":"event","دعوة رقمية":"invite","هدايا وتوزيعات":"gift","تصميم خاص":"design"};
+function webRequestDraft(x,owner){
+  return {id:uid(),webId:x.id,type:Object.hasOwn(WEB_SERVICE_TYPES,x.service)?WEB_SERVICE_TYPES[x.service]:"other",name:x.name,phone:x.phone,due:x.delivery,price:0,paid:0,fields:[{label:"الخدمة المطلوبة",value:x.service},{label:"المناسبة",value:x.occasion},{label:"الإمارة",value:x.emirate},{label:"الكمية",value:x.quantity},{label:"التفاصيل",value:x.details}],status:"web-pending",created:Date.now(),user:owner};
+}
 function openWebRequestImport(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const owner=pro.cur;
-  sheet("استيراد طلبات الموقع",'<p class="note">اختر ملف الطلبات المصدر من لوحة المتجر. تحفظ الطلبات للمراجعة دون تسعير أو خصم مخزون.</p><input type="file" accept=".json,application/json" data-web-file><button type="button" class="btn2 pri2" data-web-import>استيراد</button>',body=>{
+  sheet("استيراد طلبات الموقع",'<p class="note">اختر ملف الطلبات المصدر من لوحة المتجر. تحفظ الطلبات للمراجعة دون تسعير أو خصم مخزون.</p><input type="file" accept=".json,application/json" data-web-file><button type="button" class="btn2 pri2" data-web-import>استيراد</button><button type="button" class="btn2" data-web-sync-open>المزامنة التلقائية بدلًا من الملف</button>',body=>{
+    body.querySelector("[data-web-sync-open]").onclick=()=>openWebSync();
     const button=body.querySelector("[data-web-import]");
     button.onclick=async()=>{
       const file=body.querySelector("[data-web-file]").files[0];
@@ -718,11 +723,10 @@ function openWebRequestImport(){
         const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
         const seen=new Set(existing.filter(x=>x.user===owner).map(x=>x.webId).filter(Boolean));
         const added=[];
-        const types={"تنسيق مناسبة":"event","دعوة رقمية":"invite","هدايا وتوزيعات":"gift","تصميم خاص":"design"};
         for(const x of rows){
           if(seen.has(x.id))continue;
           seen.add(x.id);
-          added.push({id:uid(),webId:x.id,type:Object.hasOwn(types,x.service)?types[x.service]:"other",name:x.name,phone:x.phone,due:x.delivery,price:0,paid:0,fields:[{label:"الخدمة المطلوبة",value:x.service},{label:"المناسبة",value:x.occasion},{label:"الإمارة",value:x.emirate},{label:"الكمية",value:x.quantity},{label:"التفاصيل",value:x.details}],status:"web-pending",created:Date.now(),user:owner});
+          added.push(webRequestDraft(x,owner));
         }
         if(!added.length){toast("لا توجد طلبات جديدة");return}
         const before=clone(pro);
@@ -732,12 +736,161 @@ function openWebRequestImport(){
     };
   });
 }
+/* BEGIN WEB ORDER SYNC */
+/* Automatic sync of website orders (incira.ae → INCIRA PRO), V8.6.
+   Pull-based, idempotent, local-first — design contract:
+   - READ-ONLY BY DESIGN: the client only ever issues GET /admin/inbox
+     (the same endpoint the orders panel reads). It never writes to the
+     server — there is no status-marking or any other outbound mutation —
+     so it is built for a DEDICATED READ-ONLY credential, not the full
+     admin key. (The production Worker still provisions only the admin
+     token in this phase; the read-only key is provisioned server-side in
+     a later, separately approved phase. The endpoint is pinned; the server must assert the read-only scope.)
+   - CREDENTIAL HANDLING: the key is entered by the owner per session and
+     held ONLY in a memory variable (webSyncToken). It is never written to
+     localStorage, IndexedDB, a backup/export, the audit log, the console,
+     or any error message; closing the app discards it. The only thing
+     persisted is the non-secret sync state (legacy endpoint field (ignored) + the
+     tombstone ref set + timestamps) under WEB_SYNC_KEY.
+   - Identity/dedupe: the website reference (webId) is the identity. Two
+     layers guarantee exactly one PRO record per website order: the local
+     drafts' webIds, plus the persistent tombstone set of already-synced
+     refs (so even deleting a synced draft locally does not resurrect it
+     on the next sync).
+   - Atomicity/resume: every fetched row is validated with the exact rules
+     of the manual file import (parseWebRequests, applied per row so one
+     malformed row cannot block the rest), and the whole batch is
+     persisted with ONE savePro() inside the same clone/rollback pattern
+     as manual import; the tombstone set advances only after the drafts
+     are saved. An interruption anywhere (network drop, storage failure,
+     app closed) therefore leaves either the whole batch or none of it,
+     and re-running the sync lands exactly the missing orders.
+   - Safety: synced orders land as "web-pending" drafts (price 0, paid 0),
+     byte-for-byte the same shape the manual import creates via
+     webRequestDraft: no pricing, no payment, no inventory movement until
+     a human prices and confirms them through the existing flow. The gate
+     is the manual import gate: canSyncWebOrders() mirrors the exact
+     checks openWebRequestImport performs (storage healthy + the calc
+     view not blocked for the current role). No customer data leaves the
+     device — the only outbound call carries the read-only key to the
+     orders endpoint the business already owns. */
+const WEB_SYNC_API_DEFAULT="https://incira-orders-api.almazaji-ad.workers.dev";
+const WEB_SYNC_KEY="p3dcalc_websync_v1";
+const WEB_ROW_KEYS=["id","name","phone","service","occasion","delivery","emirate","quantity","details"];
+let webSyncToken="",webSyncOwner=null;
+function setWebSyncToken(t){webSyncToken=String(t||"").trim();webSyncOwner=pro.cur}
+function clearWebSyncToken(){webSyncToken="";webSyncOwner=null}
+function webSyncHasToken(){return !!webSyncToken&&webSyncOwner===pro.cur}
+function webSyncConfig(){
+  const empty={api:"",refs:[],lastSyncAt:0,lastOkAt:0};
+  try{
+    const raw=localStorage.getItem(WEB_SYNC_KEY+":"+encodeURIComponent(pro.cur));
+    if(!raw)return empty;
+    const c=JSON.parse(raw);
+    if(!c||typeof c!=="object"||Array.isArray(c))return empty;
+    // A credential is never read from storage: only the non-secret fields
+    // below are honoured, even if an older build wrote more.
+    return {api:typeof c.api==="string"?c.api:"",refs:Array.isArray(c.refs)?[...new Set(c.refs.filter(x=>typeof x==="string"&&x))]:[],lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)};
+  }catch(e){return empty}
+}
+function saveWebSyncConfig(cfg){
+  try{localStorage.setItem(WEB_SYNC_KEY+":"+encodeURIComponent(pro.cur),JSON.stringify({api:cfg.api||"",refs:[...new Set(cfg.refs||[])],lastSyncAt:cfg.lastSyncAt||0,lastOkAt:cfg.lastOkAt||0}))}catch(e){/* the config is a resume aid; the drafts' own webIds still dedupe */}
+}
+function webSyncApiBase(){
+  return WEB_SYNC_API_DEFAULT;
+}
+function canSyncWebOrders(){return !storageBlocked&&!roleBlocksView("calc")&&curRole()==="owner"}
+async function webSyncFetchInbox(fetchImpl,base,token){
+  if(base!==WEB_SYNC_API_DEFAULT)throw new Error("connection");
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),12000);
+  try{
+    const rows=[],seenCursors=new Set();
+    let cursor=null;
+    for(let page=0;page<100;page++){
+      const url=base+"/admin/inbox"+(cursor===null?"":"?cursor="+encodeURIComponent(cursor));
+      const r=await fetchImpl(url,{method:"GET",headers:{Authorization:"Bearer "+token,"X-INCIRA-SYNC":"1"},cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
+      if(r.status===401||r.status===403){
+        let code="";
+        try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
+        throw new Error(code==="expired"?"expired":"unauthorized");
+      }
+      if(!r.ok)throw new Error("connection");
+      const j=await r.json();
+      if(!j||j.ok!==true||!Array.isArray(j.requests))throw new Error("connection");
+      if(j.scope!=="inbox:read")throw new Error("unauthorized");
+      if(j.requests.length>200)throw new Error("connection");
+      rows.push(...j.requests);
+      if(j.nextCursor===null)return rows;
+      if(typeof j.nextCursor!=="string"||!j.nextCursor||j.nextCursor.length>1024||!/^[A-Za-z0-9_-]+$/.test(j.nextCursor)||seenCursors.has(j.nextCursor)||j.requests.length===0)throw new Error("connection");
+      seenCursors.add(j.nextCursor);cursor=j.nextCursor;
+    }
+    // A partial batch is never imported as if complete.
+    throw new Error("connection");
+  }finally{clearTimeout(timer)}
+}
+async function syncWebOrders(fetchImpl){
+  if(!canSyncWebOrders())return {ok:false,reason:"permission"};
+  const owner=pro.cur,cfg=webSyncConfig(),token=webSyncToken;
+  if(!webSyncHasToken())return {ok:false,reason:"unconfigured"};
+  let rows;
+  try{rows=await webSyncFetchInbox(fetchImpl,webSyncApiBase(),token)}catch(e){
+    const reason=e&&e.message==="expired"?"expired":e&&e.message==="unauthorized"?"unauthorized":"connection";
+    if(reason!=="connection"&&webSyncOwner===owner&&webSyncToken===token)clearWebSyncToken();
+    return {ok:false,reason};
+  }
+  if(pro.cur!==owner||!canSyncWebOrders()||!webSyncHasToken()||webSyncToken!==token)return {ok:false,reason:"permission"};
+  const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
+  const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.webId).filter(Boolean),...cfg.refs]);
+  const added=[];let invalid=0;
+  for(const row of rows){
+    const raw={};
+    for(const k of WEB_ROW_KEYS)raw[k]=row&&typeof row[k]==="string"?row[k]:"";
+    let x;
+    try{x=parseWebRequests({schema:"incira.web.requests.v1",requests:[raw]})[0]}catch(e){invalid++;continue}
+    if(seen.has(x.id))continue;
+    seen.add(x.id);
+    added.push(webRequestDraft(x,owner));
+  }
+  cfg.lastSyncAt=Date.now();
+  if(!added.length){saveWebSyncConfig(cfg);return {ok:true,added:0,skipped:rows.length-invalid,invalid,total:rows.length}}
+  const before=clone(pro);
+  try{pro.serviceDrafts=[...existing,...added];savePro()}catch(e){pro=before;return {ok:false,reason:"storage"}}
+  cfg.refs=[...cfg.refs,...added.map(d=>d.webId)];cfg.lastOkAt=Date.now();saveWebSyncConfig(cfg);
+  return {ok:true,added:added.length,skipped:rows.length-added.length-invalid,invalid,total:rows.length};
+}
+function openWebSync(){
+  if(!canSyncWebOrders())return;
+  const owner=pro.cur,cfg=webSyncConfig();
+  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><p class="note">المفتاح يبقى في ذاكرة هذه الجلسة فقط ولا يُحفظ على الجهاز إطلاقًا — يُطلب من جديد عند كل فتح للتطبيق، ولا يظهر في أي سجل أو نسخة احتياطية.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
+    body.querySelector("[data-sync-manual]").onclick=()=>openWebRequestImport();
+    const clear=body.querySelector("[data-sync-clear]");
+    if(clear)clear.onclick=()=>{clearWebSyncToken();closeSheet();toast("نُسي المفتاح — سيُطلب عند المزامنة التالية")};
+    const btn=body.querySelector("[data-sync-now]");
+    btn.onclick=async()=>{
+      if(!canSyncWebOrders()||pro.cur!==owner)return;
+      const typed=body.querySelector("[data-sync-token]").value.trim();
+      if(typed)setWebSyncToken(typed);
+      if(!webSyncHasToken()){toast("أدخل مفتاح القراءة أولًا");return}
+      body.querySelector("[data-sync-token]").value="";
+      btn.disabled=true;
+      let res;
+      try{res=await syncWebOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
+      btn.disabled=false;
+      if(!res.ok){toast(res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
+      closeSheet();refreshAll();
+      toast(res.added?"تمت مزامنة "+res.added+" طلب جديد للمراجعة":"لا توجد طلبات جديدة");
+    };
+  });
+}
+/* END WEB ORDER SYNC */
 function openSmartOrder(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const services=[["3d","طباعة ثلاثية الأبعاد"],["event","تنسيق مناسبات"],["invite","دعوات إلكترونية"],["gift","هدايا وتوزيعات"],["design","تصميم خاص"],["other","طلب آخر"]];
-  sheet("طلب جديد — اختر الخدمة",'<p class="note">اختر الخدمة؛ الخدمات غير الطباعية تحفظ كمسودات محلية.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+'>'+esc(label)+'</button>').join("")+'<button type="button" class="btn2" data-service-drafts>مسودات الخدمات</button><button type="button" class="btn2" data-web-requests>استيراد طلبات الموقع</button></div>',body=>{
+  sheet("طلب جديد — اختر الخدمة",'<p class="note">اختر الخدمة؛ الخدمات غير الطباعية تحفظ كمسودات محلية.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+'>'+esc(label)+'</button>').join("")+'<button type="button" class="btn2" data-service-drafts>مسودات الخدمات</button><button type="button" class="btn2" data-web-requests>استيراد طلبات الموقع</button><button type="button" class="btn2" data-web-sync>مزامنة طلبات الموقع</button></div>',body=>{
     body.querySelector('[data-service-drafts]').onclick=openServiceDrafts;
     body.querySelector('[data-web-requests]').onclick=openWebRequestImport;
+    body.querySelector('[data-web-sync]').onclick=openWebSync;
     for(const [id,label] of services)if(id!=="3d")body.querySelector('[data-service="'+id+'"]').onclick=()=>openServiceDraft(id,label);
     body.querySelector('[data-service="3d"]').onclick=()=>{
       closeSheet();

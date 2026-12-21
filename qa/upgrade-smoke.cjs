@@ -19,10 +19,17 @@ const type=(w,el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:t
 const seed={"p3dcalc_spools_v1":JSON.stringify([{id:"s1",mat:"PLA",color:"أبيض",left:1000,size:1000,empty:250}])};
 let w=page(oldDir,seed,"calc"),d=w.document;
 const ver=d.getElementById("ver").textContent;
-for(const [name,g] of [["Synthetic old A","100"],["Synthetic old B","40"]]){
+const seedOrders=[["Synthetic old A","100"],["Synthetic old B","40"]];
+for(const [index,[name,g]] of seedOrders.entries()){
   const p=d.querySelector(".part");type(w,p.querySelector('[data-k="w"]'),g);type(w,p.querySelector('[data-k="h"]'),"1");type(w,d.getElementById("jobName"),name);
   if(name.endsWith("B"))type(w,d.getElementById("paid"),"10");
-  d.getElementById("save").click();d.getElementById("newOrder").click();
+  d.getElementById("save").click();
+  if(index<seedOrders.length-1){
+    d.getElementById("newOrder").click();
+    d.querySelector('#sheetBody [data-service="3d"]').click();
+    type(w,d.querySelector('#sheetBody [data-customer]'),"Synthetic next order");
+    d.querySelector('#sheetBody [data-next]').click();
+  }
 }
 w.location.hash="orders";w.dispatchEvent(new w.HashChangeEvent("hashchange"));
 const sel=[...d.querySelectorAll("#saved li")].find(li=>/Synthetic old A/.test(li.textContent)).querySelector("select.st");

@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.5.5","version shows v8.5.5");
+ok($("ver").textContent==="v8.6.1","version shows v8.6.1");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -154,6 +154,21 @@ type(part0.querySelector('[data-k="w"]'),"50");
 ok($("jobErr").hidden,"entering a weight clears the print error");
 $("save").click();
 ok(jobs().length===jobsBefore+1,"print order saves after the correction");
+// v8.6.0: website-order sync — CSP allows exactly the orders Worker origin,
+// the sync sheet renders unconfigured (no token anywhere), the sync entry
+// point sits next to manual import, and the manual fallback still opens.
+ok(/connect-src[^"]*https:\/\/incira-orders-api\.almazaji-ad\.workers\.dev/.test(d.querySelector('meta[http-equiv="Content-Security-Policy"]').content),"CSP connect-src allows the orders Worker origin");
+nav("home");
+await new Promise(r=>setTimeout(r,50)); // flush jsdom's native hashchange (see above)
+$("startNew").click();
+ok(!!d.querySelector('#sheetBody [data-web-sync]'),"smart order sheet offers website-order sync next to manual import");
+d.querySelector('#sheetBody [data-web-sync]').click();
+ok(!!d.querySelector('#sheetBody [data-sync-token]')&&!!d.querySelector('#sheetBody [data-sync-now]')&&!!d.querySelector('#sheetBody [data-sync-api]'),"sync sheet renders key field, endpoint field and sync button");
+ok(!w.localStorage.getItem("p3dcalc_websync_v1"),"no sync state stored or shipped by default (the key itself is memory-only)");
+d.querySelector('#sheetBody [data-sync-now]').click();
+ok(/أدخل مفتاح القراءة أولًا/.test($("toast").textContent),"sync without a session key asks for the read-only key and calls nothing");
+d.querySelector('#sheetBody [data-sync-manual]').click();
+ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBody [data-web-sync-open]'),"manual file import fallback preserved, with a route back to sync");
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
 store.p3dcalc_lang_v1="en";
