@@ -5,6 +5,14 @@ const P=require("../pro.js");
 
 const base=()=>({id:"s1",status:"confirmed",workflowStage:"confirmed",price:100,paid:0,clientApprovedAt:100,workflowHistory:[]});
 
+test("website request can pause for information and resume review",()=>{
+  let r={id:"w1",status:"web-pending",workflowHistory:[]};
+  r=P.serviceTransition(r,"review",{at:10});
+  r=P.serviceTransition(r,"information",{at:20});
+  r=P.serviceTransition(r,"review",{at:30});
+  assert.deepEqual(r.workflowHistory.map(x=>x.to),["review","information","review"]);
+});
+
 test("service workflow blocks design until a deposit is recorded",()=>{
   const r=base();
   assert.equal(P.serviceGate(r,"design").ok,false);

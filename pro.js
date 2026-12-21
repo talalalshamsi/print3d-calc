@@ -268,6 +268,7 @@
     const cur=serviceStage(r),expected=SERVICE_NEXT[cur];
     if(next==="cancelled")return cur&&cur!=="complete"?{ok:true}:{ok:false,reason:"الطلب المغلق لا يُلغى"};
     if(cur==="delivered"&&next==="aftercare")return {ok:true};
+    if(cur==="review"&&next==="information")return {ok:true};
     if(next!==expected)return {ok:false,reason:"المرحلة التالية غير صحيحة"};
     if(cur==="deposit"&&(!(+r.paid>0)||!r.clientApprovedAt))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان لاعتماد الطلب"};
     if(cur==="confirmed"&&(!(+r.paid>0)||!r.clientApprovedAt))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان قبل التصميم"};
