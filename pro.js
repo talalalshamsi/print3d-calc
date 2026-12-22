@@ -266,12 +266,17 @@
   }
   function serviceGate(r,next){
     const cur=serviceStage(r),expected=SERVICE_NEXT[cur];
+    // Builds before V8.7 stored `confirmedAt` as the approval evidence and
+    // had no workflowStage/clientApprovedAt fields. Honour that exact legacy
+    // shape without weakening the explicit approval gate for new records.
+    const legacyApproved=r.status==="confirmed"&&!!r.confirmedAt&&!Object.hasOwn(r,"workflowStage")&&!Object.hasOwn(r,"clientApprovedAt");
+    const clientApproved=!!r.clientApprovedAt||legacyApproved;
     if(next==="cancelled")return cur&&cur!=="complete"?{ok:true}:{ok:false,reason:"الطلب المغلق لا يُلغى"};
     if(cur==="delivered"&&next==="aftercare")return {ok:true};
     if(cur==="review"&&next==="information")return {ok:true};
     if(next!==expected)return {ok:false,reason:"المرحلة التالية غير صحيحة"};
-    if(cur==="deposit"&&(!(+r.paid>0)||!r.clientApprovedAt))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان لاعتماد الطلب"};
-    if(cur==="confirmed"&&(!(+r.paid>0)||!r.clientApprovedAt))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان قبل التصميم"};
+    if(cur==="deposit"&&(!(+r.paid>0)||!clientApproved))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان لاعتماد الطلب"};
+    if(cur==="confirmed"&&(!(+r.paid>0)||!clientApproved))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان قبل التصميم"};
     if(cur==="design"&&!r.previewApprovedAt)return {ok:false,reason:"اعتماد المعاينة مطلوب قبل التنفيذ"};
     if(cur==="ready"&&pos(r.paid)+0.005<pos(r.price))return {ok:false,reason:"تحصيل الرصيد مطلوب قبل التسليم"};
     return {ok:true};

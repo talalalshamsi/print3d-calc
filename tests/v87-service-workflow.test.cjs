@@ -62,3 +62,21 @@ test("legacy confirmed service records infer the confirmed stage",()=>{
   assert.equal(P.serviceStage({status:"confirmed",price:10,paid:5}),"confirmed");
   assert.equal(P.serviceStage({status:"confirmed",fulfilledAt:1}),"quality");
 });
+
+test("legacy confirmed records use confirmedAt as approval evidence",()=>{
+  const legacy={status:"confirmed",price:100,paid:100,confirmedAt:50};
+  const design=P.serviceTransition(legacy,"design",{at:60});
+  assert.equal(design.workflowStage,"design");
+  assert.equal(legacy.workflowStage,undefined,"compatibility check does not mutate stored legacy data");
+});
+
+test("legacy confirmed records still require a deposit",()=>{
+  const legacy={status:"confirmed",price:100,paid:0,confirmedAt:50};
+  assert.throws(()=>P.serviceTransition(legacy,"design"),/العربون/);
+  assert.equal(P.serviceTransition({...legacy,paid:50},"design").workflowStage,"design");
+});
+
+test("new confirmed records cannot fall back to confirmedAt when explicit approval is missing",()=>{
+  const invalidNew={status:"confirmed",workflowStage:"confirmed",price:100,paid:100,confirmedAt:50};
+  assert.throws(()=>P.serviceTransition(invalidNew,"design"),/اعتماد العميل/);
+});
