@@ -1606,12 +1606,13 @@ function setStatus(j,st,opts={}){
     return;
   }
   const before=clone({job:j,spools,log,audit});
+  let short=[];
   try{
     j.st=st;
     if(st==="printing"&&!j.startedAt)j.startedAt=Date.now();
     if(st==="done"){if(!j.startedAt)j.startedAt=Date.now();j.doneAt=Date.now()}
     if(st==="cancel")j.cancelAt=Date.now();
-    if(move==="use")useStock(j);
+    if(move==="use")short=useStock(j,true)||[];   // silent: the shortage is reported in this function's own toast below, which replaces any toast useStock would show in the same tick
     if(move==="restore")restoreStock(j);
     histAdd(j,`الحالة: ${STATUS[prev]||prev} ← ${STATUS[st]}${move==="use"?" · انخصم الفلامنت":move==="restore"?" · رجع الفلامنت":move==="keep"&&st==="cancel"?" · الفلامنت المستخدم ما رجع":""}`);
     persistEntries([[K.jobs,jobs],[K.spl,spools],[K.log,log],[K.audit,audit]]);
@@ -1624,7 +1625,8 @@ function setStatus(j,st,opts={}){
   refreshAll();
   const low=shopAuto().length;
   const invNote=st==="cancel"&&activeInv(j)?" · الفاتورة ما زالت سارية، ألغها من الفواتير إذا لازم":"";
-  toast(low&&move==="use"?`الحالة: ${STATUS[st]} · قائمة المشتريات فيها ${low}`:`الحالة: ${STATUS[st]}${invNote}`,"تراجع",()=>setStatus(j,prev,{printed:false}));
+  const shortNote=short.length?` · انتبه: ${short.map(s=>`${s.mat} ناقص ${gtxt(s.g)}`).join("، ")}`:"";
+  toast((low&&move==="use"?`الحالة: ${STATUS[st]} · قائمة المشتريات فيها ${low}`:`الحالة: ${STATUS[st]}${invNote}`)+shortNote,"تراجع",()=>setStatus(j,prev,{printed:false}));
 }
 /* ---------- order edit log + audit (spec §6, §16) ---------- */
 function curUser(){return pro.users.find(u=>u.id===pro.cur)||null}
@@ -1648,7 +1650,7 @@ function histAdd(j,text){
   if(audit.length>1000)audit.length=1000;
 }
 function useStock(j,silent){
-  const ded=[];
+  const ded=[],short=[];
   for(const p of (j.d&&j.d.parts)||[]){
     const m=mats[p.mat]||mats[0], g=num(p.w)*Math.max(1,Math.round(num(p.qty,1))||1);
     if(!(g>0))continue;
@@ -1656,14 +1658,16 @@ function useStock(j,silent){
     const pref=spools.find(x=>x.id===p.spool&&x.mat===m.n);
     const order=[pref,...spools.filter(x=>x.mat===m.n&&x!==pref).sort((a,b)=>a.left-b.left)].filter(Boolean); // chosen spool, then finish the emptiest first
     for(const s of order){if(rest<=0)break;const take=Math.min(s.left,rest);if(take<=0)continue;s.left=+(s.left-take).toFixed(1);rest-=take;ded.push({id:s.id,g:take,mat:s.mat})}
-    if(rest>0.5&&!silent)toast(`انتبه: ${m.n} ما كفى — ناقص ${gtxt(rest)}`);
+    if(rest>0.5){short.push({mat:m.n,g:+rest.toFixed(1)});if(!silent)toast(`انتبه: ${m.n} ما كفى — ناقص ${gtxt(rest)}`)}
   }
   const pg=purgeOf(j.d);
   if(pg>0){const p0=j.d.parts[0]||{},m=mats[p0.mat]||mats[0];let rest=pg;
     const pref=spools.find(x=>x.id===p0.spool&&x.mat===m.n);
-    for(const s of [pref,...spools.filter(x=>x.mat===m.n&&x!==pref).sort((a,b)=>a.left-b.left)].filter(Boolean)){if(rest<=0)break;const take=Math.min(s.left,rest);if(take<=0)continue;s.left=+(s.left-take).toFixed(1);rest-=take;ded.push({id:s.id,g:take,mat:s.mat,purge:1})}}
+    for(const s of [pref,...spools.filter(x=>x.mat===m.n&&x!==pref).sort((a,b)=>a.left-b.left)].filter(Boolean)){if(rest<=0)break;const take=Math.min(s.left,rest);if(take<=0)continue;s.left=+(s.left-take).toFixed(1);rest-=take;ded.push({id:s.id,g:take,mat:s.mat,purge:1})}
+    if(rest>0.5)short.push({mat:m.n,g:+rest.toFixed(1),purge:1})}
   for(const d of ded)addLog({type:"use",mat:d.mat,spool:d.id,g:d.g,job:j.id,note:j.name});
   j.used=true;j.ded=ded;
+  return short;
 }
 function restoreStock(j,silent){
   for(const d of j.ded||[]){const s=spools.find(x=>x.id===d.id);if(s){s.left=+(s.left+d.g).toFixed(1);addLog({type:"back",mat:s.mat,spool:s.id,g:d.g,job:j.id,note:j.name})}}
@@ -3136,7 +3140,7 @@ function applyImportedBackup(d,fxRate){
       if(Array.isArray(d.pro.acc))pro.acc=d.pro.acc.map(a=>({id:String(a.id),name:String(a.name).slice(0,60),qty:num(a.qty),unit:String(a.unit||"حبة").slice(0,12),min:num(a.min),price:fxNeeded?+(num(a.price)*fx).toFixed(2):num(a.price)}));
       if(Array.isArray(d.pro.tasks)){const have=new Set(pro.tasks.map(t=>t.id));for(const t of d.pro.tasks)if(t&&t.id&&!have.has(t.id)&&typeof t.text==="string"){pro.tasks.push({id:String(t.id),text:t.text.slice(0,160),t:num(t.t),done:!!t.done});have.add(t.id)}}
     }
-    if(Array.isArray(d.audit)){const have=new Set(audit.map(a=>a.id));for(const a of d.audit)if(a&&a.id&&!have.has(a.id)&&typeof a.text==="string"){audit.push({id:String(a.id),t:num(a.t),by:String(a.by||"").slice(0,40),role:String(a.role||""),text:a.text.slice(0,300)});have.add(a.id)}audit.sort((a,b)=>num(b.t)-num(a.t));if(audit.length>1000)audit.length=1000}
+    if(Array.isArray(d.audit)){const have=new Set(audit.map(a=>a.id));for(const a of d.audit)if(a&&a.id&&!have.has(a.id)&&typeof a.text==="string"){audit.push({id:String(a.id),t:num(a.t),by:String(a.by||"").slice(0,40),role:String(a.role||""),...(typeof a.job==="string"&&a.job?{job:String(a.job).slice(0,40)}:{}),text:a.text.slice(0,300)});have.add(a.id)}audit.sort((a,b)=>num(b.t)-num(a.t));if(audit.length>1000)audit.length=1000}
     let added=0;
     if(Array.isArray(d.jobs)){const have=new Set(jobs.map(j=>j.id));for(const j of d.jobs){if(j&&j.id&&j.R&&!have.has(j.id)){migrateJob(j);if(fxNeeded){const m=v=>v==null?v:+(((parseFloat(v)*fx)||0).toFixed(2));j.R.total=m(j.R.total);j.R.totalCost=m(j.R.totalCost);if(Array.isArray(j.R.adj))j.R.adj=j.R.adj.map(a=>Array.isArray(a)?[a[0],m(a[1])]:a);if(Array.isArray(j.R.bd))j.R.bd=j.R.bd.map(p=>Array.isArray(p)?[p[0],+((num(p[1])*fx).toFixed(3))]:p);if(j.paid!=null)j.paid=m(j.paid);if(j.d&&j.d.paid){const pv=parseFloat(j.d.paid);if(isFinite(pv))j.d.paid=String(+(pv*fx).toFixed(2))}}jobs.push(j);touchedJobs.add(j.id);added++}}jobs.sort((a,b)=>String(b.date).localeCompare(String(a.date)))}
     // Adopted cancellations back their payment out (V8.5.3): a receipt the
