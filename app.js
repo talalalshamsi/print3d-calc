@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.6.1";
+const APP_VERSION="8.6.2";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -838,7 +838,11 @@ function openWebRequestImport(){
         const rows=parseWebRequests(JSON.parse(await file.text()));
         if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner||!body.contains(button))return;
         const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
-        const seen=new Set(existing.filter(x=>x.user===owner).map(x=>x.webId).filter(Boolean));
+        // Dedupe consults the same two layers as the automatic sync: the
+        // live drafts' webIds AND the persistent tombstone refs, so an
+        // order imported before and deleted locally is never resurrected
+        // or duplicated by a manual file import (F2 follow-up).
+        const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.webId).filter(Boolean),...webSyncConfig().refs]);
         const added=[];
         for(const x of rows){
           if(seen.has(x.id))continue;
