@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.6.2","version shows v8.6.2");
+ok($("ver").textContent==="v8.6.3","version shows v8.6.3");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -139,6 +139,20 @@ clickSave();
 ok(sDrafts()===sBefore+1,"corrected service draft saved");
 const savedSvc=pro().serviceDrafts.at(-1);
 ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===50,"saved draft carries the corrected values");
+// v8.6.3: per-order gates are optional and off by default; the owner turns on only what an order needs.
+ok(!!d.querySelector("#sheetBody [data-confirm-now]"),"post-save sheet offers confirm now");
+d.querySelector("#sheetBody [data-confirm-now]").click();
+const gateBoxes=()=>[...d.querySelectorAll("#sheetBody [data-svc-gate]")];
+ok(gateBoxes().length===3&&gateBoxes().every(b=>!b.checked),"confirmed summary shows the 3 order gates, all off");
+const svcNow=()=>pro().serviceDrafts.find(x=>x.id===savedSvc.id);
+d.querySelector('#sheetBody [data-svc-next="design"]').click();
+ok(svcNow().workflowStage==="design","start design from the summary");
+d.querySelector('#sheetBody [data-svc-next="production"]').click();
+ok(svcNow().workflowStage==="production"&&!svcNow().previewApprovedAt,"preview gate off: production starts without a preview approval");
+const fullPayBox=d.querySelector('#sheetBody [data-svc-gate="fullPay"]');fullPayBox.checked=true;fullPayBox.dispatchEvent(new w.Event("change",{bubbles:true}));
+ok(svcNow().workflowGates&&svcNow().workflowGates.fullPay===true&&svcNow().workflowGates.deposit===false&&svcNow().workflowStage==="production","turning on one gate saves only that gate, stage unchanged");
+ok(/تشغيل شرط/.test(svcNow().workflowHistory.at(-1).reason)&&d.querySelector('#sheetBody [data-svc-gate="fullPay"]').checked,"gate change is logged and shown checked");
+d.querySelector("#sheetBody [data-back-services]").click();
 // print-job form: the same persistent treatment for its save guard
 nav("orders");
 await new Promise(r=>setTimeout(r,50)); // flush jsdom's native hashchange (see above)

@@ -264,8 +264,17 @@
     if(r.status==="web-pending")return "new";
     return r.status==="confirmed"?"confirmed":"";
   }
+  // The three business gates are optional per order (owner decision,
+  // 22 Dec 2026: «خلها اختيارية»). They are off unless the order's
+  // workflowGates turns one on, so existing orders and customers who pay
+  // the rest on delivery are never blocked. Stage order itself still holds.
+  const SERVICE_GATES={deposit:"العربون قبل التصميم",preview:"اعتماد المعاينة قبل التنفيذ",fullPay:"سداد كامل المبلغ قبل التسليم"};
+  function serviceGates(r){
+    const g=r&&r.workflowGates&&typeof r.workflowGates==="object"&&!Array.isArray(r.workflowGates)?r.workflowGates:{};
+    return {deposit:g.deposit===true,preview:g.preview===true,fullPay:g.fullPay===true};
+  }
   function serviceGate(r,next){
-    const cur=serviceStage(r),expected=SERVICE_NEXT[cur];
+    const cur=serviceStage(r),expected=SERVICE_NEXT[cur],gates=serviceGates(r);
     // Builds before V8.7 stored `confirmedAt` as the approval evidence and
     // had no workflowStage/clientApprovedAt fields. Honour that exact legacy
     // shape without weakening the explicit approval gate for new records.
@@ -275,10 +284,10 @@
     if(cur==="delivered"&&next==="aftercare")return {ok:true};
     if(cur==="review"&&next==="information")return {ok:true};
     if(next!==expected)return {ok:false,reason:"المرحلة التالية غير صحيحة"};
-    if(cur==="deposit"&&(!(+r.paid>0)||!clientApproved))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان لاعتماد الطلب"};
-    if(cur==="confirmed"&&(!(+r.paid>0)||!clientApproved))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان قبل التصميم"};
-    if(cur==="design"&&!r.previewApprovedAt)return {ok:false,reason:"اعتماد المعاينة مطلوب قبل التنفيذ"};
-    if(cur==="ready"&&pos(r.paid)+0.005<pos(r.price))return {ok:false,reason:"تحصيل الرصيد مطلوب قبل التسليم"};
+    if(cur==="deposit"&&gates.deposit&&(!(+r.paid>0)||!clientApproved))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان لاعتماد الطلب"};
+    if(cur==="confirmed"&&gates.deposit&&(!(+r.paid>0)||!clientApproved))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان قبل التصميم"};
+    if(cur==="design"&&gates.preview&&!r.previewApprovedAt)return {ok:false,reason:"اعتماد المعاينة مطلوب قبل التنفيذ"};
+    if(cur==="ready"&&gates.fullPay&&pos(r.paid)+0.005<pos(r.price))return {ok:false,reason:"تحصيل الرصيد مطلوب قبل التسليم"};
     return {ok:true};
   }
   function serviceTransition(record,next,{at=Date.now(),reason=""}={}){
@@ -335,5 +344,5 @@
     return {W,H,per,pages};
   }
 
-  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });

@@ -3,7 +3,9 @@ const {test}=require("node:test");
 const assert=require("node:assert/strict");
 const P=require("../pro.js");
 
-const base=()=>({id:"s1",status:"confirmed",workflowStage:"confirmed",price:100,paid:0,clientApprovedAt:100,workflowHistory:[]});
+const ALL={deposit:true,preview:true,fullPay:true};
+// The gate tests below run with every optional gate switched on for the order.
+const base=()=>({id:"s1",status:"confirmed",workflowStage:"confirmed",price:100,paid:0,clientApprovedAt:100,workflowHistory:[],workflowGates:ALL});
 
 test("website request can pause for information and resume review",()=>{
   let r={id:"w1",status:"web-pending",workflowHistory:[]};
@@ -70,13 +72,13 @@ test("legacy confirmed records use confirmedAt as approval evidence",()=>{
   assert.equal(legacy.workflowStage,undefined,"compatibility check does not mutate stored legacy data");
 });
 
-test("legacy confirmed records still require a deposit",()=>{
-  const legacy={status:"confirmed",price:100,paid:0,confirmedAt:50};
+test("legacy confirmed records still require a deposit when the deposit gate is on",()=>{
+  const legacy={status:"confirmed",price:100,paid:0,confirmedAt:50,workflowGates:ALL};
   assert.throws(()=>P.serviceTransition(legacy,"design"),/العربون/);
   assert.equal(P.serviceTransition({...legacy,paid:50},"design").workflowStage,"design");
 });
 
 test("new confirmed records cannot fall back to confirmedAt when explicit approval is missing",()=>{
-  const invalidNew={status:"confirmed",workflowStage:"confirmed",price:100,paid:100,confirmedAt:50};
+  const invalidNew={status:"confirmed",workflowStage:"confirmed",price:100,paid:100,confirmedAt:50,workflowGates:ALL};
   assert.throws(()=>P.serviceTransition(invalidNew,"design"),/اعتماد العميل/);
 });
