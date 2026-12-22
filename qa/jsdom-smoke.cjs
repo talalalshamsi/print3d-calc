@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.7.2","version shows v8.7.2");
+ok($("ver").textContent==="v8.7.3","version shows v8.7.3");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -172,6 +172,22 @@ ok(svcNow().workflowGates.fullPay===true&&/تشغيل شرط/.test(svcNow().work
   ok(svcNow().securityDeposit.refundedAt===undefined&&/سبب/.test($("toast").textContent),"a partial refund without a reason is refused");
   depBtn("refund").click();
   ok(svcNow().securityDeposit.refundAmount===200&&/استرداد كامل/.test(svcNow().workflowHistory.at(-1).reason)&&/تم استرداد/.test(d.querySelector("#sheetBody").textContent),"full refund recorded in the order history");
+}
+// V8.7.3: ready WhatsApp payment request — needs the owner's transfer details, opens WhatsApp only on his press.
+{
+  ok(!d.querySelector("#sheetBody [data-pay-kind]")&&/اكتب بيانات التحويل في الإعدادات/.test(d.querySelector("#sheetBody").textContent),"no transfer details: the card asks for them instead of inventing any");
+  $("payInfo").value="بنك تجريبي\nIBAN AE00 TEST";$("payInfo").dispatchEvent(new w.Event("input"));
+  d.querySelector("#sheetBody [data-back-services]").click();
+  d.querySelector('#sheetBody [data-summary-service="'+savedSvc.id+'"]').click();
+  const kind=d.querySelector("#sheetBody [data-pay-kind]"),amt=d.querySelector("#sheetBody [data-pay-amt]");
+  ok(kind&&kind.value==="rest"&&amt.value===String(+(svcNow().price-svcNow().paid).toFixed(2)),"payment request defaults to the remaining amount");
+  const opened=[];const wOpen=w.open;w.open=u=>{opened.push(u);return {}};
+  d.querySelector("#sheetBody [data-pay-preview]").click();
+  const text=d.querySelector("#sheetBody [data-pay-text]").value;
+  ok(/المبلغ المتبقي/.test(text)&&text.includes("بنك تجريبي\nIBAN AE00 TEST")&&opened.length===0,"preview shows the message with the transfer details and sends nothing");
+  d.querySelector("#sheetBody [data-pay-send]").click();
+  ok(opened.length===1&&opened[0].startsWith("https://wa.me/")&&decodeURIComponent(opened[0].split("?text=")[1])===text,"WhatsApp opens with exactly the reviewed text");
+  w.open=wOpen;
 }
 d.querySelector("#sheetBody [data-back-services]").click();
 // print-job form: the same persistent treatment for its save guard

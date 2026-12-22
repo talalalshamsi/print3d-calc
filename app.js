@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.7.2";
+const APP_VERSION="8.7.3";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -9,8 +9,8 @@ const COLS=["var(--acc)","var(--teal)","var(--ylw)","#8a949a","var(--blu)","var(
 const K={old:"p3dcalc_v1",set:"p3dcalc_set_v4",mats:"p3dcalc_mats_v1",prn:"p3dcalc_printers_v1",spl:"p3dcalc_spools_v1",logo:"p3dcalc_logo_v1",draft:"p3dcalc_draft_v1",jobs:"p3dcalc_jobs_v1",log:"p3dcalc_log_v1",shop:"p3dcalc_shop_v1",prod:"p3dcalc_products_v1",exp:"p3dcalc_expenses_v1",inv:"p3dcalc_invoices_v1",pro:"p3dcalc_pro_v1",audit:"p3dcalc_audit_v1"};
 const PRO=IncProCore;
 const SET_DEF={kwh:"0.38",labRate:"40",fail:"10",flow:"8",cur:"درهم",round:"1",lowG:"300",emptyG:"250",shopName:"",shopLine:"",
-  minOrder:"20",targetPH:"8",rushPct:"25",rushDays:"2",q1:"10",d1:"5",q2:"25",d2:"10",q3:"50",d3:"15",lastBackup:0,shopWa:"",customFee:"10",refPct:"10",workHours:"12",vat:"0",trn:"",invPrefix:"INV",invNote:"",shopAddr:"",minMargin:"25",purgeG:"1.5"};
-const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine","minOrder","targetPH","rushPct","rushDays","q1","d1","q2","d2","q3","d3","shopWa","customFee","refPct","workHours","vat","trn","invPrefix","invNote","shopAddr","minMargin","purgeG"];
+  minOrder:"20",targetPH:"8",rushPct:"25",rushDays:"2",q1:"10",d1:"5",q2:"25",d2:"10",q3:"50",d3:"15",lastBackup:0,shopWa:"",customFee:"10",refPct:"10",workHours:"12",vat:"0",trn:"",invPrefix:"INV",invNote:"",shopAddr:"",minMargin:"25",purgeG:"1.5",payInfo:""};
+const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine","minOrder","targetPH","rushPct","rushDays","q1","d1","q2","d2","q3","d3","shopWa","customFee","refPct","workHours","vat","trn","invPrefix","invNote","shopAddr","minMargin","purgeG","payInfo"];
 const PRN_DEF=()=>[{id:uid(),name:"Creality SparkX i7",watt:150,price:2500,life:5000,maint:0.2}];
 const STATUS=PRO.STATUS;
 const NEXT=PRO.NEXT;
@@ -801,7 +801,13 @@ function openServiceOrderSummary(id){
     :dep.state==="held"?'<p>مستلم: <b class="num">'+esc(money(dep.amount))+'</b> · بانتظار رجوع الأغراض</p><button type="button" class="btn2" data-dep="itemsReturned">رجعت الأغراض</button>'
     :dep.state==="returned"?'<p>مستلم: <b class="num">'+esc(money(dep.amount))+'</b> · رجعت الأغراض</p><button type="button" class="btn2 pri2" data-dep="refund">استرداد كامل التأمين</button><div class="grid"><div><label>المبلغ المسترد</label><div class="in"><input data-dep-refund type="number" inputmode="decimal" min="0" step="any" value="'+esc(String(dep.amount))+'"><span>'+esc(S.cur)+'</span></div></div><div><label>سبب الخصم</label><input data-dep-reason type="text" maxlength="200"></div></div><button type="button" class="btn2" data-dep="partial">استرداد مع خصم</button>'
     :'<p>'+(dep.state==="refunded"?'تم استرداد <b class="num">'+esc(money(dep.refund))+'</b>':'لم يُسترد التأمين')+(dep.kept>0?' · محتجز '+esc(money(dep.kept))+(dep.reason?' · '+esc(dep.reason):''):'')+'</p>');
-  docsHtml=gatesHtml+depHtml+history+docsHtml;
+  // V8.7.3 ready WhatsApp payment request (no gateway): the owner reviews the text and sends it from WhatsApp.
+  const payKinds=["deposit","rest"].concat(dep&&dep.state==="none"?["security"]:[]);
+  const payDefault=k=>k==="security"?PRO.SECURITY_DEPOSIT_DEFAULT:+Math.max(0,num(record.price)-num(record.paid)).toFixed(2);
+  const payKind0=num(record.paid)>0?"rest":"deposit";
+  const payHtml=['complete','cancelled'].includes(stage)||!canFin("pay")?"":'<h3>طلب دفع واتساب</h3>'+(!String(S.payInfo||"").trim()?'<p class="note bad">اكتب بيانات التحويل في الإعدادات ← الفواتير والضريبة، وبعدها تطلع الرسالة جاهزة.</p>'
+    :'<div class="grid"><div><label>الدفعة</label><div class="in"><select data-pay-kind>'+payKinds.map(k=>'<option value="'+k+'"'+(k===payKind0?' selected':'')+'>'+esc(PRO.PAY_REQUEST_KINDS[k])+'</option>').join("")+'</select></div></div><div><label>المبلغ</label><div class="in"><input data-pay-amt type="number" inputmode="decimal" min="0" step="any" value="'+esc(String(payDefault(payKind0)))+'"><span>'+esc(S.cur)+'</span></div></div></div><button type="button" class="btn2" data-pay-preview>تجهيز الرسالة</button><div data-pay-box hidden><textarea data-pay-text rows="9" maxlength="1500"></textarea><button type="button" class="btn2 pri2" data-pay-send>فتح واتساب الزبون</button><p class="note">الرسالة ما تنرسل إلا لما تضغط إرسال في واتساب.</p></div>');
+  docsHtml=gatesHtml+depHtml+payHtml+history+docsHtml;
   sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p><b>المرحلة: '+esc(stageLabel)+'</b></p>'+gateNote+flowButtons+previews+'<p>مرجع الطلب: '+esc(record.webId||record.id)+'</p><p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'')+docsHtml+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{
     const finish=body.querySelector("[data-fulfill]");if(finish)finish.onclick=()=>openServiceFulfillment(id);
     const persistRecord=next=>{const before=clone(pro);try{Object.assign(record,next);savePro();openServiceOrderSummary(id)}catch(e){pro=before;toast("تعذر حفظ المرحلة — أعد المحاولة")}};
@@ -823,6 +829,20 @@ function openServiceOrderSummary(id){
         else if(act==="partial")persistRecord(PRO.recordSecurityDeposit(record,"refund",{refund:num(body.querySelector("[data-dep-refund]").value),reason:body.querySelector("[data-dep-reason]").value,actor}));
       }catch(e){toast(e.message)}
     });
+    const payKindEl=body.querySelector("[data-pay-kind]");
+    if(payKindEl){
+      const payAmt=body.querySelector("[data-pay-amt]"),payBox=body.querySelector("[data-pay-box]"),payText=body.querySelector("[data-pay-text]");
+      payKindEl.onchange=()=>{payAmt.value=String(payDefault(payKindEl.value));payBox.hidden=true};
+      payAmt.oninput=()=>{payBox.hidden=true};
+      body.querySelector("[data-pay-preview]").onclick=()=>{
+        try{payText.value=PRO.paymentRequestText({kind:payKindEl.value,amount:num(payAmt.value),cur:S.cur,name:record.name,ref:record.webId||record.id,service:SVC_TYPES[record.type]||"",shopName:S.shopName,payInfo:S.payInfo,price:record.price,paid:record.paid});payBox.hidden=false}
+        catch(e){payBox.hidden=true;toast(e.message)}
+      };
+      body.querySelector("[data-pay-send]").onclick=()=>{
+        const n=waNumber(record.phone);openUrl("https://wa.me/"+n+"?text="+encodeURIComponent(payText.value));
+        if(!n)toast("ما فيه رقم في الطلب — اختر الزبون من واتساب");
+      };
+    }
     const previewOk=body.querySelector("[data-svc-preview-ok]");if(previewOk)previewOk.onclick=()=>{try{persistRecord(PRO.servicePreview(record,{approved:true}))}catch(e){toast(e.message)}};
     body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()};
     const dl=body.querySelector(".docs");if(dl)dl.addEventListener("click",e=>onDocClick(e,()=>openServiceOrderSummary(id)));
@@ -3417,7 +3437,7 @@ $("impFile").addEventListener("change",async e=>{
 });
 $("reset").onclick=()=>{
   const prev={S:clone(S),mats:clone(mats),printers:clone(printers)};
-  S={...SET_DEF,shopName:S.shopName,shopLine:S.shopLine,shopWa:S.shopWa,shopAddr:S.shopAddr,vat:S.vat,trn:S.trn,invPrefix:S.invPrefix,invNote:S.invNote,lastBackup:S.lastBackup};mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]}));
+  S={...SET_DEF,shopName:S.shopName,shopLine:S.shopLine,shopWa:S.shopWa,shopAddr:S.shopAddr,vat:S.vat,trn:S.trn,invPrefix:S.invPrefix,invNote:S.invNote,payInfo:S.payInfo,lastBackup:S.lastBackup};mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]}));
   const keep=printers[0];printers=PRN_DEF();printers[0].id=keep.id;printers[0].name=keep.name;
   saveAll();fillSettings();fillTop();renderParts();recalc();refreshAll();
   toast("رجعت الأسعار والإعدادات المبدئية (الطلبات والمخزون ما تأثروا)","تراجع",()=>{S=prev.S;mats=prev.mats;printers=prev.printers;saveAll();fillSettings();fillTop();renderParts();recalc();refreshAll()});

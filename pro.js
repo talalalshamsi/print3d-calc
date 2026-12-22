@@ -356,6 +356,26 @@
     const hist=Array.isArray(record.workflowHistory)?record.workflowHistory:[];
     return {...record,securityDeposit:d,workflowHistory:[...hist,{from:cur,to:cur,at,reason:line,...(actor?{by:String(actor).slice(0,40)}:{})}]};
   }
+  // V8.7.3 ready WhatsApp payment request: plain text only, no payment link or gateway.
+  // Transfer details come only from the owner's own settings; nothing is sent from here.
+  const PAY_REQUEST_KINDS={deposit:"العربون",rest:"المبلغ المتبقي",security:"التأمين"};
+  function paymentRequestText({kind="rest",amount,cur="درهم",name="",ref="",service="",shopName="",payInfo="",price=0,paid=0}={}){
+    if(!PAY_REQUEST_KINDS[kind])throw new Error("نوع الدفعة غير معروف");
+    const info=String(payInfo||"").trim();
+    if(!info)throw new Error("اكتب بيانات التحويل في الإعدادات أول");
+    const a=Number(amount);
+    if(!Number.isFinite(a)||a<=0||a>1000000)throw new Error("اكتب مبلغًا صحيحًا");
+    const m=x=>{const n=+Number(x).toFixed(2);return (Number.isInteger(n)?String(n):n.toFixed(2))+" "+cur};
+    const first=String(name||"").trim().split(/\s+/)[0]||"";
+    const lines=["هلا"+(first?" "+first:"")+" 👋"];
+    if(String(shopName||"").trim())lines.push("معك "+String(shopName).trim()+".");
+    lines.push("بخصوص طلبك"+(service?" ("+service+")":"")+(ref?" رقم "+ref:"")+":");
+    lines.push("المطلوب الحين: "+PAY_REQUEST_KINDS[kind]+" "+m(a));
+    if(kind==="security")lines.push("التأمين منفصل عن قيمة الطلب، ويرجع لك بعد ما ترجع الأغراض بحالتها.");
+    else if(Number(price)>0)lines.push("الإجمالي "+m(price)+" · المدفوع "+m(Number(paid)||0));
+    lines.push("","بيانات التحويل:",info,"","بعد التحويل أرسل لنا صورة الإيصال هنا، وشكرًا لك 🌿");
+    return lines.join("\n");
+  }
   function servicePreview(record,{at=Date.now(),approved=false,note=""}={}){
     if(serviceStage(record)!=="design")throw new Error("المعاينات تسجل في مرحلة التصميم فقط");
     const r={...record},list=Array.isArray(r.previews)?r.previews.slice():[];
@@ -397,5 +417,5 @@
     return {W,H,per,pages};
   }
 
-  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,setServiceGate,SECURITY_DEPOSIT_DEFAULT,securityDeposit,recordSecurityDeposit,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,setServiceGate,SECURITY_DEPOSIT_DEFAULT,securityDeposit,recordSecurityDeposit,PAY_REQUEST_KINDS,paymentRequestText,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });
