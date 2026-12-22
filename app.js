@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.7.0";
+const APP_VERSION="8.7.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -1133,6 +1133,49 @@ function openWebSync(){
   });
 }
 /* END WEB ORDER SYNC */
+/* V8.7 new-order notifications in INCIRA PRO. The read-only key registers
+   this device with the orders Worker; the push carries the order reference
+   and a tap opens that order's card. Separate from the read-only sync slice
+   above: this is the one place the app sends a POST, and only to add or
+   remove its own device. */
+const PUSH_FLAG_KEY="p3dcalc_push_device_v1";
+const pushSupported=()=>typeof navigator!=="undefined"&&"serviceWorker" in navigator&&typeof window!=="undefined"&&"PushManager" in window&&"Notification" in window;
+const appInstalled=()=>{try{return navigator.standalone===true||window.matchMedia("(display-mode: standalone)").matches}catch(e){return false}};
+const pushOn=()=>{try{return !!localStorage.getItem(PUSH_FLAG_KEY)}catch(e){return false}};
+function b64uToBytes(s){const b=atob(String(s).replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-String(s).length%4)%4));return Uint8Array.from(b,c=>c.charCodeAt(0))}
+async function pushCall(path,body){
+  const r=await fetch(webSyncApiBase()+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+webSyncToken,"X-INCIRA-SYNC":"1",...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,cache:"no-store",credentials:"omit",redirect:"error"});
+  if(r.status===401||r.status===403)throw new Error("unauthorized");
+  if(!r.ok)throw new Error("connection");
+  return r.json();
+}
+async function enableOrderPush(){
+  if(!canSyncWebOrders())return;
+  if(!pushSupported()){toast("الإشعارات غير مدعومة في هذا المتصفح");return}
+  if(!appInstalled()){toast("أضف التطبيق للشاشة الرئيسية وافتحه منها، بعدين فعّل الإشعارات");return}
+  if(!restoreWebSyncKey()){toast("أدخل مفتاح القراءة أول");openWebSync();return}
+  let perm="default";try{perm=await Notification.requestPermission()}catch(e){}
+  if(perm!=="granted"){toast("الإشعارات غير مسموحة — فعّلها من إعدادات الجوال للتطبيق");return}
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    const {key}=await pushCall("/admin/push-key");
+    if(typeof key!=="string"||!key)throw new Error("connection");
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64uToBytes(key)});
+    const j=sub.toJSON();
+    await pushCall("/admin/push-subscribe",{endpoint:j.endpoint,p256dh:j.keys&&j.keys.p256dh,auth:j.keys&&j.keys.auth});
+    try{localStorage.setItem(PUSH_FLAG_KEY,"1")}catch(e){}
+    renderInbox();toast("تفعّلت الإشعارات على هذا الجهاز ✓");
+  }catch(e){toast(e&&e.message==="unauthorized"?"المفتاح ما يسمح بالإشعارات — حدّث خادم الطلبات أول":"تعذر تفعيل الإشعارات — جرّب بعد شوي")}
+}
+async function disableOrderPush(){
+  try{
+    const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();
+    if(sub){if(restoreWebSyncKey()){try{await pushCall("/admin/push-subscribe",{endpoint:sub.endpoint,remove:true})}catch(e){}}await sub.unsubscribe()}
+  }catch(e){}
+  try{localStorage.removeItem(PUSH_FLAG_KEY)}catch(e){}
+  renderInbox();toast("توقفت الإشعارات على هذا الجهاز");
+}
 function openSmartOrder(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const services=[["3d","طباعة ثلاثية الأبعاد"],["event","تنسيق مناسبات"],["invite","دعوات إلكترونية"],["gift","هدايا وتوزيعات"],["design","تصميم خاص"],["other","طلب آخر"]];
@@ -2348,6 +2391,7 @@ function renderInbox(){
   if(card.hidden)return;
   $("inboxCount").hidden=!rows.length;$("inboxCount").textContent=String(rows.length);
   const cfg=webSyncConfig();
+  const pb=$("inboxPush");if(pb){pb.hidden=!pushSupported();pb.textContent=pushOn()?"إيقاف الإشعارات":"تفعيل الإشعارات"}
   $("inboxSum").textContent=webSyncHasToken()||webSyncRemembered(pro.cur)?(cfg.lastOkAt?"آخر مزامنة "+new Date(cfg.lastOkAt).toLocaleTimeString("ar-AE",{hour:"2-digit",minute:"2-digit"}):"المزامنة جاهزة"):"المزامنة تحتاج مفتاح القراءة";
   $("inboxList").innerHTML=rows.length?rows.slice(0,8).map(x=>'<li><button type="button" class="linkrow" data-inbox="'+esc(x.id)+'"><b>'+esc(x.name)+'</b> · '+esc(SVC_TYPES[x.type]||"طلب")+' · '+(num(x.price)>0?'<span class="num">'+esc(fmt(x.price,2))+'</span> '+esc(S.cur):'بانتظار التسعير')+'<br><small class="note0">مرجع '+esc(String(x.webId||x.id).slice(0,8))+(x.due?' · '+esc(x.due):'')+'</small></button></li>').join(""):'<li class="note0">ما فيه طلبات جديدة.</li>';
 }
@@ -3625,7 +3669,7 @@ function route(){
   $("viewTitle").textContent=TITLES[v];
   if(v==="orders")renderJobs();
   if(v==="stock")renderStock();
-  if(v==="home")renderHome();
+  if(v==="home"){renderHome();renderInbox()}
   if(!$("sheet").hidden)closeSheet();
   window.scrollTo(0,0);
 }
@@ -3645,6 +3689,9 @@ try{
   saveAll();
   $("inboxList").addEventListener("click",e=>{const b=e.target.closest("[data-inbox]");if(b)openInboxOrder(b.dataset.inbox)});
   $("inboxSync").onclick=()=>autoSyncInbox(true);
+  $("inboxPush").onclick=()=>pushOn()?disableOrderPush():enableOrderPush();
+  // A tap on a notification while the app is open: open that order's card.
+  if("serviceWorker" in navigator)navigator.serviceWorker.addEventListener("message",e=>{const d=e.data;if(d&&d.type==="open-order"&&typeof d.ref==="string"&&/^[A-Za-z0-9-]{1,64}$/.test(d.ref))location.hash="order/"+d.ref});
   // New website orders arrive by themselves while the app is open (owner, key in memory or remembered).
   setTimeout(()=>autoSyncInbox(false),1500);
   setInterval(()=>{if(document.visibilityState==="visible")autoSyncInbox(false)},180000);

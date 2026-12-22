@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.7.0","version shows v8.7.0");
+ok($("ver").textContent==="v8.7.1","version shows v8.7.1");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -224,6 +224,27 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
   nav("home");await new Promise(r=>setTimeout(r,50));
   ok($("inboxCount").textContent==="1"&&!/زبون طباعة/.test($("inboxList").textContent),"the converted 3D request leaves the inbox");
   w.localStorage.removeItem("p3dcalc_websync_remember_v1:"+encodeURIComponent(pro().cur));
+}
+// V8.7.1: turning on new-order notifications registers this device with the read-only key (stubs only).
+{
+  const calls=[];
+  w.fetch=async(url,o={})=>{calls.push({url,method:o.method||"GET",auth:(o.headers||{}).Authorization,body:o.body?JSON.parse(o.body):null});
+    if(url.endsWith("/admin/push-key"))return {ok:true,status:200,json:async()=>({ok:true,key:"BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})};
+    return {ok:true,status:200,json:async()=>({ok:true})}};
+  const sub={endpoint:"https://web.push.apple.com/QSmoke",toJSON(){return {endpoint:this.endpoint,keys:{p256dh:"P".repeat(87),auth:"A".repeat(22)}}},unsubscribe:async()=>true};
+  let subscribed=null;
+  const reg={pushManager:{getSubscription:async()=>subscribed,subscribe:async()=>{subscribed=sub;return sub}}};
+  Object.defineProperty(w.navigator,"serviceWorker",{configurable:true,value:{ready:Promise.resolve(reg),addEventListener(){},register:async()=>reg}});
+  Object.defineProperty(w.navigator,"standalone",{configurable:true,value:true});
+  w.PushManager=function(){};w.Notification={requestPermission:async()=>"granted"};
+  nav("orders");await new Promise(r=>setTimeout(r,50));nav("home");await new Promise(r=>setTimeout(r,50));
+  ok(!$("inboxPush").hidden&&$("inboxPush").textContent==="تفعيل الإشعارات","notification button shows when push is supported");
+  $("inboxPush").click();await new Promise(r=>setTimeout(r,80));
+  const sc=calls.find(c=>c.url.endsWith("/admin/push-subscribe"));
+  ok(calls.some(c=>c.url.endsWith("/admin/push-key")&&c.auth&&c.auth.startsWith("Bearer "))&&sc&&sc.method==="POST"&&sc.body.endpoint==="https://web.push.apple.com/QSmoke"&&sc.body.p256dh.length===87,"device registered with the read-only key");
+  ok($("inboxPush").textContent==="إيقاف الإشعارات","button switches to turn off");
+  $("inboxPush").click();await new Promise(r=>setTimeout(r,80));
+  ok(calls.some(c=>c.url.endsWith("/admin/push-subscribe")&&c.body&&c.body.remove===true)&&$("inboxPush").textContent==="تفعيل الإشعارات","turning off removes the device");
 }
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
