@@ -238,6 +238,69 @@
     return L.join("\n");
   }
 
+  /* ---------- service-order workflow (V8.7 candidate) ----------
+     Kept separate from the stored legacy `status` field so old backups and
+     the existing draft/quote/confirmed filters remain compatible. The stage
+     only controls fulfilment gates; it never sends a message automatically. */
+  const SERVICE_STAGES={
+    new:"جديد",review:"قيد المراجعة",information:"بانتظار المعلومات",quote:"عرض سعر",deposit:"بانتظار العربون",
+    confirmed:"معتمد",design:"قيد التصميم",production:"قيد التنفيذ",
+    quality:"فحص الجودة",ready:"جاهز للتسليم",delivered:"تم التسليم",
+    aftercare:"معالجة ما بعد التسليم",complete:"مكتمل",cancelled:"ملغى"
+  };
+  const SERVICE_NEXT={new:"review",review:"quote",information:"review",quote:"deposit",deposit:"confirmed",confirmed:"design",design:"production",production:"quality",quality:"ready",ready:"delivered",delivered:"complete",aftercare:"complete"};
+  function serviceStage(r){
+    if(!r)return "";
+    if(Object.hasOwn(SERVICE_STAGES,r.workflowStage))return r.workflowStage;
+    if(r.cancelledAt||r.status==="cancelled")return "cancelled";
+    if(r.completedAt)return "complete";
+    if(r.aftercareAt)return "aftercare";
+    if(r.deliveredAt)return "delivered";
+    if(r.readyAt)return "ready";
+    if(r.qualityAt||r.fulfilledAt)return "quality";
+    if(r.productionAt)return "production";
+    if(r.designAt)return "design";
+    if(r.status==="quoted")return "quote";
+    if(r.status==="web-pending")return "new";
+    return r.status==="confirmed"?"confirmed":"";
+  }
+  function serviceGate(r,next){
+    const cur=serviceStage(r),expected=SERVICE_NEXT[cur];
+    // Builds before V8.7 stored `confirmedAt` as the approval evidence and
+    // had no workflowStage/clientApprovedAt fields. Honour that exact legacy
+    // shape without weakening the explicit approval gate for new records.
+    const legacyApproved=r.status==="confirmed"&&!!r.confirmedAt&&!Object.hasOwn(r,"workflowStage")&&!Object.hasOwn(r,"clientApprovedAt");
+    const clientApproved=!!r.clientApprovedAt||legacyApproved;
+    if(next==="cancelled")return cur&&cur!=="complete"?{ok:true}:{ok:false,reason:"الطلب المغلق لا يُلغى"};
+    if(cur==="delivered"&&next==="aftercare")return {ok:true};
+    if(cur==="review"&&next==="information")return {ok:true};
+    if(next!==expected)return {ok:false,reason:"المرحلة التالية غير صحيحة"};
+    if(cur==="deposit"&&(!(+r.paid>0)||!clientApproved))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان لاعتماد الطلب"};
+    if(cur==="confirmed"&&(!(+r.paid>0)||!clientApproved))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان قبل التصميم"};
+    if(cur==="design"&&!r.previewApprovedAt)return {ok:false,reason:"اعتماد المعاينة مطلوب قبل التنفيذ"};
+    if(cur==="ready"&&pos(r.paid)+0.005<pos(r.price))return {ok:false,reason:"تحصيل الرصيد مطلوب قبل التسليم"};
+    return {ok:true};
+  }
+  function serviceTransition(record,next,{at=Date.now(),reason=""}={}){
+    const gate=serviceGate(record,next);if(!gate.ok)throw new Error(gate.reason);
+    const r={...record},cur=serviceStage(r),hist=Array.isArray(r.workflowHistory)?r.workflowHistory.slice():[];
+    if(next==="cancelled"){const why=String(reason||"").trim();if(why.length<3)throw new Error("سبب الإلغاء مطلوب");r.cancelledAt=at;r.cancelReason=why}
+    else if(next==="design")r.designAt=at;
+    else if(next==="production")r.productionAt=at;
+    else if(next==="quality")r.qualityAt=at;
+    else if(next==="ready")r.readyAt=at;
+    else if(next==="delivered")r.deliveredAt=at;
+    else if(next==="aftercare")r.aftercareAt=at;
+    else if(next==="complete")r.completedAt=at;
+    r.workflowStage=next;r.workflowHistory=[...hist,{from:cur,to:next,at,reason:String(reason||"").trim()}];return r;
+  }
+  function servicePreview(record,{at=Date.now(),approved=false,note=""}={}){
+    if(serviceStage(record)!=="design")throw new Error("المعاينات تسجل في مرحلة التصميم فقط");
+    const r={...record},list=Array.isArray(r.previews)?r.previews.slice():[];
+    const item={no:list.length+1,at,note:String(note||"").trim().slice(0,200),approved:!!approved};
+    r.previews=[...list,item];if(approved)r.previewApprovedAt=at;return r;
+  }
+
   /* ---------- marketing: 30-day content plan (spec §13) ----------
      A plan to review, never posted automatically. Built only from your occasions and products. */
   function contentPlan(startYmd,occasions,products,days=30){
@@ -272,5 +335,5 @@
     return {W,H,per,pages};
   }
 
-  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });
