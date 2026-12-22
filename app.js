@@ -835,7 +835,7 @@ function openServiceOrderSummary(id){
       payKindEl.onchange=()=>{payAmt.value=String(payDefault(payKindEl.value));payBox.hidden=true};
       payAmt.oninput=()=>{payBox.hidden=true};
       body.querySelector("[data-pay-preview]").onclick=()=>{
-        try{payText.value=PRO.paymentRequestText({kind:payKindEl.value,amount:num(payAmt.value),cur:S.cur,name:record.name,ref:record.webId||record.id,service:SVC_TYPES[record.type]||"",shopName:S.shopName,payInfo:S.payInfo,price:record.price,paid:record.paid});payBox.hidden=false}
+        try{payText.value=PRO.paymentRequestText({kind:payKindEl.value,amount:num(payAmt.value),cur:S.cur,name:record.name,ref:record.webId||record.id,service:SVC_TYPES[record.type]||"",payInfo:S.payInfo,price:record.price,styling:record.type==="event"});payBox.hidden=false}
         catch(e){payBox.hidden=true;toast(e.message)}
       };
       body.querySelector("[data-pay-send]").onclick=()=>{

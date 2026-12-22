@@ -4,30 +4,30 @@ const {test}=require("node:test");
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path");
 const P=require("../pro.js");
-const base={name:"مريم علي",ref:"INC-AB12",service:"تنسيق مناسبات",shopName:"INCIRA",payInfo:"بنك المثال\nIBAN AE00 0000",cur:"درهم",price:350,paid:0};
+const base={name:"مريم علي",ref:"INC-AB12",service:"تنسيق مناسبات",payInfo:"بنك المثال\nIBAN AE00 0000",cur:"درهم",price:350};
 
-test("deposit request carries the amount, reference, totals and the owner's transfer details",()=>{
+test("deposit request matches the approved wording, with the owner's transfer details",()=>{
   const t=P.paymentRequestText({...base,kind:"deposit",amount:175});
-  assert.match(t,/^هلا مريم 👋/);
-  assert.match(t,/رقم INC-AB12/);
-  assert.match(t,/المطلوب الحين: العربون 175 درهم/);
-  assert.match(t,/الإجمالي 350 درهم · المدفوع 0 درهم/);
-  assert.ok(t.includes("بيانات التحويل:\nبنك المثال\nIBAN AE00 0000"));
+  assert.equal(t,["هلا مريم علي، شكراً لطلبك من إنسيرا INCIRA 🌿","طلبك رقم INC-AB12: تنسيق مناسبات، الإجمالي 350 درهم.","لتأكيد الطلب نرجو تحويل العربون 175 درهم على:","بنك المثال","IBAN AE00 0000","وأرسل لنا صورة التحويل هنا."].join("\n"));
   assert.doesNotMatch(t,/https?:\/\//,"no payment link or gateway");
 });
-test("remainder and security deposit wording",()=>{
-  assert.match(P.paymentRequestText({...base,kind:"rest",amount:175.5,paid:174.5}),/المبلغ المتبقي 175.50 درهم[\s\S]*المدفوع 174.50 درهم/);
+test("remainder request matches the approved wording",()=>{
+  assert.equal(P.paymentRequestText({...base,kind:"rest",amount:175.5}),["هلا مريم علي، طلبك رقم INC-AB12 جاهز للتسليم 🌿","المتبقي 175.50 درهم على نفس بيانات التحويل:","بنك المثال","IBAN AE00 0000","وأرسل صورة التحويل عشان نرتب موعد التسليم."].join("\n"));
+});
+test("styling orders add the تأمين line; the تأمين request says it comes back",()=>{
+  for(const kind of ["deposit","rest"])assert.ok(P.paymentRequestText({...base,kind,amount:100,styling:true}).endsWith("\nوالتأمين 200 درهم يرجع لك بعد إعادة الأغراض."),kind);
+  assert.doesNotMatch(P.paymentRequestText({...base,kind:"deposit",amount:100}),/التأمين/);
   const sec=P.paymentRequestText({...base,kind:"security",amount:200});
-  assert.match(sec,/التأمين 200 درهم/);assert.match(sec,/يرجع لك بعد ما ترجع الأغراض/);assert.doesNotMatch(sec,/الإجمالي/);
+  assert.match(sec,/نرجو تحويل التأمين 200 درهم على:/);assert.match(sec,/يرجع لك بعد إعادة الأغراض/);assert.doesNotMatch(sec,/الإجمالي/);
 });
 test("refuses without transfer details or a valid amount, never inventing them",()=>{
   assert.throws(()=>P.paymentRequestText({...base,payInfo:"  ",amount:10}),/بيانات التحويل/);
   for(const amount of [0,-5,NaN,"x"])assert.throws(()=>P.paymentRequestText({...base,amount}),/مبلغ/);
   assert.throws(()=>P.paymentRequestText({...base,kind:"tip",amount:10}),/غير معروف/);
 });
-test("no shop name or customer name still reads cleanly",()=>{
-  const t=P.paymentRequestText({...base,name:"",shopName:"",ref:"",service:"",kind:"rest",amount:50,price:0});
-  assert.equal(t.split("\n")[0],"هلا 👋");assert.doesNotMatch(t,/معك/);assert.match(t,/^بخصوص طلبك:$/m);
+test("missing name, reference, service or total still reads cleanly",()=>{
+  const t=P.paymentRequestText({...base,name:"",ref:"",service:"",price:0,kind:"deposit",amount:50});
+  assert.equal(t.split("\n").slice(0,2).join("\n"),"هلا، شكراً لطلبك من إنسيرا INCIRA 🌿\nطلبك.");
 });
 test("transfer details are a setting kept across a reset, not shipped with a value",()=>{
   const app=fs.readFileSync(path.join(__dirname,"..","app.js"),"utf8");

@@ -184,7 +184,7 @@ ok(svcNow().workflowGates.fullPay===true&&/تشغيل شرط/.test(svcNow().work
   const opened=[];const wOpen=w.open;w.open=u=>{opened.push(u);return {}};
   d.querySelector("#sheetBody [data-pay-preview]").click();
   const text=d.querySelector("#sheetBody [data-pay-text]").value;
-  ok(/المبلغ المتبقي/.test(text)&&text.includes("بنك تجريبي\nIBAN AE00 TEST")&&opened.length===0,"preview shows the message with the transfer details and sends nothing");
+  ok(/جاهز للتسليم/.test(text)&&/المتبقي .* على نفس بيانات التحويل:/.test(text)&&/والتأمين 200 درهم يرجع لك بعد إعادة الأغراض\.$/.test(text)&&text.includes("بنك تجريبي\nIBAN AE00 TEST")&&opened.length===0,"preview shows the message with the transfer details and sends nothing");
   d.querySelector("#sheetBody [data-pay-send]").click();
   ok(opened.length===1&&opened[0].startsWith("https://wa.me/")&&decodeURIComponent(opened[0].split("?text=")[1])===text,"WhatsApp opens with exactly the reviewed text");
   w.open=wOpen;

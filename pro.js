@@ -359,21 +359,28 @@
   // V8.7.3 ready WhatsApp payment request: plain text only, no payment link or gateway.
   // Transfer details come only from the owner's own settings; nothing is sent from here.
   const PAY_REQUEST_KINDS={deposit:"العربون",rest:"المبلغ المتبقي",security:"التأمين"};
-  function paymentRequestText({kind="rest",amount,cur="درهم",name="",ref="",service="",shopName="",payInfo="",price=0,paid=0}={}){
+  // Wording approved by Talal on 22 Dec 2026 («تمام مشها»); styling orders add the تأمين line.
+  const STYLING_DEPOSIT_LINE="والتأمين "+SECURITY_DEPOSIT_DEFAULT+" درهم يرجع لك بعد إعادة الأغراض";
+  function paymentRequestText({kind="rest",amount,cur="درهم",name="",ref="",service="",payInfo="",price=0,styling=false}={}){
     if(!PAY_REQUEST_KINDS[kind])throw new Error("نوع الدفعة غير معروف");
     const info=String(payInfo||"").trim();
     if(!info)throw new Error("اكتب بيانات التحويل في الإعدادات أول");
     const a=Number(amount);
     if(!Number.isFinite(a)||a<=0||a>1000000)throw new Error("اكتب مبلغًا صحيحًا");
     const m=x=>{const n=+Number(x).toFixed(2);return (Number.isInteger(n)?String(n):n.toFixed(2))+" "+cur};
-    const first=String(name||"").trim().split(/\s+/)[0]||"";
-    const lines=["هلا"+(first?" "+first:"")+" 👋"];
-    if(String(shopName||"").trim())lines.push("معك "+String(shopName).trim()+".");
-    lines.push("بخصوص طلبك"+(service?" ("+service+")":"")+(ref?" رقم "+ref:"")+":");
-    lines.push("المطلوب الحين: "+PAY_REQUEST_KINDS[kind]+" "+m(a));
-    if(kind==="security")lines.push("التأمين منفصل عن قيمة الطلب، ويرجع لك بعد ما ترجع الأغراض بحالتها.");
-    else if(Number(price)>0)lines.push("الإجمالي "+m(price)+" · المدفوع "+m(Number(paid)||0));
-    lines.push("","بيانات التحويل:",info,"","بعد التحويل أرسل لنا صورة الإيصال هنا، وشكرًا لك 🌿");
+    const who=String(name||"").trim(),hi="هلا"+(who?" "+who:"");
+    const order="طلبك"+(ref?" رقم "+ref:"");
+    let lines;
+    if(kind==="deposit"){
+      const detail=[service,Number(price)>0?"الإجمالي "+m(price):""].filter(Boolean).join("، ");
+      lines=[hi+"، شكراً لطلبك من إنسيرا INCIRA 🌿",order+(detail?": "+detail:"")+".","لتأكيد الطلب نرجو تحويل العربون "+m(a)+" على:",info,"وأرسل لنا صورة التحويل هنا."];
+      if(styling)lines.push(STYLING_DEPOSIT_LINE+".");
+    }else if(kind==="rest"){
+      lines=[hi+"، "+order+" جاهز للتسليم 🌿","المتبقي "+m(a)+" على نفس بيانات التحويل:",info,"وأرسل صورة التحويل عشان نرتب موعد التسليم."];
+      if(styling)lines.push(STYLING_DEPOSIT_LINE+".");
+    }else{
+      lines=[hi+"، بخصوص "+order+" من إنسيرا INCIRA 🌿","نرجو تحويل التأمين "+m(a)+" على:",info,"والتأمين يرجع لك بعد إعادة الأغراض بحالتها.","وأرسل لنا صورة التحويل هنا."];
+    }
     return lines.join("\n");
   }
   function servicePreview(record,{at=Date.now(),approved=false,note=""}={}){
