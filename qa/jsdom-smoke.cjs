@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.6.3","version shows v8.6.3");
+ok($("ver").textContent==="v8.7.0","version shows v8.7.0");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -190,6 +190,41 @@ d.querySelector('#sheetBody [data-sync-now]').click();
 ok(/أدخل مفتاح القراءة أولًا/.test($("toast").textContent),"sync without a session key asks for the read-only key and calls nothing");
 d.querySelector('#sheetBody [data-sync-manual]').click();
 ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBody [data-web-sync-open]'),"manual file import fallback preserved, with a route back to sync");
+// V8.7: «الوارد» — website orders arrive with price, type and reference; a 3D request opens the calculator
+// linked to the same reference; #order/<ref> opens that order's card. fetch is mocked (synthetic rows only).
+{
+  const RO_SMOKE=["SMOKE","READ","KEY","0000000000000000000000"].join("-");
+  const inboxRows=[
+    {id:"aaaaaaaa-1111-4111-8111-111111111111",name:"زبونة تنسيق",phone:"0501111111",service:"تنسيق مناسبة",occasion:"مولود",delivery:"2030-03-01",emirate:"العين",quantity:"",details:"تفاصيل",status:"new",meta:{v:1,kind:"coordination",package:"coord-2",packageLabel:"الباقة الثانية",price:550,currency:"AED",eventDate:"2030-03-01",emirate:"العين",area:"الجيمي",venueAddress:"قاعة الورد"}},
+    {id:"bbbbbbbb-2222-4222-8222-222222222222",name:"زبون طباعة",phone:"0502222222",service:"طباعة ثلاثية الأبعاد",occasion:"",delivery:"",emirate:"دبي",quantity:"24",details:"تفاصيل",status:"new",meta:{v:1,kind:"print3d",quantity:24,emirate:"دبي",area:"البرشاء",address:"شارع 1"}}
+  ];
+  w.fetch=async()=>({ok:true,status:200,json:async()=>({ok:true,scope:"inbox:read",requests:inboxRows,nextCursor:null})});
+  $("startNew").click();d.querySelector('#sheetBody [data-web-sync]').click();
+  d.querySelector('#sheetBody [data-sync-token]').value=RO_SMOKE;
+  ok(!!d.querySelector('#sheetBody [data-sync-remember]')&&!d.querySelector('#sheetBody [data-sync-remember]').checked,"remember-key option exists and is off by default");
+  d.querySelector('#sheetBody [data-sync-remember]').checked=true;
+  d.querySelector('#sheetBody [data-sync-now]').click();
+  await new Promise(r=>setTimeout(r,60));
+  nav("home");await new Promise(r=>setTimeout(r,50));
+  ok(!$("inboxCard").hidden&&$("inboxCount").textContent==="2","inbox card shows 2 new website orders");
+  ok(/550/.test($("inboxList").textContent)&&/بانتظار التسعير/.test($("inboxList").textContent),"package price arrives; the 3D request waits for pricing");
+  ok(w.localStorage.getItem("p3dcalc_websync_remember_v1:"+encodeURIComponent(pro().cur))===RO_SMOKE,"remembered key stored only under its own key when ticked");
+  w.location.hash="order/aaaaaaaa-1111-4111-8111-111111111111";await new Promise(r=>setTimeout(r,80)); // native hashchange only, as in a browser
+  ok($("sheetTitle").textContent==="تسعير طلب الموقع"&&d.querySelector('#sheetBody [data-price]').value==="550"&&/aaaaaaaa-1111/.test($("sheetBody").textContent),"#order/<ref> opens that order's card with the price filled in");
+  if(!$("sheet").hidden)$("sheetX").click();
+  const printRow=[...d.querySelectorAll('#inboxList [data-inbox]')].find(b=>/زبون طباعة/.test(b.textContent));
+  printRow.click();
+  ok(!!d.querySelector('#sheetBody [data-web-print]'),"3D request offers pricing in the calculator");
+  d.querySelector('#sheetBody [data-web-print]').click();await new Promise(r=>setTimeout(r,50));
+  ok(!$("v-calc").hidden&&$("jobName").value==="زبون طباعة","calculator opens with the customer filled in");
+  type(d.querySelector('.part [data-k="w"]'),"30");
+  $("save").click();
+  const linked=jobs().find(j=>j.webId==="bbbbbbbb-2222-4222-8222-222222222222");
+  ok(!!linked,"the saved print order carries the website reference");
+  nav("home");await new Promise(r=>setTimeout(r,50));
+  ok($("inboxCount").textContent==="1"&&!/زبون طباعة/.test($("inboxList").textContent),"the converted 3D request leaves the inbox");
+  w.localStorage.removeItem("p3dcalc_websync_remember_v1:"+encodeURIComponent(pro().cur));
+}
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
 store.p3dcalc_lang_v1="en";

@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.6.3";
+const APP_VERSION="8.7.0";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -702,9 +702,10 @@ function openWebQuote(id){
   if(storageBlocked||roleBlocksView("calc"))return;
   const owner=pro.cur, record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
   if(!record)return;
-  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required></label><label>العربون<input data-paid type="number" min="0" step="0.01" value="0"></label><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
+  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p><p class="note">مرجع الطلب: '+esc(record.webId||record.id)+'</p>'+(record.type==="print3d"?'<p class="note">طلب طباعة ثلاثية: تسعيره بالوزن والوقت في الحاسبة، ويتحول لطلب طباعة بنفس المرجع.</p><button type="button" class="btn2 pri2" data-web-print>تسعير في الحاسبة</button>':"")+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required value="'+(num(record.price)>0?esc(String(record.price)):"")+'"></label><label>العربون<input data-paid type="number" min="0" step="0.01" value="0"></label><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
     const v=k=>body.querySelector("[data-"+k+"]").value.trim();
     const el=k=>body.querySelector("[data-"+k+"]");
+    const toPrint=body.querySelector("[data-web-print]");if(toPrint)toPrint.onclick=()=>openPrintFromWeb(id);
     // Same rejection set as before, but each case names itself and its field(s).
     const problem=()=>{
       const price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
@@ -817,7 +818,8 @@ function openServiceOrderSummary(id){
 }
 function openServiceDrafts(){
   if(storageBlocked||roleBlocksView("calc"))return;
-  const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur);
+  const linkedWeb=new Set((typeof jobs!=="undefined"&&Array.isArray(jobs)?jobs:[]).map(j=>j&&j.webId).filter(Boolean));
+  const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur&&!(x.status==="web-pending"&&linkedWeb.has(x.webId)));
   const webActions=x=>{const s=PRO.serviceStage(x),id=esc(x.id);if(s==="new")return '<button type="button" class="btn2 pri2" data-pre-stage="review" data-id="'+id+'">بدء المراجعة</button>';if(s==="information")return '<button type="button" class="btn2 pri2" data-pre-stage="review" data-id="'+id+'">استئناف المراجعة</button>';return '<button type="button" class="btn2" data-pre-stage="information" data-id="'+id+'">بانتظار معلومات</button><button type="button" class="btn2 pri2" data-quote-service="'+id+'">إعداد عرض السعر</button>'};
   sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?(PRO.SERVICE_STAGES[PRO.serviceStage(x)]||"طلب موقع — يحتاج تسعير"):x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?webActions(x):'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
     body.addEventListener("click",e=>{
@@ -842,8 +844,40 @@ function parseWebRequests(data){
   });
 }
 const WEB_SERVICE_TYPES={"تنسيق مناسبة":"event","دعوة رقمية":"invite","هدايا وتوزيعات":"gift","تصميم خاص":"design"};
-function webRequestDraft(x,owner){
+/* V8.7: structured fields the orders Worker keeps per request (meta). Only
+   this whitelist is honoured; anything else in the row is ignored. */
+const WEB_META_KIND={digital:"invite",coordination:"event",print3d:"print3d"};
+function cleanWebMeta(m){
+  if(!m||typeof m!=="object"||Array.isArray(m)||!Object.hasOwn(WEB_META_KIND,m.kind))return null;
+  const out={kind:m.kind};
+  const text=(k,n)=>{if(typeof m[k]==="string"&&m[k].trim())out[k]=m[k].trim().slice(0,n)};
+  text("package",40);text("packageLabel",60);text("occasion",120);text("emirate",40);text("area",120);text("venueAddress",400);text("address",400);text("inspiration",400);
+  if(typeof m.eventDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(m.eventDate))out.eventDate=m.eventDate;
+  if(Number.isInteger(m.quantity)&&m.quantity>=1&&m.quantity<=100000)out.quantity=m.quantity;
+  if(typeof m.price==="number"&&Number.isFinite(m.price)&&m.price>=0&&m.price<=100000&&m.currency==="AED"){out.price=m.price;out.currency="AED"}
+  return out;
+}
+const webMetaPriceFits=()=>typeof S==="undefined"||!S||!S.cur||/^(درهم|AED|د\.إ)$/i.test(String(S.cur).trim());
+function webRequestDraft(x,owner,meta){
+  if(meta)return webRequestDraftWithMeta(x,owner,meta);
   return {id:uid(),webId:x.id,type:Object.hasOwn(WEB_SERVICE_TYPES,x.service)?WEB_SERVICE_TYPES[x.service]:"other",name:x.name,phone:x.phone,due:x.delivery,price:0,paid:0,fields:[{label:"الخدمة المطلوبة",value:x.service},{label:"المناسبة",value:x.occasion},{label:"الإمارة",value:x.emirate},{label:"الكمية",value:x.quantity},{label:"التفاصيل",value:x.details}],status:"web-pending",created:Date.now(),user:owner};
+}
+function webRequestDraftWithMeta(x,owner,meta){
+  const d=webRequestDraft(x,owner);
+  d.type=WEB_META_KIND[meta.kind]||d.type;
+  if(typeof meta.price==="number"&&webMetaPriceFits())d.price=meta.price;
+  if(meta.eventDate)d.due=meta.eventDate;
+  const extra=[];
+  if(meta.packageLabel)extra.push({label:"الباقة",value:meta.packageLabel+(typeof meta.price==="number"?" · "+meta.price+" درهم":"")});
+  if(meta.eventDate)extra.push({label:"تاريخ المناسبة",value:meta.eventDate});
+  if(meta.area)extra.push({label:"المنطقة",value:meta.area});
+  if(meta.venueAddress)extra.push({label:"عنوان المناسبة",value:meta.venueAddress});
+  if(meta.address)extra.push({label:"عنوان التوصيل",value:meta.address});
+  if(meta.quantity)extra.push({label:"الكمية",value:String(meta.quantity)});
+  if(meta.inspiration)extra.push({label:"فكرة القطعة",value:meta.inspiration});
+  d.fields=[d.fields[0],...extra,...d.fields.slice(1).filter(f=>f.value&&!extra.some(e=>e.label===f.label))];
+  d.meta=meta;
+  return d;
 }
 function openWebRequestImport(){
   if(storageBlocked||roleBlocksView("calc"))return;
@@ -924,6 +958,29 @@ let webSyncToken="",webSyncOwner=null;
 function setWebSyncToken(t){webSyncToken=String(t||"").trim();webSyncOwner=pro.cur}
 function clearWebSyncToken(){webSyncToken="";webSyncOwner=null}
 function webSyncHasToken(){return !!webSyncToken&&webSyncOwner===pro.cur}
+/* V8.7 opt-in: the owner may keep the READ-ONLY key on this device so new
+   website orders arrive without typing it each time. Off by default. When
+   on, the key lives only under its own storage key (never in pro, the sync
+   config, a backup or any output), and a rejected key is removed from the
+   device as well as from memory. */
+const WEB_SYNC_REMEMBER_KEY="p3dcalc_websync_remember_v1";
+function webSyncRememberStore(owner){return WEB_SYNC_REMEMBER_KEY+":"+encodeURIComponent(owner)}
+function webSyncRemembered(owner){try{const v=localStorage.getItem(webSyncRememberStore(owner));return typeof v==="string"&&v.length>=16&&v.length<=1024?v:""}catch(e){return ""}}
+function rememberWebSyncKey(on){
+  const k=webSyncRememberStore(pro.cur);
+  try{if(on&&webSyncHasToken())localStorage.setItem(k,webSyncToken);else localStorage.removeItem(k)}catch(e){return false}
+  return true;
+}
+function forgetWebSyncKey(){
+  const owner=webSyncOwner||pro.cur;clearWebSyncToken();
+  try{localStorage.removeItem(webSyncRememberStore(owner));if(owner!==pro.cur)localStorage.removeItem(webSyncRememberStore(pro.cur))}catch(e){}
+}
+function restoreWebSyncKey(){
+  if(webSyncHasToken())return true;
+  if(!canSyncWebOrders())return false;
+  const v=webSyncRemembered(pro.cur);if(!v)return false;
+  setWebSyncToken(v);return true;
+}
 function webSyncConfig(){
   const empty={api:"",refs:[],lastSyncAt:0,lastOkAt:0};
   try{
@@ -1021,7 +1078,7 @@ async function syncWebOrders(fetchImpl){
   let rows;
   try{rows=await webSyncFetchInbox(fetchImpl,webSyncApiBase(),token)}catch(e){
     const reason=e&&e.message==="expired"?"expired":e&&e.message==="unauthorized"?"unauthorized":"connection";
-    if(reason!=="connection"&&webSyncOwner===owner&&webSyncToken===token)clearWebSyncToken();
+    if(reason!=="connection"&&webSyncOwner===owner&&webSyncToken===token)forgetWebSyncKey();
     return {ok:false,reason};
   }
   if(pro.cur!==owner||!canSyncWebOrders()||!webSyncHasToken()||webSyncToken!==token)return {ok:false,reason:"permission"};
@@ -1040,7 +1097,7 @@ async function syncWebOrders(fetchImpl){
     try{x=parseWebRequests({schema:"incira.web.requests.v1",requests:[raw]})[0]}catch(e){invalid++;continue}
     if(seen.has(x.id))continue;
     seen.add(x.id);
-    added.push(webRequestDraft(x,owner));
+    added.push(webRequestDraft(x,owner,cleanWebMeta(row&&row.meta)));
   }
   cfg.lastSyncAt=Date.now();
   if(!added.length){saveWebSyncConfig(cfg);return {ok:true,added:0,skipped:rows.length-invalid,invalid,total:rows.length}}
@@ -1052,10 +1109,10 @@ async function syncWebOrders(fetchImpl){
 function openWebSync(){
   if(!canSyncWebOrders())return;
   const owner=pro.cur,cfg=webSyncConfig();
-  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><p class="note">المفتاح يبقى في ذاكرة هذه الجلسة فقط ولا يُحفظ على الجهاز إطلاقًا — يُطلب من جديد عند كل فتح للتطبيق، ولا يظهر في أي سجل أو نسخة احتياطية.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
+  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><label class="ck sm"><input type="checkbox" data-sync-remember'+(webSyncRemembered(owner)?" checked":"")+'><span>تذكّر المفتاح على هذا الجهاز (الطلبات الجديدة تدخل «الوارد» تلقائيًا)</span></label><p class="note">بدون التذكّر يبقى المفتاح في ذاكرة هذه الجلسة فقط ويُطلب عند كل فتح. مع التذكّر يُحفظ على هذا الجهاز وحده، ولا يدخل أي نسخة احتياطية أو سجل، و«نسيان المفتاح» يمسحه.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()||webSyncRemembered(owner)?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
     body.querySelector("[data-sync-manual]").onclick=()=>openWebRequestImport();
     const clear=body.querySelector("[data-sync-clear]");
-    if(clear)clear.onclick=()=>{clearWebSyncToken();closeSheet();toast("نُسي المفتاح — سيُطلب عند المزامنة التالية")};
+    if(clear)clear.onclick=()=>{forgetWebSyncKey();closeSheet();renderInbox();toast("نُسي المفتاح من الذاكرة ومن هذا الجهاز")};
     const btn=body.querySelector("[data-sync-now]");
     btn.onclick=async()=>{
       if(!canSyncWebOrders()||pro.cur!==owner)return;
@@ -1063,6 +1120,8 @@ function openWebSync(){
       if(typed)setWebSyncToken(typed);
       if(!webSyncHasToken()){toast("أدخل مفتاح القراءة أولًا");return}
       body.querySelector("[data-sync-token]").value="";
+      const remember=body.querySelector("[data-sync-remember]");
+      if(remember)rememberWebSyncKey(remember.checked);
       btn.disabled=true;
       let res;
       try{res=await syncWebOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
@@ -1334,6 +1393,7 @@ function commitJob(q){
     }else{
       const id=uid();draft.editId=id;
       const nj={id,name,phone:draft.phone,due:draft.due,date:today(),st:"new",paid:num(draft.paid),d:clone(draft),R:strip(R),hist:[]};
+      if(typeof draft.webId==="string"&&draft.webId)nj.webId=draft.webId.slice(0,64);
       jobs.unshift(nj);histAdd(nj,`إنشاء الطلب · ${fmt(nj.R.total,2)} ${nj.R.cur}`);
     }
     const entries=[[K.jobs,jobs],[K.draft,draft]];
@@ -2270,7 +2330,58 @@ function renderBadges(){
   const bo=$("bOrders");bo.textContent=open.length;bo.hidden=!open.length;bo.classList.toggle("warn",late);
   const n=shopAuto().length+shop.filter(s=>!s.done).length, bs=$("bStock");bs.textContent=n;bs.hidden=!n;
 }
-function refreshAll(){renderJobs();renderStock();renderHome();renderNeed();renderBadges();renderFailHint();renderOL();if(typeof renderPro==="function")renderPro()}
+function refreshAll(){renderJobs();renderStock();renderHome();renderNeed();renderBadges();renderFailHint();renderOL();if(typeof renderPro==="function")renderPro();renderInbox()}
+/* ---------- V8.7 «الوارد»: website and WhatsApp orders in one place ----------
+   Orders arrive from the orders Worker (read-only sync) as web-pending
+   service records with the same reference as the site. A 3D-print request
+   becomes a real print order through the calculator; the inbox then hides it
+   because a print order carries the same reference (webId). */
+function inboxRows(){
+  if(roleBlocksView("calc"))return [];
+  const linked=new Set(jobs.map(j=>j&&j.webId).filter(Boolean));
+  return (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur&&x.status==="web-pending"&&!linked.has(x.webId)).sort((a,b)=>(b.created||0)-(a.created||0));
+}
+function renderInbox(){
+  const card=$("inboxCard");if(!card)return;
+  const rows=inboxRows(),canSync=canSyncWebOrders();
+  card.hidden=!rows.length&&!canSync;
+  if(card.hidden)return;
+  $("inboxCount").hidden=!rows.length;$("inboxCount").textContent=String(rows.length);
+  const cfg=webSyncConfig();
+  $("inboxSum").textContent=webSyncHasToken()||webSyncRemembered(pro.cur)?(cfg.lastOkAt?"آخر مزامنة "+new Date(cfg.lastOkAt).toLocaleTimeString("ar-AE",{hour:"2-digit",minute:"2-digit"}):"المزامنة جاهزة"):"المزامنة تحتاج مفتاح القراءة";
+  $("inboxList").innerHTML=rows.length?rows.slice(0,8).map(x=>'<li><button type="button" class="linkrow" data-inbox="'+esc(x.id)+'"><b>'+esc(x.name)+'</b> · '+esc(SVC_TYPES[x.type]||"طلب")+' · '+(num(x.price)>0?'<span class="num">'+esc(fmt(x.price,2))+'</span> '+esc(S.cur):'بانتظار التسعير')+'<br><small class="note0">مرجع '+esc(String(x.webId||x.id).slice(0,8))+(x.due?' · '+esc(x.due):'')+'</small></button></li>').join(""):'<li class="note0">ما فيه طلبات جديدة.</li>';
+}
+function openInboxOrder(ref,retried){
+  const rec=(pro.serviceDrafts||[]).find(x=>x.user===pro.cur&&(x.id===ref||x.webId===ref));
+  // A notification can arrive before the order is synced: sync once, then open it.
+  if(!rec){if(!retried&&canSyncWebOrders()&&restoreWebSyncKey()){autoSyncInbox(false).then(()=>openInboxOrder(ref,true));return}toast("ما لقيت الطلب — جرّب المزامنة");return}
+  const job=rec.webId&&jobs.find(j=>j.webId===rec.webId);
+  if(job){location.hash="orders";return}
+  if(rec.status==="web-pending")openWebQuote(rec.id);else openServiceOrderSummary(rec.id);
+}
+function openPrintFromWeb(id){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const rec=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===pro.cur&&x.status==="web-pending");
+  if(!rec)return;
+  const prev=clone(draft),candidate={...newDraft(),name:rec.name,phone:rec.phone||"",due:rec.due||"",webId:rec.webId||""};
+  const q=rec.meta&&Number.isInteger(rec.meta.quantity)?rec.meta.quantity:0;
+  if(q&&candidate.parts&&candidate.parts[0])candidate.parts[0].qty=q;
+  try{persistEntries([[K.draft,candidate]])}catch(e){toast("تعذر فتح الحاسبة");return}
+  draft=candidate;closeSheet();fillTop();renderParts();recalc();location.hash="calc";
+  toast("كمّل الوزن والوقت واحفظ — الطلب ينربط بنفس المرجع");
+  if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{try{persistEntries([[K.draft,prev]])}catch(e){return}draft=prev;fillTop();renderParts();recalc()});
+}
+let inboxSyncing=false,inboxRejectedShown=false;
+async function autoSyncInbox(manual){
+  if(inboxSyncing||storageBlocked)return;
+  if(!restoreWebSyncKey()){if(manual)openWebSync();return}
+  inboxSyncing=true;let res;
+  try{res=await syncWebOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
+  inboxSyncing=false;
+  if(res.ok){inboxRejectedShown=false;if(res.added){refreshAll();toast("وصل "+res.added+" طلب جديد في «الوارد»","افتح",()=>{location.hash="home"})}else{renderInbox();if(manual)toast("لا توجد طلبات جديدة")}return}
+  if((res.reason==="unauthorized"||res.reason==="expired")&&!inboxRejectedShown){inboxRejectedShown=true;toast(res.reason==="expired"?"انتهت صلاحية مفتاح القراءة — أدخله من جديد":"مفتاح القراءة غير مقبول — أدخله من جديد");renderInbox();return}
+  if(manual)toast("تعذر الاتصال — جرّب بعد شوي");
+}
 
 /* ============ settings ============ */
 function fillSettings(){
@@ -2508,7 +2619,7 @@ function issueRcp(j,amt,method){
 /* ----- invoices & receipts for service orders (V8.5): same documents ledger,
    linked by d.svc instead of d.job. Payments update the record's paid exactly
    like job receipts do, so deposit / instalment / remainder always agree. ----- */
-const SVC_TYPES={event:"تنسيق مناسبات",invite:"دعوات إلكترونية",gift:"هدايا وتوزيعات",design:"تصميم خاص",other:"طلب آخر"};
+const SVC_TYPES={event:"تنسيق مناسبات",invite:"دعوات إلكترونية",gift:"هدايا وتوزيعات",design:"تصميم خاص",print3d:"طباعة ثلاثية الأبعاد",other:"طلب آخر"};
 const svcDocs=r=>invs.filter(d=>d.svc===r.id);
 const activeSvcInv=r=>invs.find(d=>d.svc===r.id&&d.kind==="inv"&&!d.void);
 const svcRcpSum=r=>invs.filter(d=>d.svc===r.id&&d.kind==="rcp"&&!d.void).reduce((s,d)=>s+d.amt,0);
@@ -3505,6 +3616,9 @@ function route(){
   if(storageBlocked)return;
   let v=location.hash.slice(1);
   if(/^s(p)?-/.test(v)){const s=codeToSpool("#"+v,{allowBareHash:true});history.replaceState(null,"","#stock");route();if(s)resolveSpoolCode(s,spoolSheet);return}
+  // V8.7: a notification opens the order card itself (#order/<reference>).
+  const om=v.match(/^order\/([A-Za-z0-9-]{1,64})$/);
+  if(om){history.replaceState(null,"","#home");route();if(!roleBlocksView("calc"))openInboxOrder(om[1]);return}
   if(!TITLES[v]||roleBlocksView(v))v="home";
   for(const k in TITLES)$("v-"+k).hidden=k!==v;
   document.querySelectorAll("[data-v]").forEach(a=>{if(a.dataset.v===v)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
@@ -3529,6 +3643,12 @@ try{
   $("ver").textContent="v"+APP_VERSION;
   fillSettings();fillTop();renderParts();recalc();refreshAll();route();
   saveAll();
+  $("inboxList").addEventListener("click",e=>{const b=e.target.closest("[data-inbox]");if(b)openInboxOrder(b.dataset.inbox)});
+  $("inboxSync").onclick=()=>autoSyncInbox(true);
+  // New website orders arrive by themselves while the app is open (owner, key in memory or remembered).
+  setTimeout(()=>autoSyncInbox(false),1500);
+  setInterval(()=>{if(document.visibilityState==="visible")autoSyncInbox(false)},180000);
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")autoSyncInbox(false)});
   const lang=curLang();document.querySelectorAll("#langSeg button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.lang===lang)));
   if(lang==="en"&&globalThis.IncI18n)IncI18n.start(document,"en");
 }catch(e){blockStorage("تعذر قراءة أو تهيئة البيانات المحلية. أوقفنا التطبيق حتى لا يستبدل بياناتك بقيم فارغة.")}
