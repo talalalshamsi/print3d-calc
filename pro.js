@@ -190,7 +190,7 @@
   };
   function can(role,action){const p=PERMS[role]||[];return p.includes("*")||p.includes(action)}
   function statusPerm(st){return isPre(st)||st==="cancel"?"status.pre":st==="done"?"status.done":"status.production"}
-  const sensitive=new Set(["delete.order","delete.spool","restore.backup","edit.settings","void.invoice","edit.roles"]);
+  const sensitive=new Set(["delete.order","delete.spool","restore.backup","edit.settings","void.invoice","edit.roles","edit.service.gates"]);
   function canDo(role,action){if(sensitive.has(action))return role==="owner";return can(role,action)}
 
   /* ---------- products & designs library (spec §5) ---------- */
@@ -264,14 +264,25 @@
     if(r.status==="web-pending")return "new";
     return r.status==="confirmed"?"confirmed":"";
   }
-  // The three business gates are optional per order (owner decision,
-  // 22 Dec 2026: «خلها اختيارية»). They are off unless the order's
-  // workflowGates turns one on, so existing orders and customers who pay
-  // the rest on delivery are never blocked. Stage order itself still holds.
+  // Business gates are mandatory by default for new and legacy orders.
+  // Only an explicit false on the order waives that gate; never coerce malformed values.
   const SERVICE_GATES={deposit:"العربون قبل التصميم",preview:"اعتماد المعاينة قبل التنفيذ",fullPay:"سداد كامل المبلغ قبل التسليم"};
   function serviceGates(r){
     const g=r&&r.workflowGates&&typeof r.workflowGates==="object"&&!Array.isArray(r.workflowGates)?r.workflowGates:{};
-    return {deposit:g.deposit===true,preview:g.preview===true,fullPay:g.fullPay===true};
+    const enabled=k=>!(Object.hasOwn(g,k)&&g[k]===false);
+    return {deposit:enabled("deposit"),preview:enabled("preview"),fullPay:enabled("fullPay")};
+  }
+  function setServiceGate(record,key,enabled,{role,actor="",at=Date.now()}={}){
+    if(!canDo(role,"edit.service.gates"))throw new Error("المالك فقط يغيّر شروط الطلب");
+    if(!Object.hasOwn(SERVICE_GATES,key)||typeof enabled!=="boolean")throw new Error("شرط غير صالح");
+    const cur=serviceStage(record);if(!cur||cur==="complete"||cur==="cancelled")throw new Error("لا يمكن تغيير شروط الطلب المغلق");
+    const gates=serviceGates(record);
+    if(gates[key]===enabled)return {...record};
+    const history=Array.isArray(record.workflowHistory)?record.workflowHistory:[];
+    return {...record,workflowGates:{...gates,[key]:enabled},workflowHistory:[...history,{
+      from:cur,to:cur,at,reason:(enabled?"تشغيل شرط: ":"إيقاف شرط: ")+SERVICE_GATES[key],
+      gate:key,enabled,by:String(actor||"").slice(0,40),role
+    }]};
   }
   function serviceGate(r,next){
     const cur=serviceStage(r),expected=SERVICE_NEXT[cur],gates=serviceGates(r);
@@ -284,8 +295,8 @@
     if(cur==="delivered"&&next==="aftercare")return {ok:true};
     if(cur==="review"&&next==="information")return {ok:true};
     if(next!==expected)return {ok:false,reason:"المرحلة التالية غير صحيحة"};
-    if(cur==="deposit"&&gates.deposit&&(!(+r.paid>0)||!clientApproved))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان لاعتماد الطلب"};
-    if(cur==="confirmed"&&gates.deposit&&(!(+r.paid>0)||!clientApproved))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان قبل التصميم"};
+    if(cur==="deposit"&&(!clientApproved||(gates.deposit&&!(+r.paid>0))))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان لاعتماد الطلب"};
+    if(cur==="confirmed"&&(!clientApproved||(gates.deposit&&!(+r.paid>0))))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان قبل التصميم"};
     if(cur==="design"&&gates.preview&&!r.previewApprovedAt)return {ok:false,reason:"اعتماد المعاينة مطلوب قبل التنفيذ"};
     if(cur==="ready"&&gates.fullPay&&pos(r.paid)+0.005<pos(r.price))return {ok:false,reason:"تحصيل الرصيد مطلوب قبل التسليم"};
     return {ok:true};
@@ -344,5 +355,5 @@
     return {W,H,per,pages};
   }
 
-  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,setServiceGate,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });

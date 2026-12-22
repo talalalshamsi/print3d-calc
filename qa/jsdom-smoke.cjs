@@ -139,19 +139,26 @@ clickSave();
 ok(sDrafts()===sBefore+1,"corrected service draft saved");
 const savedSvc=pro().serviceDrafts.at(-1);
 ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===50,"saved draft carries the corrected values");
-// v8.6.3: per-order gates are optional and off by default; the owner turns on only what an order needs.
+// v8.6.3: all gates default on; an exemption is explicit, individual, and audited.
 ok(!!d.querySelector("#sheetBody [data-confirm-now]"),"post-save sheet offers confirm now");
 d.querySelector("#sheetBody [data-confirm-now]").click();
 const gateBoxes=()=>[...d.querySelectorAll("#sheetBody [data-svc-gate]")];
-ok(gateBoxes().length===3&&gateBoxes().every(b=>!b.checked),"confirmed summary shows the 3 order gates, all off");
+ok(gateBoxes().length===3&&gateBoxes().every(b=>b.checked),"confirmed summary shows three mandatory gates");
 const svcNow=()=>pro().serviceDrafts.find(x=>x.id===savedSvc.id);
+ok(!svcNow().workflowGates,"old/default gate state has no storage rewrite");
 d.querySelector('#sheetBody [data-svc-next="design"]').click();
-ok(svcNow().workflowStage==="design","start design from the summary");
+ok(svcNow().workflowStage==="design","paid and approved: design starts from summary");
 d.querySelector('#sheetBody [data-svc-next="production"]').click();
-ok(svcNow().workflowStage==="production"&&!svcNow().previewApprovedAt,"preview gate off: production starts without a preview approval");
-const fullPayBox=d.querySelector('#sheetBody [data-svc-gate="fullPay"]');fullPayBox.checked=true;fullPayBox.dispatchEvent(new w.Event("change",{bubbles:true}));
-ok(svcNow().workflowGates&&svcNow().workflowGates.fullPay===true&&svcNow().workflowGates.deposit===false&&svcNow().workflowStage==="production","turning on one gate saves only that gate, stage unchanged");
-ok(/تشغيل شرط/.test(svcNow().workflowHistory.at(-1).reason)&&d.querySelector('#sheetBody [data-svc-gate="fullPay"]').checked,"gate change is logged and shown checked");
+ok(svcNow().workflowStage==="design"&&!svcNow().previewApprovedAt,"default preview gate blocks production");
+const previewBox=d.querySelector('#sheetBody [data-svc-gate="preview"]');previewBox.checked=false;previewBox.dispatchEvent(new w.Event("change",{bubbles:true}));
+ok(svcNow().workflowGates.preview===false&&svcNow().workflowGates.deposit===true&&svcNow().workflowGates.fullPay===true&&svcNow().workflowStage==="design","owner explicitly waives only preview, stage unchanged");
+ok(/إيقاف شرط/.test(svcNow().workflowHistory.at(-1).reason)&&svcNow().workflowHistory.at(-1).role==="owner"&&!d.querySelector('#sheetBody [data-svc-gate="preview"]').checked,"exemption logged and shown unchecked");
+d.querySelector('#sheetBody [data-svc-next="production"]').click();
+ok(svcNow().workflowStage==="production"&&!svcNow().previewApprovedAt,"explicit preview exemption permits production");
+const fullPayBox=d.querySelector('#sheetBody [data-svc-gate="fullPay"]');fullPayBox.checked=false;fullPayBox.dispatchEvent(new w.Event("change",{bubbles:true}));
+ok(svcNow().workflowGates.fullPay===false&&svcNow().workflowGates.deposit===true&&svcNow().workflowStage==="production","second owner exemption preserves other setting and stage");
+const reenable=d.querySelector('#sheetBody [data-svc-gate="fullPay"]');reenable.checked=true;reenable.dispatchEvent(new w.Event("change",{bubbles:true}));
+ok(svcNow().workflowGates.fullPay===true&&/تشغيل شرط/.test(svcNow().workflowHistory.at(-1).reason),"re-enabling gate saves and records action");
 d.querySelector("#sheetBody [data-back-services]").click();
 // print-job form: the same persistent treatment for its save guard
 nav("orders");
