@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.7.1","version shows v8.7.1");
+ok($("ver").textContent==="v8.7.2","version shows v8.7.2");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -159,6 +159,20 @@ const fullPayBox=d.querySelector('#sheetBody [data-svc-gate="fullPay"]');fullPay
 ok(svcNow().workflowGates.fullPay===false&&svcNow().workflowGates.deposit===true&&svcNow().workflowStage==="production","second owner exemption preserves other setting and stage");
 const reenable=d.querySelector('#sheetBody [data-svc-gate="fullPay"]');reenable.checked=true;reenable.dispatchEvent(new w.Event("change",{bubbles:true}));
 ok(svcNow().workflowGates.fullPay===true&&/تشغيل شرط/.test(svcNow().workflowHistory.at(-1).reason),"re-enabling gate saves and records action");
+// V8.7.2: styling تأمين — 200 by default, kept apart from price/paid, refunded only after the items return.
+{
+  const depBtn=a=>d.querySelector('#sheetBody [data-dep="'+a+'"]');
+  ok(!!depBtn("collect")&&d.querySelector("#sheetBody [data-dep-amt]").value==="200","styling summary offers the تأمين with 200 prefilled");
+  const paidBefore=svcNow().paid,priceBefore=svcNow().price;
+  depBtn("collect").click();
+  ok(svcNow().securityDeposit.amount===200&&svcNow().paid===paidBefore&&svcNow().price===priceBefore,"تأمين recorded apart from paid and price");
+  ok(!depBtn("refund")&&!!depBtn("itemsReturned"),"refund waits for the items to come back");
+  depBtn("itemsReturned").click();
+  d.querySelector("#sheetBody [data-dep-refund]").value="150";depBtn("partial").click();
+  ok(svcNow().securityDeposit.refundedAt===undefined&&/سبب/.test($("toast").textContent),"a partial refund without a reason is refused");
+  depBtn("refund").click();
+  ok(svcNow().securityDeposit.refundAmount===200&&/استرداد كامل/.test(svcNow().workflowHistory.at(-1).reason)&&/تم استرداد/.test(d.querySelector("#sheetBody").textContent),"full refund recorded in the order history");
+}
 d.querySelector("#sheetBody [data-back-services]").click();
 // print-job form: the same persistent treatment for its save guard
 nav("orders");

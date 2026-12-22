@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.7.1";
+const APP_VERSION="8.7.2";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -795,7 +795,13 @@ function openServiceOrderSummary(id){
   const flowButtons=stage==="deposit"&&!gates.deposit?'<button type="button" class="btn2 pri2" data-svc-next="confirmed">اعتماد الطلب</button>':stage==="confirmed"?'<button type="button" class="btn2 pri2" data-svc-next="design">بدء التصميم</button>':stage==="design"?'<button type="button" class="btn2" data-svc-preview>تسجيل معاينة</button><button type="button" class="btn2" data-svc-preview-ok>اعتماد المعاينة</button><button type="button" class="btn2 pri2" data-svc-next="production">بدء التنفيذ</button>':stage==="production"?'<button type="button" class="btn2 pri2" data-fulfill>إكمال التنفيذ وصرف المخزون</button>':stage==="quality"?'<button type="button" class="btn2 pri2" data-svc-next="ready">اجتاز فحص الجودة</button>':stage==="ready"?'<button type="button" class="btn2 pri2" data-svc-next="delivered">تأكيد التسليم</button>':stage==="delivered"?'<button type="button" class="btn2 pri2" data-svc-next="complete">إغلاق الطلب</button><button type="button" class="btn2" data-svc-next="aftercare">فتح معالجة بعد التسليم</button>':stage==="aftercare"?'<button type="button" class="btn2 pri2" data-svc-next="complete">إغلاق المعالجة</button>':"";
   const previews=Array.isArray(record.previews)&&record.previews.length?'<p>المعاينات: '+record.previews.map(p=>'#'+p.no+(p.approved?' ✓':'')).join(' · ')+'</p>':"";
   const history=Array.isArray(record.workflowHistory)&&record.workflowHistory.length?'<h3>سجل المراحل</h3><ul class="clist">'+record.workflowHistory.slice().reverse().map(h=>'<li><b>'+esc(PRO.SERVICE_STAGES[h.to]||h.to)+'</b> · '+esc(new Date(h.at).toLocaleString("ar-AE"))+(h.reason?' · '+esc(h.reason):'')+(h.by?' · '+esc(h.by):'')+'</li>').join('')+'</ul>':"";
-  docsHtml=gatesHtml+history+docsHtml;
+  // V8.7.2 styling security deposit (تأمين): 200 by default, held apart from price/paid, never revenue.
+  const dep=record.type==="event"?PRO.securityDeposit(record):null;
+  const depHtml=!dep||(stage==="cancelled"&&dep.state==="none")?"":'<h3>التأمين (قابل للاسترداد)</h3>'+(dep.state==="none"?'<p class="note">التأمين منفصل عن قيمة الطلب ولا يُحسب دخلًا.</p>'+(stage==="cancelled"?"":'<div class="in"><input data-dep-amt type="number" inputmode="decimal" min="0" step="any" value="'+esc(String(PRO.SECURITY_DEPOSIT_DEFAULT))+'"><span>'+esc(S.cur)+'</span></div><button type="button" class="btn2" data-dep="collect">تسجيل استلام التأمين</button>')
+    :dep.state==="held"?'<p>مستلم: <b class="num">'+esc(money(dep.amount))+'</b> · بانتظار رجوع الأغراض</p><button type="button" class="btn2" data-dep="itemsReturned">رجعت الأغراض</button>'
+    :dep.state==="returned"?'<p>مستلم: <b class="num">'+esc(money(dep.amount))+'</b> · رجعت الأغراض</p><button type="button" class="btn2 pri2" data-dep="refund">استرداد كامل التأمين</button><div class="grid"><div><label>المبلغ المسترد</label><div class="in"><input data-dep-refund type="number" inputmode="decimal" min="0" step="any" value="'+esc(String(dep.amount))+'"><span>'+esc(S.cur)+'</span></div></div><div><label>سبب الخصم</label><input data-dep-reason type="text" maxlength="200"></div></div><button type="button" class="btn2" data-dep="partial">استرداد مع خصم</button>'
+    :'<p>'+(dep.state==="refunded"?'تم استرداد <b class="num">'+esc(money(dep.refund))+'</b>':'لم يُسترد التأمين')+(dep.kept>0?' · محتجز '+esc(money(dep.kept))+(dep.reason?' · '+esc(dep.reason):''):'')+'</p>');
+  docsHtml=gatesHtml+depHtml+history+docsHtml;
   sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p><b>المرحلة: '+esc(stageLabel)+'</b></p>'+gateNote+flowButtons+previews+'<p>مرجع الطلب: '+esc(record.webId||record.id)+'</p><p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'')+docsHtml+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{
     const finish=body.querySelector("[data-fulfill]");if(finish)finish.onclick=()=>openServiceFulfillment(id);
     const persistRecord=next=>{const before=clone(pro);try{Object.assign(record,next);savePro();openServiceOrderSummary(id)}catch(e){pro=before;toast("تعذر حفظ المرحلة — أعد المحاولة")}};
@@ -807,6 +813,16 @@ function openServiceOrderSummary(id){
       catch(e){box.checked=PRO.serviceGates(record)[box.dataset.svcGate];toast(e.message)}
     });
     const previewBtn=body.querySelector("[data-svc-preview]");if(previewBtn)previewBtn.onclick=()=>{try{persistRecord(PRO.servicePreview(record))}catch(e){toast(e.message)}};
+    body.querySelectorAll("[data-dep]").forEach(btn=>btn.onclick=()=>{
+      if(!allowed("pay","تسجيل التأمين"))return;
+      const act=btn.dataset.dep,actor=(curUser()||{}).name||"";
+      try{
+        if(act==="collect")persistRecord(PRO.recordSecurityDeposit(record,"collect",{amount:num(body.querySelector("[data-dep-amt]").value),actor}));
+        else if(act==="itemsReturned")persistRecord(PRO.recordSecurityDeposit(record,"itemsReturned",{actor}));
+        else if(act==="refund")persistRecord(PRO.recordSecurityDeposit(record,"refund",{actor}));
+        else if(act==="partial")persistRecord(PRO.recordSecurityDeposit(record,"refund",{refund:num(body.querySelector("[data-dep-refund]").value),reason:body.querySelector("[data-dep-reason]").value,actor}));
+      }catch(e){toast(e.message)}
+    });
     const previewOk=body.querySelector("[data-svc-preview-ok]");if(previewOk)previewOk.onclick=()=>{try{persistRecord(PRO.servicePreview(record,{approved:true}))}catch(e){toast(e.message)}};
     body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()};
     const dl=body.querySelector(".docs");if(dl)dl.addEventListener("click",e=>onDocClick(e,()=>openServiceOrderSummary(id)));

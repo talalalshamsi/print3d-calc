@@ -299,6 +299,7 @@
     if(cur==="confirmed"&&(!clientApproved||(gates.deposit&&!(+r.paid>0))))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان قبل التصميم"};
     if(cur==="design"&&gates.preview&&!r.previewApprovedAt)return {ok:false,reason:"اعتماد المعاينة مطلوب قبل التنفيذ"};
     if(cur==="ready"&&gates.fullPay&&pos(r.paid)+0.005<pos(r.price))return {ok:false,reason:"تحصيل الرصيد مطلوب قبل التسليم"};
+    if(next==="complete"){const dep=securityDeposit(r).state;if(dep==="held"||dep==="returned")return {ok:false,reason:"سجّل رجوع الأغراض واسترداد التأمين قبل إغلاق الطلب"}}
     return {ok:true};
   }
   function serviceTransition(record,next,{at=Date.now(),reason=""}={}){
@@ -313,6 +314,47 @@
     else if(next==="aftercare")r.aftercareAt=at;
     else if(next==="complete")r.completedAt=at;
     r.workflowStage=next;r.workflowHistory=[...hist,{from:cur,to:next,at,reason:String(reason||"").trim()}];return r;
+  }
+  /* ---------- styling security deposit (تأمين), V8.7 ----------
+     A refundable amount held while the styling items are with the customer.
+     It is not revenue: it never touches price, paid, invoices or reports.
+     Collected → items returned → refunded (in full, or part kept with a
+     reason). A styling order holding a deposit cannot close until then. */
+  const SECURITY_DEPOSIT_DEFAULT=200;
+  function securityDeposit(r){
+    const d=r&&r.securityDeposit&&typeof r.securityDeposit==="object"&&!Array.isArray(r.securityDeposit)?r.securityDeposit:null;
+    if(!d||!(pos(d.amount)>0)||!d.collectedAt)return {state:"none",amount:0};
+    const amount=pos(d.amount),refund=pos(d.refundAmount),kept=pos(d.keptAmount);
+    if(d.refundedAt)return {state:kept>0&&refund<=0?"kept":"refunded",amount,refund,kept,reason:d.keptReason||"",collectedAt:d.collectedAt,itemsReturnedAt:d.itemsReturnedAt||0,refundedAt:d.refundedAt};
+    if(d.itemsReturnedAt)return {state:"returned",amount,collectedAt:d.collectedAt,itemsReturnedAt:d.itemsReturnedAt};
+    return {state:"held",amount,collectedAt:d.collectedAt};
+  }
+  function recordSecurityDeposit(record,action,{amount,refund,reason="",at=Date.now(),actor=""}={}){
+    if(!record||record.type!=="event")throw new Error("التأمين لطلبات التنسيق فقط");
+    const cur=serviceStage(record);
+    if(!cur||cur==="cancelled")throw new Error("الطلب ملغى");
+    const st=securityDeposit(record),d={...(record.securityDeposit||{})};
+    let line="";
+    if(action==="collect"){
+      if(st.state!=="none")throw new Error("التأمين مسجّل من قبل");
+      if(cur==="complete")throw new Error("الطلب مغلق");
+      const a=amount===undefined?SECURITY_DEPOSIT_DEFAULT:Number(amount);
+      if(!Number.isFinite(a)||a<=0||a>100000)throw new Error("مبلغ التأمين غير صالح");
+      Object.assign(d,{amount:+a.toFixed(2),collectedAt:at});line="التأمين: استلام "+a.toFixed(2);
+    }else if(action==="itemsReturned"){
+      if(st.state!=="held")throw new Error("لا يوجد تأمين بانتظار رجوع الأغراض");
+      d.itemsReturnedAt=at;line="التأمين: رجعت الأغراض";
+    }else if(action==="refund"){
+      if(st.state!=="returned")throw new Error("سجّل رجوع الأغراض قبل استرداد التأمين");
+      const r=refund===undefined?st.amount:Number(refund);
+      if(!Number.isFinite(r)||r<0||r>st.amount+0.005)throw new Error("مبلغ الاسترداد غير صالح");
+      const kept=+(st.amount-r).toFixed(2),why=String(reason||"").trim();
+      if(kept>0.005&&why.length<3)throw new Error("اكتب سبب خصم جزء من التأمين");
+      Object.assign(d,{refundAmount:+r.toFixed(2),keptAmount:kept>0.005?kept:0,keptReason:kept>0.005?why.slice(0,200):"",refundedAt:at});
+      line=kept>0.005?"التأمين: استرداد "+r.toFixed(2)+" وخصم "+kept.toFixed(2)+" ("+why.slice(0,60)+")":"التأمين: استرداد كامل "+r.toFixed(2);
+    }else throw new Error("إجراء تأمين غير معروف");
+    const hist=Array.isArray(record.workflowHistory)?record.workflowHistory:[];
+    return {...record,securityDeposit:d,workflowHistory:[...hist,{from:cur,to:cur,at,reason:line,...(actor?{by:String(actor).slice(0,40)}:{})}]};
   }
   function servicePreview(record,{at=Date.now(),approved=false,note=""}={}){
     if(serviceStage(record)!=="design")throw new Error("المعاينات تسجل في مرحلة التصميم فقط");
@@ -355,5 +397,5 @@
     return {W,H,per,pages};
   }
 
-  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,setServiceGate,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,setServiceGate,SECURITY_DEPOSIT_DEFAULT,securityDeposit,recordSecurityDeposit,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });
