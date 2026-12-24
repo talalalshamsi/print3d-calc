@@ -284,6 +284,11 @@
       gate:key,enabled,by:String(actor||"").slice(0,40),role
     }]};
   }
+  // V8.7.4 (Talal, 22 Dec 2026: «العربون يكون نص القيمه»): the deposit is half the order total.
+  // Orders with no price yet keep the old rule (any recorded payment).
+  const DEPOSIT_PCT=50;
+  function depositRequired(r){const p=pos(r&&r.price);return p>0?Math.round(p*DEPOSIT_PCT)/100:0}
+  function depositMet(r){const req=depositRequired(r),paid=pos(r&&r.paid);return req>0?paid+0.005>=req:paid>0}
   function serviceGate(r,next){
     const cur=serviceStage(r),expected=SERVICE_NEXT[cur],gates=serviceGates(r);
     // Builds before V8.7 stored `confirmedAt` as the approval evidence and
@@ -295,11 +300,11 @@
     if(cur==="delivered"&&next==="aftercare")return {ok:true};
     if(cur==="review"&&next==="information")return {ok:true};
     if(next!==expected)return {ok:false,reason:"المرحلة التالية غير صحيحة"};
-    if(cur==="deposit"&&(!clientApproved||(gates.deposit&&!(+r.paid>0))))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان لاعتماد الطلب"};
-    if(cur==="confirmed"&&(!clientApproved||(gates.deposit&&!(+r.paid>0))))return {ok:false,reason:"اعتماد العميل والعربون مطلوبان قبل التصميم"};
+    if(cur==="deposit"&&(!clientApproved||(gates.deposit&&!depositMet(r))))return {ok:false,reason:"اعتماد العميل والعربون ("+DEPOSIT_PCT+"%) مطلوبان لاعتماد الطلب"};
+    if(cur==="confirmed"&&(!clientApproved||(gates.deposit&&!depositMet(r))))return {ok:false,reason:"اعتماد العميل والعربون ("+DEPOSIT_PCT+"%) مطلوبان قبل التصميم"};
     if(cur==="design"&&gates.preview&&!r.previewApprovedAt)return {ok:false,reason:"اعتماد المعاينة مطلوب قبل التنفيذ"};
     if(cur==="ready"&&gates.fullPay&&pos(r.paid)+0.005<pos(r.price))return {ok:false,reason:"تحصيل الرصيد مطلوب قبل التسليم"};
-    if(next==="complete"){const dep=securityDeposit(r).state;if(dep==="held"||dep==="returned")return {ok:false,reason:"سجّل رجوع الأغراض واسترداد التأمين قبل إغلاق الطلب"}}
+    if(next==="complete"&&r.type==="event"){const dep=securityDeposit(r).state;if(dep==="none")return {ok:false,reason:"سجّل التأمين أو إعفاء المالك قبل إغلاق الطلب"};if(dep==="held"||dep==="returned")return {ok:false,reason:"سجّل رجوع الأغراض واسترداد التأمين قبل إغلاق الطلب"}}
     return {ok:true};
   }
   function serviceTransition(record,next,{at=Date.now(),reason=""}={}){
@@ -323,13 +328,14 @@
   const SECURITY_DEPOSIT_DEFAULT=200;
   function securityDeposit(r){
     const d=r&&r.securityDeposit&&typeof r.securityDeposit==="object"&&!Array.isArray(r.securityDeposit)?r.securityDeposit:null;
+    if(d&&d.waivedAt)return {state:"waived",amount:0,waivedAt:d.waivedAt,reason:d.waiveReason||"",by:d.waivedBy||""};
     if(!d||!(pos(d.amount)>0)||!d.collectedAt)return {state:"none",amount:0};
     const amount=pos(d.amount),refund=pos(d.refundAmount),kept=pos(d.keptAmount);
     if(d.refundedAt)return {state:kept>0&&refund<=0?"kept":"refunded",amount,refund,kept,reason:d.keptReason||"",collectedAt:d.collectedAt,itemsReturnedAt:d.itemsReturnedAt||0,refundedAt:d.refundedAt};
     if(d.itemsReturnedAt)return {state:"returned",amount,collectedAt:d.collectedAt,itemsReturnedAt:d.itemsReturnedAt};
     return {state:"held",amount,collectedAt:d.collectedAt};
   }
-  function recordSecurityDeposit(record,action,{amount,refund,reason="",at=Date.now(),actor=""}={}){
+  function recordSecurityDeposit(record,action,{amount,refund,reason="",at=Date.now(),actor="",role=""}={}){
     if(!record||record.type!=="event")throw new Error("التأمين لطلبات التنسيق فقط");
     const cur=serviceStage(record);
     if(!cur||cur==="cancelled")throw new Error("الطلب ملغى");
@@ -338,9 +344,17 @@
     if(action==="collect"){
       if(st.state!=="none")throw new Error("التأمين مسجّل من قبل");
       if(cur==="complete")throw new Error("الطلب مغلق");
-      const a=amount===undefined?SECURITY_DEPOSIT_DEFAULT:Number(amount);
-      if(!Number.isFinite(a)||a<=0||a>100000)throw new Error("مبلغ التأمين غير صالح");
-      Object.assign(d,{amount:+a.toFixed(2),collectedAt:at});line="التأمين: استلام "+a.toFixed(2);
+      // Fixed at 200 (Talal, 22 Dec 2026: «مثبت التامين»); any other amount is refused.
+      if(amount!==undefined&&!(Math.abs(Number(amount)-SECURITY_DEPOSIT_DEFAULT)<=0.005))throw new Error("مبلغ التأمين ثابت "+SECURITY_DEPOSIT_DEFAULT);
+      const a=SECURITY_DEPOSIT_DEFAULT;
+      Object.assign(d,{amount:a,collectedAt:at});line="التأمين: استلام "+a.toFixed(2);
+    }else if(action==="waive"){
+      // Owner-only per-order waiver (Talal: «خلي زر اعفاء صاحب المشروع»), with a reason, logged.
+      if(!canDo(role,"edit.service.gates"))throw new Error("إعفاء التأمين للمالك فقط");
+      if(st.state!=="none")throw new Error("الإعفاء قبل استلام التأمين فقط");
+      if(cur==="complete")throw new Error("الطلب مغلق");
+      const why=String(reason||"").trim();if(why.length<3)throw new Error("اكتب سبب الإعفاء");
+      Object.assign(d,{waivedAt:at,waiveReason:why.slice(0,200),waivedBy:String(actor||"").slice(0,40),waivedRole:String(role||"")});line="التأمين: إعفاء من المالك ("+why.slice(0,60)+")";
     }else if(action==="itemsReturned"){
       if(st.state!=="held")throw new Error("لا يوجد تأمين بانتظار رجوع الأغراض");
       d.itemsReturnedAt=at;line="التأمين: رجعت الأغراض";
@@ -354,7 +368,34 @@
       line=kept>0.005?"التأمين: استرداد "+r.toFixed(2)+" وخصم "+kept.toFixed(2)+" ("+why.slice(0,60)+")":"التأمين: استرداد كامل "+r.toFixed(2);
     }else throw new Error("إجراء تأمين غير معروف");
     const hist=Array.isArray(record.workflowHistory)?record.workflowHistory:[];
-    return {...record,securityDeposit:d,workflowHistory:[...hist,{from:cur,to:cur,at,reason:line,...(actor?{by:String(actor).slice(0,40)}:{})}]};
+    return {...record,securityDeposit:d,workflowHistory:[...hist,{from:cur,to:cur,at,reason:line,...(actor?{by:String(actor).slice(0,40)}:{}),...(role?{role:String(role)}:{})}]};
+  }
+  // V8.7.3 ready WhatsApp payment request: plain text only, no payment link or gateway.
+  // Transfer details come only from the owner's own settings; nothing is sent from here.
+  const PAY_REQUEST_KINDS={deposit:"العربون",rest:"المبلغ المتبقي",security:"التأمين"};
+  // Wording approved by Talal on 22 Dec 2026 («تمام مشها»); styling orders add the تأمين line.
+  const STYLING_DEPOSIT_LINE="والتأمين "+SECURITY_DEPOSIT_DEFAULT+" درهم يرجع لك بعد إعادة الأغراض";
+  function paymentRequestText({kind="rest",amount,cur="درهم",name="",ref="",service="",payInfo="",price=0,styling=false}={}){
+    if(!PAY_REQUEST_KINDS[kind])throw new Error("نوع الدفعة غير معروف");
+    const info=String(payInfo||"").trim();
+    if(!info)throw new Error("اكتب بيانات التحويل في الإعدادات أول");
+    const a=Number(amount);
+    if(!Number.isFinite(a)||a<=0||a>1000000)throw new Error("اكتب مبلغًا صحيحًا");
+    const m=x=>{const n=+Number(x).toFixed(2);return (Number.isInteger(n)?String(n):n.toFixed(2))+" "+cur};
+    const who=String(name||"").trim(),hi="هلا"+(who?" "+who:"");
+    const order="طلبك"+(ref?" رقم "+ref:"");
+    let lines;
+    if(kind==="deposit"){
+      const detail=[service,Number(price)>0?"الإجمالي "+m(price):""].filter(Boolean).join("، ");
+      lines=[hi+"، شكراً لطلبك من إنسيرا INCIRA 🌿",order+(detail?": "+detail:"")+".","لتأكيد الطلب نرجو تحويل العربون "+m(a)+" على:",info,"وأرسل لنا صورة التحويل هنا."];
+      if(styling)lines.push(STYLING_DEPOSIT_LINE+".");
+    }else if(kind==="rest"){
+      lines=[hi+"، "+order+" جاهز للتسليم 🌿","المتبقي "+m(a)+" على نفس بيانات التحويل:",info,"وأرسل صورة التحويل عشان نرتب موعد التسليم."];
+      if(styling)lines.push(STYLING_DEPOSIT_LINE+".");
+    }else{
+      lines=[hi+"، بخصوص "+order+" من إنسيرا INCIRA 🌿","نرجو تحويل التأمين "+m(a)+" على:",info,"والتأمين يرجع لك بعد إعادة الأغراض بحالتها.","وأرسل لنا صورة التحويل هنا."];
+    }
+    return lines.join("\n");
   }
   function servicePreview(record,{at=Date.now(),approved=false,note=""}={}){
     if(serviceStage(record)!=="design")throw new Error("المعاينات تسجل في مرحلة التصميم فقط");
@@ -397,5 +438,5 @@
     return {W,H,per,pages};
   }
 
-  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,setServiceGate,SECURITY_DEPOSIT_DEFAULT,securityDeposit,recordSecurityDeposit,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,setServiceGate,SECURITY_DEPOSIT_DEFAULT,securityDeposit,recordSecurityDeposit,DEPOSIT_PCT,depositRequired,depositMet,PAY_REQUEST_KINDS,paymentRequestText,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });
