@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.6.2","version shows v8.6.2");
+ok($("ver").textContent==="v8.7.4","version shows v8.7.4");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -135,10 +135,64 @@ await new Promise(r=>setTimeout(r,2700));
 ok(!errEl().hidden,"validation error still visible after the old toast window");
 setF("price","200");
 ok(errEl().hidden,"correcting the price clears the error");
+setF("paid","100"); // V8.7.4: the deposit is half the total
 clickSave();
 ok(sDrafts()===sBefore+1,"corrected service draft saved");
 const savedSvc=pro().serviceDrafts.at(-1);
-ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===50,"saved draft carries the corrected values");
+ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===100,"saved draft carries the corrected values");
+// v8.6.3: all gates default on; an exemption is explicit, individual, and audited.
+ok(!!d.querySelector("#sheetBody [data-confirm-now]"),"post-save sheet offers confirm now");
+d.querySelector("#sheetBody [data-confirm-now]").click();
+const gateBoxes=()=>[...d.querySelectorAll("#sheetBody [data-svc-gate]")];
+ok(gateBoxes().length===3&&gateBoxes().every(b=>b.checked),"confirmed summary shows three mandatory gates");
+ok(/العربون المطلوب \(50%\): 100\.00/.test(d.querySelector("#sheetBody").textContent)&&/المستلم: 100\.00/.test(d.querySelector("#sheetBody").textContent),"summary shows the 50% deposit required and the amount received");
+const svcNow=()=>pro().serviceDrafts.find(x=>x.id===savedSvc.id);
+ok(!svcNow().workflowGates,"old/default gate state has no storage rewrite");
+d.querySelector('#sheetBody [data-svc-next="design"]').click();
+ok(svcNow().workflowStage==="design","paid and approved: design starts from summary");
+d.querySelector('#sheetBody [data-svc-next="production"]').click();
+ok(svcNow().workflowStage==="design"&&!svcNow().previewApprovedAt,"default preview gate blocks production");
+const previewBox=d.querySelector('#sheetBody [data-svc-gate="preview"]');previewBox.checked=false;previewBox.dispatchEvent(new w.Event("change",{bubbles:true}));
+ok(svcNow().workflowGates.preview===false&&svcNow().workflowGates.deposit===true&&svcNow().workflowGates.fullPay===true&&svcNow().workflowStage==="design","owner explicitly waives only preview, stage unchanged");
+ok(/إيقاف شرط/.test(svcNow().workflowHistory.at(-1).reason)&&svcNow().workflowHistory.at(-1).role==="owner"&&!d.querySelector('#sheetBody [data-svc-gate="preview"]').checked,"exemption logged and shown unchecked");
+d.querySelector('#sheetBody [data-svc-next="production"]').click();
+ok(svcNow().workflowStage==="production"&&!svcNow().previewApprovedAt,"explicit preview exemption permits production");
+const fullPayBox=d.querySelector('#sheetBody [data-svc-gate="fullPay"]');fullPayBox.checked=false;fullPayBox.dispatchEvent(new w.Event("change",{bubbles:true}));
+ok(svcNow().workflowGates.fullPay===false&&svcNow().workflowGates.deposit===true&&svcNow().workflowStage==="production","second owner exemption preserves other setting and stage");
+const reenable=d.querySelector('#sheetBody [data-svc-gate="fullPay"]');reenable.checked=true;reenable.dispatchEvent(new w.Event("change",{bubbles:true}));
+ok(svcNow().workflowGates.fullPay===true&&/تشغيل شرط/.test(svcNow().workflowHistory.at(-1).reason),"re-enabling gate saves and records action");
+// V8.7.2: styling تأمين — 200 by default, kept apart from price/paid, refunded only after the items return.
+{
+  const depBtn=a=>d.querySelector('#sheetBody [data-dep="'+a+'"]');
+  ok(!!depBtn("collect")&&!d.querySelector("#sheetBody [data-dep-amt]")&&/المبلغ ثابت: 200/.test(d.querySelector("#sheetBody").textContent),"styling summary shows the تأمين fixed at 200, no amount field");
+  ok(!!depBtn("waive"),"the owner sees the تأمين waiver button");
+  const paidBefore=svcNow().paid,priceBefore=svcNow().price;
+  depBtn("collect").click();
+  ok(svcNow().securityDeposit.amount===200&&svcNow().paid===paidBefore&&svcNow().price===priceBefore,"تأمين recorded apart from paid and price");
+  ok(!depBtn("refund")&&!!depBtn("itemsReturned"),"refund waits for the items to come back");
+  depBtn("itemsReturned").click();
+  d.querySelector("#sheetBody [data-dep-refund]").value="150";depBtn("partial").click();
+  ok(svcNow().securityDeposit.refundedAt===undefined&&/سبب/.test($("toast").textContent),"a partial refund without a reason is refused");
+  depBtn("refund").click();
+  ok(svcNow().securityDeposit.refundAmount===200&&/استرداد كامل/.test(svcNow().workflowHistory.at(-1).reason)&&/تم استرداد/.test(d.querySelector("#sheetBody").textContent),"full refund recorded in the order history");
+}
+// V8.7.3: ready WhatsApp payment request — needs the owner's transfer details, opens WhatsApp only on his press.
+{
+  ok(!d.querySelector("#sheetBody [data-pay-kind]")&&/اكتب بيانات التحويل في الإعدادات/.test(d.querySelector("#sheetBody").textContent),"no transfer details: the card asks for them instead of inventing any");
+  $("payInfo").value="بنك تجريبي\nIBAN AE00 TEST";$("payInfo").dispatchEvent(new w.Event("input"));
+  d.querySelector("#sheetBody [data-back-services]").click();
+  d.querySelector('#sheetBody [data-summary-service="'+savedSvc.id+'"]').click();
+  const kind=d.querySelector("#sheetBody [data-pay-kind]"),amt=d.querySelector("#sheetBody [data-pay-amt]");
+  ok(kind&&kind.value==="rest"&&amt.value===String(+(svcNow().price-svcNow().paid).toFixed(2)),"payment request defaults to the remaining amount");
+  const opened=[];const wOpen=w.open;w.open=u=>{opened.push(u);return {}};
+  d.querySelector("#sheetBody [data-pay-preview]").click();
+  const text=d.querySelector("#sheetBody [data-pay-text]").value;
+  ok(/جاهز للتسليم/.test(text)&&/المتبقي .* على نفس بيانات التحويل:/.test(text)&&/والتأمين 200 درهم يرجع لك بعد إعادة الأغراض\.$/.test(text)&&text.includes("بنك تجريبي\nIBAN AE00 TEST")&&opened.length===0,"preview shows the message with the transfer details and sends nothing");
+  d.querySelector("#sheetBody [data-pay-send]").click();
+  ok(opened.length===1&&opened[0].startsWith("https://wa.me/")&&decodeURIComponent(opened[0].split("?text=")[1])===text,"WhatsApp opens with exactly the reviewed text");
+  w.open=wOpen;
+}
+d.querySelector("#sheetBody [data-back-services]").click();
 // print-job form: the same persistent treatment for its save guard
 nav("orders");
 await new Promise(r=>setTimeout(r,50)); // flush jsdom's native hashchange (see above)
@@ -169,6 +223,62 @@ d.querySelector('#sheetBody [data-sync-now]').click();
 ok(/أدخل مفتاح القراءة أولًا/.test($("toast").textContent),"sync without a session key asks for the read-only key and calls nothing");
 d.querySelector('#sheetBody [data-sync-manual]').click();
 ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBody [data-web-sync-open]'),"manual file import fallback preserved, with a route back to sync");
+// V8.7: «الوارد» — website orders arrive with price, type and reference; a 3D request opens the calculator
+// linked to the same reference; #order/<ref> opens that order's card. fetch is mocked (synthetic rows only).
+{
+  const RO_SMOKE=["SMOKE","READ","KEY","0000000000000000000000"].join("-");
+  const inboxRows=[
+    {id:"aaaaaaaa-1111-4111-8111-111111111111",name:"زبونة تنسيق",phone:"0501111111",service:"تنسيق مناسبة",occasion:"مولود",delivery:"2030-03-01",emirate:"العين",quantity:"",details:"تفاصيل",status:"new",meta:{v:1,kind:"coordination",package:"coord-2",packageLabel:"الباقة الثانية",price:550,currency:"AED",eventDate:"2030-03-01",emirate:"العين",area:"الجيمي",venueAddress:"قاعة الورد"}},
+    {id:"bbbbbbbb-2222-4222-8222-222222222222",name:"زبون طباعة",phone:"0502222222",service:"طباعة ثلاثية الأبعاد",occasion:"",delivery:"",emirate:"دبي",quantity:"24",details:"تفاصيل",status:"new",meta:{v:1,kind:"print3d",quantity:24,emirate:"دبي",area:"البرشاء",address:"شارع 1"}}
+  ];
+  w.fetch=async()=>({ok:true,status:200,json:async()=>({ok:true,scope:"inbox:read",requests:inboxRows,nextCursor:null})});
+  $("startNew").click();d.querySelector('#sheetBody [data-web-sync]').click();
+  d.querySelector('#sheetBody [data-sync-token]').value=RO_SMOKE;
+  ok(!!d.querySelector('#sheetBody [data-sync-remember]')&&!d.querySelector('#sheetBody [data-sync-remember]').checked,"remember-key option exists and is off by default");
+  d.querySelector('#sheetBody [data-sync-remember]').checked=true;
+  d.querySelector('#sheetBody [data-sync-now]').click();
+  await new Promise(r=>setTimeout(r,60));
+  nav("home");await new Promise(r=>setTimeout(r,50));
+  ok(!$("inboxCard").hidden&&$("inboxCount").textContent==="2","inbox card shows 2 new website orders");
+  ok(/550/.test($("inboxList").textContent)&&/بانتظار التسعير/.test($("inboxList").textContent),"package price arrives; the 3D request waits for pricing");
+  ok(w.localStorage.getItem("p3dcalc_websync_remember_v1:"+encodeURIComponent(pro().cur))===RO_SMOKE,"remembered key stored only under its own key when ticked");
+  w.location.hash="order/aaaaaaaa-1111-4111-8111-111111111111";await new Promise(r=>setTimeout(r,80)); // native hashchange only, as in a browser
+  ok($("sheetTitle").textContent==="تسعير طلب الموقع"&&d.querySelector('#sheetBody [data-price]').value==="550"&&/aaaaaaaa-1111/.test($("sheetBody").textContent),"#order/<ref> opens that order's card with the price filled in");
+  if(!$("sheet").hidden)$("sheetX").click();
+  const printRow=[...d.querySelectorAll('#inboxList [data-inbox]')].find(b=>/زبون طباعة/.test(b.textContent));
+  printRow.click();
+  ok(!!d.querySelector('#sheetBody [data-web-print]'),"3D request offers pricing in the calculator");
+  d.querySelector('#sheetBody [data-web-print]').click();await new Promise(r=>setTimeout(r,50));
+  ok(!$("v-calc").hidden&&$("jobName").value==="زبون طباعة","calculator opens with the customer filled in");
+  type(d.querySelector('.part [data-k="w"]'),"30");
+  $("save").click();
+  const linked=jobs().find(j=>j.webId==="bbbbbbbb-2222-4222-8222-222222222222");
+  ok(!!linked,"the saved print order carries the website reference");
+  nav("home");await new Promise(r=>setTimeout(r,50));
+  ok($("inboxCount").textContent==="1"&&!/زبون طباعة/.test($("inboxList").textContent),"the converted 3D request leaves the inbox");
+  w.localStorage.removeItem("p3dcalc_websync_remember_v1:"+encodeURIComponent(pro().cur));
+}
+// V8.7.1: turning on new-order notifications registers this device with the read-only key (stubs only).
+{
+  const calls=[];
+  w.fetch=async(url,o={})=>{calls.push({url,method:o.method||"GET",auth:(o.headers||{}).Authorization,body:o.body?JSON.parse(o.body):null});
+    if(url.endsWith("/admin/push-key"))return {ok:true,status:200,json:async()=>({ok:true,key:"BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})};
+    return {ok:true,status:200,json:async()=>({ok:true})}};
+  const sub={endpoint:"https://web.push.apple.com/QSmoke",toJSON(){return {endpoint:this.endpoint,keys:{p256dh:"P".repeat(87),auth:"A".repeat(22)}}},unsubscribe:async()=>true};
+  let subscribed=null;
+  const reg={pushManager:{getSubscription:async()=>subscribed,subscribe:async()=>{subscribed=sub;return sub}}};
+  Object.defineProperty(w.navigator,"serviceWorker",{configurable:true,value:{ready:Promise.resolve(reg),addEventListener(){},register:async()=>reg}});
+  Object.defineProperty(w.navigator,"standalone",{configurable:true,value:true});
+  w.PushManager=function(){};w.Notification={requestPermission:async()=>"granted"};
+  nav("orders");await new Promise(r=>setTimeout(r,50));nav("home");await new Promise(r=>setTimeout(r,50));
+  ok(!$("inboxPush").hidden&&$("inboxPush").textContent==="تفعيل الإشعارات","notification button shows when push is supported");
+  $("inboxPush").click();await new Promise(r=>setTimeout(r,80));
+  const sc=calls.find(c=>c.url.endsWith("/admin/push-subscribe"));
+  ok(calls.some(c=>c.url.endsWith("/admin/push-key")&&c.auth&&c.auth.startsWith("Bearer "))&&sc&&sc.method==="POST"&&sc.body.endpoint==="https://web.push.apple.com/QSmoke"&&sc.body.p256dh.length===87,"device registered with the read-only key");
+  ok($("inboxPush").textContent==="إيقاف الإشعارات","button switches to turn off");
+  $("inboxPush").click();await new Promise(r=>setTimeout(r,80));
+  ok(calls.some(c=>c.url.endsWith("/admin/push-subscribe")&&c.body&&c.body.remove===true)&&$("inboxPush").textContent==="تفعيل الإشعارات","turning off removes the device");
+}
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
 store.p3dcalc_lang_v1="en";

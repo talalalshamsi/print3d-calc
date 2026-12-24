@@ -123,7 +123,11 @@ test('bundle scan: no hardcoded credential and no write path ship in any app fil
   const start=source.indexOf('/* BEGIN WEB ORDER SYNC */'),end=source.indexOf('/* END WEB ORDER SYNC */');
   const slice=source.slice(start,end);
   assert.ok(!/method:\s*"POST"/.test(slice),'the sync client must be read-only (no POST)');
-  assert.ok(!/localStorage\.setItem\([^)]*token/i.test(slice),'the credential must never be written to storage');
+  // V8.7: the only storage write of the key is the owner's opt-in «remember on this device».
+  const writes=slice.match(/localStorage\.setItem\([^)]*token[^)]*\)/ig)||[];
+  assert.equal(writes.length,1,'exactly one storage write of the key exists');
+  const fn=slice.slice(slice.indexOf('function rememberWebSyncKey'),slice.indexOf('function forgetWebSyncKey'));
+  assert.ok(fn.includes(writes[0])&&/if\(on&&webSyncHasToken\(\)\)/.test(fn),'the key is written only inside the opt-in remember function');
 });
 
 test('read-only contract: sync succeeds with the read-only key and never attempts a write',async()=>{
@@ -376,4 +380,62 @@ test('F2 scenario: manual file import writes tombstones, so a locally deleted im
   const res=await c.syncWebOrders(contractFetch([row('m1')]));
   assert.equal(res.added,0,'the tombstone from the manual import blocks resurrection');
   assert.equal(c.pro.serviceDrafts.length,1);
+});
+
+// V8.7 opt-in «تذكّر المفتاح على هذا الجهاز».
+test('remember is off by default: nothing stored, a reopened app holds no key',async()=>{
+  const store=new Map();const a=setup({store});a.c.setWebSyncToken(RO);
+  await a.c.syncWebOrders(contractFetch([row('w1')]));
+  assert.ok(![...store.values()].join('\n').includes(RO));
+  const b=setup({store});assert.equal(b.c.restoreWebSyncKey(),false);assert.equal(b.c.webSyncHasToken(),false);
+});
+test('remember on: the key survives a restart only under its own storage key, never in pro, config or a backup',async()=>{
+  const store=new Map();const a=setup({store});seedRefs(a.c);a.c.setWebSyncToken(RO);
+  assert.equal(a.c.rememberWebSyncKey(true),true);
+  const holders=[...store.entries()].filter(([,v])=>String(v).includes(RO)).map(([k])=>k);
+  assert.deepEqual(holders,['p3dcalc_websync_remember_v1:u1']);
+  assert.equal((await a.c.syncWebOrders(contractFetch([row('w1')]))).added,1);
+  assert.ok(!JSON.stringify(a.c.pro).includes(RO)&&!store.get('p3dcalc_websync_v1:u1').includes(RO));
+  assert.ok(!JSON.stringify(a.c.collectWebSyncBackup()||{}).includes(RO),'backup section carries refs only');
+  const b=setup({store});
+  assert.equal(b.c.restoreWebSyncKey(),true,'a reopened app restores the remembered key');
+  const f=contractFetch([row('w1'),row('w2')]);const r=await b.c.syncWebOrders(f);
+  assert.equal(r.added,1,'auto-sync after restart lands only the new order');
+});
+test('forget clears the key from memory and from the device',()=>{
+  const store=new Map();const a=setup({store});a.c.setWebSyncToken(RO);a.c.rememberWebSyncKey(true);
+  a.c.forgetWebSyncKey();
+  assert.equal(a.c.webSyncHasToken(),false);assert.equal(store.has('p3dcalc_websync_remember_v1:u1'),false);
+});
+test('a rejected remembered key is removed from the device too',async()=>{
+  const store=new Map();const a=setup({store});a.c.setWebSyncToken(EXPIRED);a.c.rememberWebSyncKey(true);
+  const r=await a.c.syncWebOrders(contractFetch([row('w1')]));
+  assert.equal(r.reason,'expired');assert.equal(store.has('p3dcalc_websync_remember_v1:u1'),false);
+});
+test('blocked roles never restore a remembered key',()=>{
+  const store=new Map();const a=setup({store});a.c.setWebSyncToken(RO);a.c.rememberWebSyncKey(true);
+  const b=setup({store,roleBlocked:true});assert.equal(b.c.restoreWebSyncKey(),false);
+});
+// V8.7 structured fields (meta) from the orders Worker.
+test('meta: price, type, due date and labelled fields arrive without retyping',async()=>{
+  const {c}=setup();seedRefs(c);c.setWebSyncToken(RO);
+  const rows=[
+    {...row('m1',{service:'تنسيق مناسبة',delivery:'2027-03-01'}),meta:{v:1,kind:'coordination',package:'coord-2',packageLabel:'الباقة الثانية',price:550,currency:'AED',eventDate:'2027-03-01',emirate:'العين',area:'الجيمي',venueAddress:'قاعة الورد'}},
+    {...row('m2',{service:'دعوة رقمية',delivery:''}),meta:{v:1,kind:'digital',package:'video-custom',packageLabel:'تصميم فيديو جديد',price:65,currency:'AED',eventDate:'2027-02-01'}},
+    {...row('m3',{service:'طباعة ثلاثية الأبعاد'}),meta:{v:1,kind:'print3d',quantity:24,emirate:'دبي',area:'البرشاء',address:'شارع 1',price:999,currency:'USD'}},
+  ];
+  assert.equal((await c.syncWebOrders(contractFetch(rows))).added,3);
+  const by=id=>c.pro.serviceDrafts.find(d=>d.webId===id);
+  assert.equal(by('m1').type,'event');assert.equal(by('m1').price,550);assert.equal(by('m1').due,'2027-03-01');
+  assert.ok(by('m1').fields.some(f=>f.label==='عنوان المناسبة'&&f.value==='قاعة الورد'));
+  assert.equal(by('m2').type,'invite');assert.equal(by('m2').price,65);assert.equal(by('m2').due,'2027-02-01');
+  assert.equal(by('m3').type,'print3d');assert.equal(by('m3').price,0,'a non-AED price is never taken');assert.equal(by('m3').meta.quantity,24);
+  for(const d of c.pro.serviceDrafts){assert.equal(d.status,'web-pending');assert.equal(d.paid,0)}
+});
+test('meta outside the whitelist is ignored; a row without meta keeps the old shape',async()=>{
+  const {c}=setup();seedRefs(c);c.setWebSyncToken(RO);
+  await c.syncWebOrders(contractFetch([{...row('x1'),meta:{kind:'evil',price:5}},{...row('x2'),meta:{kind:'digital',price:'65',currency:'AED',extra:'<b>'}}]));
+  const x1=c.pro.serviceDrafts.find(d=>d.webId==='x1'),x2=c.pro.serviceDrafts.find(d=>d.webId==='x2');
+  assert.equal('meta' in x1,false);assert.equal(x1.price,0);
+  assert.equal(x2.price,0,'a string price is ignored');assert.equal('extra' in x2.meta,false);
 });
