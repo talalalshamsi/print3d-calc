@@ -11,7 +11,7 @@ function setup({blocked=false,fail=false,role=false}={}){
  const field=k=>fields[k]??={classList:{s:new Set(),add(x){this.s.add(x)},remove(x){this.s.delete(x)},contains(x){return this.s.has(x)}},get value(){return values[k]??'detail'},set value(v){values[k]=v}};
  const err={hidden:true,textContent:'',classList:{add(){},remove(){},contains:()=>false}};
  const save={},body={querySelector(sel){if(sel==='[data-save]')return save;if(sel==='[data-form-err]')return err;const k=sel.match(/^\[data-(.+)\]$/)[1];return field(k)},querySelectorAll(sel){return sel==='.field-err'?Object.values(fields).filter(f=>f.classList.contains('field-err')):[]},addEventListener(_,fn){this.click=fn},removeEventListener(){}};
- const c=vm.createContext({pro:{cur:'u1',serviceDrafts:[]},storageBlocked:blocked,roleBlocksView:()=>role,clone:x=>JSON.parse(JSON.stringify(x)),uid:()=> 'id1',savePro(){if(fail)throw Error('storage')},sheet(t,h,m){body.html=h;m(body)},closeSheet(){},toast(){},esc:String,PRO:require('../pro.js'),curRole:()=>'owner',svcDocs:()=>[]});
+ const c=vm.createContext({pro:{cur:'u1',serviceDrafts:[]},storageBlocked:blocked,roleBlocksView:()=>role,clone:x=>JSON.parse(JSON.stringify(x)),uid:()=> 'id1',savePro(){if(fail)throw Error('storage')},sheet(t,h,m){body.html=h;m(body)},closeSheet(){},toast(){},esc:String,PRO:require('../pro.js'),curRole:()=>'owner',svcDocs:()=>[],num:v=>Number(v)||0});
  vm.runInContext(source.slice(start,end),c);
  return {c,values,save,body,err,fields};
 }

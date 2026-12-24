@@ -18,7 +18,7 @@ test('only the owner role may delete or cancel',()=>{
 });
 test('delete only without any financial document; otherwise cancel only',()=>{
   const r=fn('svcRemovable');
-  assert.match(r,/if\(svcDocs\(x\)\.length\)return [^;]*"cancel"/);
+  assert.match(r,/if\(svcDocs\(x\)\.length\|\|num\(x\.paid\)>0\.005\)return [^;]*"cancel"/);
   assert.match(r,/return "delete";/);
   const del=fn('openServiceDelete');
   assert.match(del,/svcRemovable\(record\)!=="delete"/);
@@ -35,4 +35,16 @@ test('cancel needs a reason and uses the existing cancelled stage',()=>{
 });
 test('cancelled orders are not counted in sales reports',()=>{
   assert.match(app,/filter\(r=>r\.status==="confirmed"&&r\.workflowStage!=="cancelled"\)/);
+});
+
+test('an order with money recorded but no receipt is cancel-only, never delete',()=>{
+  // Evaluate svcRemovable with stubbed helpers.
+  const vm=require('node:vm');
+  const run=(rec,docs=[])=>{const c=vm.createContext({PRO,pro:{cur:'u1'},svcDocs:()=>docs,num:v=>Number(v)||0});vm.runInContext(fn('svcRemovable'),c);return c.svcRemovable(rec)};
+  assert.equal(run({user:'u1',status:'quoted',paid:0}),'delete');
+  assert.equal(run({user:'u1',status:'web-pending'}),'delete');
+  assert.equal(run({user:'u1',status:'confirmed',workflowStage:'deposit',paid:175}),'cancel');
+  assert.equal(run({user:'u1',status:'confirmed',workflowStage:'confirmed',paid:0},[{kind:'inv',void:true}]),'cancel');
+  assert.equal(run({user:'u1',status:'confirmed',workflowStage:'complete',paid:550}),null);
+  assert.equal(run({user:'u2',status:'quoted',paid:0}),null);
 });

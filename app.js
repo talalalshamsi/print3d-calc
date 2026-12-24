@@ -863,14 +863,15 @@ function openServiceOrderSummary(id){
   });
 }
 /* V8.7.5b (Talal, 24 Dec 2026: «التعديل»): the owner can remove test orders.
-   An order with no invoice and no receipt (not even a voided one) can be
-   deleted for good; its website reference is kept as a tombstone so the
+   An order with no money recorded (paid 0) and no invoice or receipt (not
+   even a voided one) can be deleted for good; its website reference is kept as a tombstone so the
    sync never brings it back. An order with any financial document can only
    be cancelled (with a reason), so document numbering stays intact, and a
    cancelled order drops out of sales reports. */
 function svcRemovable(x){
   if(!x||x.user!==pro.cur)return null;
-  if(svcDocs(x).length)return PRO.serviceStage(x)&&!["complete","cancelled"].includes(PRO.serviceStage(x))?"cancel":null;
+  // Money or documents: never deleted, only cancelled (Talal, 24 Dec 2026: «ابدأ»).
+  if(svcDocs(x).length||num(x.paid)>0.005)return PRO.serviceStage(x)&&!["complete","cancelled"].includes(PRO.serviceStage(x))?"cancel":null;
   return "delete";
 }
 function svcRemoveActions(x){
@@ -900,7 +901,7 @@ function openServiceCancel(id){
   if(storageBlocked||!allowed("delete.order","إلغاء الطلب"))return;
   const owner=pro.cur,record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner);
   if(!record||svcRemovable(record)!=="cancel")return;
-  sheet("إلغاء الطلب",'<p><b>'+esc(record.name)+'</b></p><p class="note">هذا الطلب عليه فاتورة أو سند، فما ينحذف. يتلغى بس، ويبقى في السجل، وينشال من تقارير المبيعات. ألغِ الفاتورة أو السند من قائمة المستندات إذا لزم.</p><label>سبب الإلغاء<input data-svc-cancel-why maxlength="200" placeholder="مثلاً: طلب تجربة"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 warn" data-svc-cancel-yes>إلغاء الطلب</button><button type="button" class="btn2" data-svc-cancel-no>رجوع</button>',body=>{
+  sheet("إلغاء الطلب",'<p><b>'+esc(record.name)+'</b></p><p class="note">هذا الطلب فيه مبلغ مستلم أو عليه فاتورة أو سند، فما ينحذف. يتلغى بس، ويبقى في السجل، وينشال من تقارير المبيعات. ألغِ الفاتورة أو السند من قائمة المستندات إذا لزم.</p><label>سبب الإلغاء<input data-svc-cancel-why maxlength="200" placeholder="مثلاً: طلب تجربة"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 warn" data-svc-cancel-yes>إلغاء الطلب</button><button type="button" class="btn2" data-svc-cancel-no>رجوع</button>',body=>{
     body.querySelector("[data-svc-cancel-no]").onclick=()=>{closeSheet();openServiceDrafts()};
     body.querySelector("[data-svc-cancel-yes]").onclick=()=>{
       if(storageBlocked||pro.cur!==owner||!allowed("delete.order","إلغاء الطلب"))return;
