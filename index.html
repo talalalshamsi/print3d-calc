@@ -51,7 +51,7 @@
     <section class="card pro" id="inboxCard" hidden>
       <div class="ch"><h2>الوارد <i class="badge" id="inboxCount" hidden></i></h2><small class="note0" id="inboxSum"></small></div>
       <ul class="clist" id="inboxList"></ul>
-      <div class="btnrow"><button type="button" class="btn2" id="inboxSync">مزامنة الآن</button></div>
+      <div class="btnrow"><button type="button" class="btn2" id="inboxSync">مزامنة الآن</button><button type="button" class="btn2" id="inboxPush" hidden>تفعيل الإشعارات</button></div>
     </section>
     <section class="card pro" id="assistCard">
       <div class="ch"><h2>المساعد</h2><small class="note0">من بياناتك على الجهاز فقط</small></div>
@@ -377,6 +377,9 @@
         <div><label for="invPrefix">بداية رقم الفاتورة</label><div class="in"><input id="invPrefix" type="text" dir="ltr" maxlength="8" placeholder="INV" autocomplete="off"></div></div>
         <div><label for="shopAddr">سطر تحت اسم المحل</label><div class="in"><input id="shopAddr" type="text" maxlength="80" placeholder="وصف أو عنوان، مثلاً: دعوات رقمية وطباعة ثلاثية الأبعاد" autocomplete="off"></div></div>
         <div class="full"><label for="invNote">ملاحظة أسفل الفاتورة</label><div class="in"><input id="invNote" type="text" maxlength="120" placeholder="مثلاً: الطلبات المخصصة ما تنرد" autocomplete="off"></div></div>
+        <div class="full"><label for="license">رقم الرخصة التجارية</label><div class="in"><input id="license" type="text" dir="ltr" maxlength="40" placeholder="CN-xxxxxxx" autocomplete="off"></div><p class="note">يطلع تحت الختم في الفاتورة وسند القبض.</p></div>
+        <div class="full"><label>ختم المحل الرسمي</label><div class="logoRow"><div class="logoBox" id="stampBox"><span>بدون ختم</span></div><label class="btn2" for="stampFile">اختيار صورة الختم</label><input id="stampFile" type="file" accept="image/png,image/jpeg" hidden><button type="button" class="btn2 warn" id="stampDel" hidden>إزالة</button></div><p class="note">يطلع بدل الختم الإلكتروني في الفاتورة وسند القبض. ينحفظ في هذا الجهاز فقط.</p></div>
+        <div class="full"><label for="payInfo">بيانات التحويل البنكي</label><div class="in"><textarea id="payInfo" rows="3" maxlength="300" placeholder="اسم البنك، اسم صاحب الحساب، رقم الآيبان" autocomplete="off"></textarea></div><p class="note">تطلع في رسالة طلب الدفع اللي ترسلها للزبون من بطاقة الطلب.</p></div>
       </div>
     </section>
 
