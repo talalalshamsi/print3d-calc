@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.7.1","version shows v8.7.1");
+ok($("ver").textContent==="v8.7.4","version shows v8.7.4");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -135,15 +135,17 @@ await new Promise(r=>setTimeout(r,2700));
 ok(!errEl().hidden,"validation error still visible after the old toast window");
 setF("price","200");
 ok(errEl().hidden,"correcting the price clears the error");
+setF("paid","100"); // V8.7.4: the deposit is half the total
 clickSave();
 ok(sDrafts()===sBefore+1,"corrected service draft saved");
 const savedSvc=pro().serviceDrafts.at(-1);
-ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===50,"saved draft carries the corrected values");
+ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===100,"saved draft carries the corrected values");
 // v8.6.3: all gates default on; an exemption is explicit, individual, and audited.
 ok(!!d.querySelector("#sheetBody [data-confirm-now]"),"post-save sheet offers confirm now");
 d.querySelector("#sheetBody [data-confirm-now]").click();
 const gateBoxes=()=>[...d.querySelectorAll("#sheetBody [data-svc-gate]")];
 ok(gateBoxes().length===3&&gateBoxes().every(b=>b.checked),"confirmed summary shows three mandatory gates");
+ok(/العربون المطلوب \(50%\): 100\.00/.test(d.querySelector("#sheetBody").textContent)&&/المستلم: 100\.00/.test(d.querySelector("#sheetBody").textContent),"summary shows the 50% deposit required and the amount received");
 const svcNow=()=>pro().serviceDrafts.find(x=>x.id===savedSvc.id);
 ok(!svcNow().workflowGates,"old/default gate state has no storage rewrite");
 d.querySelector('#sheetBody [data-svc-next="design"]').click();
@@ -159,6 +161,37 @@ const fullPayBox=d.querySelector('#sheetBody [data-svc-gate="fullPay"]');fullPay
 ok(svcNow().workflowGates.fullPay===false&&svcNow().workflowGates.deposit===true&&svcNow().workflowStage==="production","second owner exemption preserves other setting and stage");
 const reenable=d.querySelector('#sheetBody [data-svc-gate="fullPay"]');reenable.checked=true;reenable.dispatchEvent(new w.Event("change",{bubbles:true}));
 ok(svcNow().workflowGates.fullPay===true&&/تشغيل شرط/.test(svcNow().workflowHistory.at(-1).reason),"re-enabling gate saves and records action");
+// V8.7.2: styling تأمين — 200 by default, kept apart from price/paid, refunded only after the items return.
+{
+  const depBtn=a=>d.querySelector('#sheetBody [data-dep="'+a+'"]');
+  ok(!!depBtn("collect")&&!d.querySelector("#sheetBody [data-dep-amt]")&&/المبلغ ثابت: 200/.test(d.querySelector("#sheetBody").textContent),"styling summary shows the تأمين fixed at 200, no amount field");
+  ok(!!depBtn("waive"),"the owner sees the تأمين waiver button");
+  const paidBefore=svcNow().paid,priceBefore=svcNow().price;
+  depBtn("collect").click();
+  ok(svcNow().securityDeposit.amount===200&&svcNow().paid===paidBefore&&svcNow().price===priceBefore,"تأمين recorded apart from paid and price");
+  ok(!depBtn("refund")&&!!depBtn("itemsReturned"),"refund waits for the items to come back");
+  depBtn("itemsReturned").click();
+  d.querySelector("#sheetBody [data-dep-refund]").value="150";depBtn("partial").click();
+  ok(svcNow().securityDeposit.refundedAt===undefined&&/سبب/.test($("toast").textContent),"a partial refund without a reason is refused");
+  depBtn("refund").click();
+  ok(svcNow().securityDeposit.refundAmount===200&&/استرداد كامل/.test(svcNow().workflowHistory.at(-1).reason)&&/تم استرداد/.test(d.querySelector("#sheetBody").textContent),"full refund recorded in the order history");
+}
+// V8.7.3: ready WhatsApp payment request — needs the owner's transfer details, opens WhatsApp only on his press.
+{
+  ok(!d.querySelector("#sheetBody [data-pay-kind]")&&/اكتب بيانات التحويل في الإعدادات/.test(d.querySelector("#sheetBody").textContent),"no transfer details: the card asks for them instead of inventing any");
+  $("payInfo").value="بنك تجريبي\nIBAN AE00 TEST";$("payInfo").dispatchEvent(new w.Event("input"));
+  d.querySelector("#sheetBody [data-back-services]").click();
+  d.querySelector('#sheetBody [data-summary-service="'+savedSvc.id+'"]').click();
+  const kind=d.querySelector("#sheetBody [data-pay-kind]"),amt=d.querySelector("#sheetBody [data-pay-amt]");
+  ok(kind&&kind.value==="rest"&&amt.value===String(+(svcNow().price-svcNow().paid).toFixed(2)),"payment request defaults to the remaining amount");
+  const opened=[];const wOpen=w.open;w.open=u=>{opened.push(u);return {}};
+  d.querySelector("#sheetBody [data-pay-preview]").click();
+  const text=d.querySelector("#sheetBody [data-pay-text]").value;
+  ok(/جاهز للتسليم/.test(text)&&/المتبقي .* على نفس بيانات التحويل:/.test(text)&&/والتأمين 200 درهم يرجع لك بعد إعادة الأغراض\.$/.test(text)&&text.includes("بنك تجريبي\nIBAN AE00 TEST")&&opened.length===0,"preview shows the message with the transfer details and sends nothing");
+  d.querySelector("#sheetBody [data-pay-send]").click();
+  ok(opened.length===1&&opened[0].startsWith("https://wa.me/")&&decodeURIComponent(opened[0].split("?text=")[1])===text,"WhatsApp opens with exactly the reviewed text");
+  w.open=wOpen;
+}
 d.querySelector("#sheetBody [data-back-services]").click();
 // print-job form: the same persistent treatment for its save guard
 nav("orders");
