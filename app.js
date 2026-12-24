@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.7.5";
+const APP_VERSION="8.7.6";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -862,16 +862,69 @@ function openServiceOrderSummary(id){
     if(br)br.onclick=()=>{if(!allowed("pay","إصدار سند قبض"))return;if(br.disabled)return;const amt=num(body.querySelector("[data-svc-amt]").value);if(!(amt>0)){toast("اكتب المبلغ");return}if(amt>num(record.price)-svcRcpSum(record)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}br.disabled=true;let d;try{d=issueSvcRcp(record,amt,body.querySelector("[data-svc-pm]").value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظ "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
   });
 }
+/* V8.7.5b (Talal, 24 Dec 2026: «التعديل»): the owner can remove test orders.
+   An order with no invoice and no receipt (not even a voided one) can be
+   deleted for good; its website reference is kept as a tombstone so the
+   sync never brings it back. An order with any financial document can only
+   be cancelled (with a reason), so document numbering stays intact, and a
+   cancelled order drops out of sales reports. */
+function svcRemovable(x){
+  if(!x||x.user!==pro.cur)return null;
+  if(svcDocs(x).length)return PRO.serviceStage(x)&&!["complete","cancelled"].includes(PRO.serviceStage(x))?"cancel":null;
+  return "delete";
+}
+function svcRemoveActions(x){
+  if(!PRO.canDo(curRole(),"delete.order"))return "";
+  const how=svcRemovable(x),id=esc(x.id);
+  return how==="delete"?'<button type="button" class="btn2 warn" data-svc-del="'+id+'">حذف طلب تجربة</button>':how==="cancel"?'<button type="button" class="btn2 warn" data-svc-cancel="'+id+'">إلغاء الطلب</button>':"";
+}
+function openServiceDelete(id){
+  if(storageBlocked||!allowed("delete.order","حذف الطلب"))return;
+  const owner=pro.cur,record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner);
+  if(!record||svcRemovable(record)!=="delete")return;
+  sheet("حذف طلب تجربة",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p class="note bad">الحذف نهائي وما ينرد. الطلب ينشال من التطبيق ومن التقارير، وما يرجع مع المزامنة. ما يتأثر شي في الخادم.</p><button type="button" class="btn2 warn" data-svc-del-yes>حذف نهائي</button><button type="button" class="btn2" data-svc-del-no>رجوع</button>',body=>{
+    body.querySelector("[data-svc-del-no]").onclick=()=>{closeSheet();openServiceDrafts()};
+    body.querySelector("[data-svc-del-yes]").onclick=()=>{
+      if(storageBlocked||pro.cur!==owner||!allowed("delete.order","حذف الطلب"))return;
+      const i=(pro.serviceDrafts||[]).findIndex(x=>x.id===id&&x.user===owner);
+      if(i<0||svcRemovable(pro.serviceDrafts[i])!=="delete")return;
+      const gone=pro.serviceDrafts[i],before=clone(pro);
+      try{pro.serviceDrafts.splice(i,1);savePro()}catch(e){pro=before;toast("تعذر الحذف — ما تغيّر شي");return}
+      if(gone.webId)addWebSyncRefs([gone.webId]);
+      try{audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:(gone.name||"طلب")+": حذف طلب تجربة"});writeLS(K.audit,audit)}catch(e){}
+      closeSheet();if(typeof refreshAll==="function")refreshAll();openServiceDrafts();toast("انحذف الطلب");
+    };
+  });
+}
+function openServiceCancel(id){
+  if(storageBlocked||!allowed("delete.order","إلغاء الطلب"))return;
+  const owner=pro.cur,record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner);
+  if(!record||svcRemovable(record)!=="cancel")return;
+  sheet("إلغاء الطلب",'<p><b>'+esc(record.name)+'</b></p><p class="note">هذا الطلب عليه فاتورة أو سند، فما ينحذف. يتلغى بس، ويبقى في السجل، وينشال من تقارير المبيعات. ألغِ الفاتورة أو السند من قائمة المستندات إذا لزم.</p><label>سبب الإلغاء<input data-svc-cancel-why maxlength="200" placeholder="مثلاً: طلب تجربة"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 warn" data-svc-cancel-yes>إلغاء الطلب</button><button type="button" class="btn2" data-svc-cancel-no>رجوع</button>',body=>{
+    body.querySelector("[data-svc-cancel-no]").onclick=()=>{closeSheet();openServiceDrafts()};
+    body.querySelector("[data-svc-cancel-yes]").onclick=()=>{
+      if(storageBlocked||pro.cur!==owner||!allowed("delete.order","إلغاء الطلب"))return;
+      const current=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner);
+      if(!current||svcRemovable(current)!=="cancel")return;
+      const why=body.querySelector("[data-svc-cancel-why]").value.trim(),before=clone(pro);
+      try{Object.assign(current,PRO.serviceTransition(current,"cancelled",{reason:why}));savePro()}catch(e){pro=before;showFormErr(body,{msg:e.message||"تعذر الإلغاء",fields:[body.querySelector("[data-svc-cancel-why]")]});return}
+      try{audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:(current.name||"طلب")+": إلغاء الطلب · "+why});writeLS(K.audit,audit)}catch(e){}
+      closeSheet();if(typeof refreshAll==="function")refreshAll();openServiceDrafts();toast("انلغى الطلب");
+    };
+  });
+}
 function openServiceDrafts(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const linkedWeb=new Set((typeof jobs!=="undefined"&&Array.isArray(jobs)?jobs:[]).map(j=>j&&j.webId).filter(Boolean));
   const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur&&!(x.status==="web-pending"&&linkedWeb.has(x.webId)));
   const webActions=x=>{const s=PRO.serviceStage(x),id=esc(x.id);if(s==="new")return '<button type="button" class="btn2 pri2" data-pre-stage="review" data-id="'+id+'">بدء المراجعة</button>';if(s==="information")return '<button type="button" class="btn2 pri2" data-pre-stage="review" data-id="'+id+'">استئناف المراجعة</button>';return '<button type="button" class="btn2" data-pre-stage="information" data-id="'+id+'">بانتظار معلومات</button><button type="button" class="btn2 pri2" data-quote-service="'+id+'">إعداد عرض السعر</button>'};
-  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?(PRO.SERVICE_STAGES[PRO.serviceStage(x)]||"طلب موقع — يحتاج تسعير"):x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?webActions(x):'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
+  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?(PRO.SERVICE_STAGES[PRO.serviceStage(x)]||"طلب موقع — يحتاج تسعير"):x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?webActions(x):'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+svcRemoveActions(x)+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
     body.addEventListener("click",e=>{
       const summary=e.target.closest("[data-summary-service]");if(summary){openServiceOrderSummary(summary.dataset.summaryService);return}
       const pre=e.target.closest("[data-pre-stage]");if(pre){const record=pro.serviceDrafts.find(x=>x.id===pre.dataset.id&&x.user===pro.cur&&x.status==="web-pending");if(!record)return;const before=clone(pro);try{Object.assign(record,PRO.serviceTransition(record,pre.dataset.preStage));savePro();openServiceDrafts()}catch(err){pro=before;toast(err.message)}return}
       const quote=e.target.closest("[data-quote-service]");if(quote){openWebQuote(quote.dataset.quoteService);return}
+      const del=e.target.closest("[data-svc-del]");if(del){openServiceDelete(del.dataset.svcDel);return}
+      const cancel=e.target.closest("[data-svc-cancel]");if(cancel){openServiceCancel(cancel.dataset.svcCancel);return}
       const button=e.target.closest("[data-confirm-service]");if(!button||storageBlocked||roleBlocksView("calc"))return;
       const record=pro.serviceDrafts.find(x=>x.id===button.dataset.confirmService&&x.user===pro.cur);
       if(!confirmServiceRecord(record))return;
@@ -3534,7 +3587,7 @@ let repKind="month";
 // costKnown carries whether the direct cost was ever recorded, so the report
 // can label profits as estimates instead of counting an unknown cost as zero.
 const svcRepRows=()=>{const ymd=ms=>{const d=new Date(ms||0);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
-  return (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(r=>r.status==="confirmed").map(r=>({date:ymd(r.confirmedAt||r.created),total:num(r.price),cost:(r.cost==null?0:num(r.cost))+num(r.stockCost),costKnown:r.cost!=null,paid:num(r.paid),cur:S.cur,name:r.name,type:r.type}))};
+  return (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(r=>r.status==="confirmed"&&r.workflowStage!=="cancelled").map(r=>({date:ymd(r.confirmedAt||r.created),total:num(r.price),cost:(r.cost==null?0:num(r.cost))+num(r.stockCost),costKnown:r.cost!=null,paid:num(r.paid),cur:S.cur,name:r.name,type:r.type}))};
 function repData(kind){const r=PRO.periodRange(kind,Date.now()),sv=svcRepRows();return {r,sv,cur:PRO.reportAll(jobs,sv,exps,r.from,r.to,S.cur),prev:PRO.reportAll(jobs,sv,exps,r.prevFrom,r.prevTo,S.cur)}}
 function renderRep(){
   const {cur:R,prev:P}=repData(repKind);

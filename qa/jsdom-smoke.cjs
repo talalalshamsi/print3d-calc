@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.7.5","version shows v8.7.5");
+ok($("ver").textContent==="v8.7.6","version shows v8.7.6");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -266,6 +266,27 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
   d.querySelector('#sheetBody [data-save-quote]').click();await new Promise(r=>setTimeout(r,30));
   { const q=(pro().serviceDrafts||[]).find(x=>x.webId==="aaaaaaaa-1111-4111-8111-111111111111"||x.id==="aaaaaaaa-1111-4111-8111-111111111111");
     ok(!!q&&q.status==="quoted"&&Number(q.price)===550&&Number(q.paid||0)===0,"saved quote: price 550, received amount stays 0 until the customer pays"); }
+  // V8.7.6: the owner deletes a test order that has no invoice or receipt; the sync never brings it back.
+  {
+    const AREF="aaaaaaaa-1111-4111-8111-111111111111";
+    const qRec=()=>(pro().serviceDrafts||[]).find(x=>x.webId===AREF||x.id===AREF);
+    const delBtn=d.querySelector('#sheetBody [data-svc-del="'+qRec().id+'"]');
+    ok(!!delBtn&&/حذف طلب تجربة/.test(delBtn.textContent),"a test order with no invoice or receipt offers «حذف طلب تجربة» to the owner");
+    delBtn.click();
+    ok($("sheetTitle").textContent==="حذف طلب تجربة"&&/نهائي وما ينرد/.test($("sheetBody").textContent),"delete asks first and says it is permanent");
+    d.querySelector('#sheetBody [data-svc-del-no]').click();
+    ok(!!qRec()&&$("sheetTitle").textContent==="مسودات وطلبات الخدمات","«رجوع» keeps the order");
+    d.querySelector('#sheetBody [data-svc-del="'+qRec().id+'"]').click();
+    d.querySelector('#sheetBody [data-svc-del-yes]').click();await new Promise(r=>setTimeout(r,30));
+    ok(!qRec(),"«حذف نهائي» removes the order");
+    const cfgRaw=w.localStorage.getItem("p3dcalc_websync_v1:"+encodeURIComponent(pro().cur))||"";
+    ok(cfgRaw.includes(AREF),"the deleted order's reference is kept so the sync skips it");
+    if(!$("sheet").hidden)$("sheetX").click();
+    $("startNew").click();d.querySelector('#sheetBody [data-web-sync]').click();
+    d.querySelector('#sheetBody [data-sync-token]').value=RO_SMOKE;
+    d.querySelector('#sheetBody [data-sync-now]').click();await new Promise(r=>setTimeout(r,60));
+    ok(!qRec(),"a new sync does not bring the deleted order back");
+  }
   if(!$("sheet").hidden)$("sheetX").click();
   w.localStorage.removeItem("p3dcalc_websync_remember_v1:"+encodeURIComponent(pro().cur));
 }
@@ -289,6 +310,24 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
   ok($("inboxPush").textContent==="إيقاف الإشعارات","button switches to turn off");
   $("inboxPush").click();await new Promise(r=>setTimeout(r,80));
   ok(calls.some(c=>c.url.endsWith("/admin/push-subscribe")&&c.body&&c.body.remove===true)&&$("inboxPush").textContent==="تفعيل الإشعارات","turning off removes the device");
+}
+// V8.7.6: an order with an invoice cannot be deleted, only cancelled with a reason.
+{
+  nav("home");await new Promise(r=>setTimeout(r,50));
+  $("startNew").click();d.querySelector('#sheetBody [data-service-drafts]').click();
+  d.querySelector('#sheetBody [data-summary-service="'+savedSvc.id+'"]').click();
+  const invBtn=d.querySelector('#sheetBody [data-svc-inv]');if(invBtn)invBtn.click();
+  await new Promise(r=>setTimeout(r,30));
+  if(!$("sheet").hidden)$("sheetX").click();
+  $("startNew").click();d.querySelector('#sheetBody [data-service-drafts]').click();
+  ok(!d.querySelector('#sheetBody [data-svc-del="'+savedSvc.id+'"]')&&!!d.querySelector('#sheetBody [data-svc-cancel="'+savedSvc.id+'"]'),"an order with an invoice offers cancel only, never delete");
+  d.querySelector('#sheetBody [data-svc-cancel="'+savedSvc.id+'"]').click();
+  d.querySelector('#sheetBody [data-svc-cancel-yes]').click();
+  ok(svcNow().workflowStage!=="cancelled"&&!d.querySelector('#sheetBody [data-form-err]').hidden,"cancel without a reason is refused");
+  d.querySelector('#sheetBody [data-svc-cancel-why]').value="طلب تجربة";
+  d.querySelector('#sheetBody [data-svc-cancel-yes]').click();
+  ok(svcNow().workflowStage==="cancelled"&&svcNow().cancelReason==="طلب تجربة"&&!!svcNow(),"cancel with a reason keeps the order, marked cancelled");
+  if(!$("sheet").hidden)$("sheetX").click();
 }
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
