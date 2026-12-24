@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.7.3","version shows v8.7.3");
+ok($("ver").textContent==="v8.7.4","version shows v8.7.4");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -135,15 +135,17 @@ await new Promise(r=>setTimeout(r,2700));
 ok(!errEl().hidden,"validation error still visible after the old toast window");
 setF("price","200");
 ok(errEl().hidden,"correcting the price clears the error");
+setF("paid","100"); // V8.7.4: the deposit is half the total
 clickSave();
 ok(sDrafts()===sBefore+1,"corrected service draft saved");
 const savedSvc=pro().serviceDrafts.at(-1);
-ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===50,"saved draft carries the corrected values");
+ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===100,"saved draft carries the corrected values");
 // v8.6.3: all gates default on; an exemption is explicit, individual, and audited.
 ok(!!d.querySelector("#sheetBody [data-confirm-now]"),"post-save sheet offers confirm now");
 d.querySelector("#sheetBody [data-confirm-now]").click();
 const gateBoxes=()=>[...d.querySelectorAll("#sheetBody [data-svc-gate]")];
 ok(gateBoxes().length===3&&gateBoxes().every(b=>b.checked),"confirmed summary shows three mandatory gates");
+ok(/العربون المطلوب \(50%\): 100\.00/.test(d.querySelector("#sheetBody").textContent)&&/المستلم: 100\.00/.test(d.querySelector("#sheetBody").textContent),"summary shows the 50% deposit required and the amount received");
 const svcNow=()=>pro().serviceDrafts.find(x=>x.id===savedSvc.id);
 ok(!svcNow().workflowGates,"old/default gate state has no storage rewrite");
 d.querySelector('#sheetBody [data-svc-next="design"]').click();
@@ -162,7 +164,8 @@ ok(svcNow().workflowGates.fullPay===true&&/تشغيل شرط/.test(svcNow().work
 // V8.7.2: styling تأمين — 200 by default, kept apart from price/paid, refunded only after the items return.
 {
   const depBtn=a=>d.querySelector('#sheetBody [data-dep="'+a+'"]');
-  ok(!!depBtn("collect")&&d.querySelector("#sheetBody [data-dep-amt]").value==="200","styling summary offers the تأمين with 200 prefilled");
+  ok(!!depBtn("collect")&&!d.querySelector("#sheetBody [data-dep-amt]")&&/المبلغ ثابت: 200/.test(d.querySelector("#sheetBody").textContent),"styling summary shows the تأمين fixed at 200, no amount field");
+  ok(!!depBtn("waive"),"the owner sees the تأمين waiver button");
   const paidBefore=svcNow().paid,priceBefore=svcNow().price;
   depBtn("collect").click();
   ok(svcNow().securityDeposit.amount===200&&svcNow().paid===paidBefore&&svcNow().price===priceBefore,"تأمين recorded apart from paid and price");

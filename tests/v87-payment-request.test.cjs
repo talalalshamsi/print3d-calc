@@ -31,8 +31,17 @@ test("missing name, reference, service or total still reads cleanly",()=>{
 });
 test("transfer details are a setting kept across a reset, not shipped with a value",()=>{
   const app=fs.readFileSync(path.join(__dirname,"..","app.js"),"utf8");
-  assert.match(app,/payInfo:""\}/);
-  assert.match(app,/"payInfo"\];/);
-  assert.match(app,/payInfo:S\.payInfo,lastBackup/);
+  assert.match(app,/payInfo:"",license:"",stamp:""\}/);
+  assert.match(app,/"payInfo","license"\];/);
+  assert.match(app,/payInfo:S\.payInfo,license:S\.license,stamp:S\.stamp,lastBackup/);
   assert.match(app,/openUrl\("https:\/\/wa\.me\/"\+n\+"\?text="\+encodeURIComponent\(payText\.value\)\)/,"only opens WhatsApp with the reviewed text");
+});
+test("license and stamp: empty by default, the owner's uploaded image is drawn as-is (scaled), license under it",()=>{
+  const app=fs.readFileSync(path.join(__dirname,"..","app.js"),"utf8"),html=fs.readFileSync(path.join(__dirname,"..","index.html"),"utf8");
+  assert.ok(!/CN-6516718/.test(app+html),"no license number shipped in the code");
+  assert.ok(!fs.readdirSync(path.join(__dirname,"..")).some(f=>/stamp/i.test(f)),"no stamp image shipped with the app");
+  assert.match(app,/x\.drawImage\(st,sx-w\/2,cy-h\/2,w,h\)/);
+  assert.match(app,/"رقم الرخصة: "\+lic/);
+  assert.match(html,/id="stampFile" type="file" accept="image\/png,image\/jpeg"/);
+  assert.match(html,/id="license" type="text"/);
 });
