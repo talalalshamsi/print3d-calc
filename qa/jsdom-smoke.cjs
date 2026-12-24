@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.7.4","version shows v8.7.4");
+ok($("ver").textContent==="v8.7.5","version shows v8.7.5");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -244,6 +244,10 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
   ok(w.localStorage.getItem("p3dcalc_websync_remember_v1:"+encodeURIComponent(pro().cur))===RO_SMOKE,"remembered key stored only under its own key when ticked");
   w.location.hash="order/aaaaaaaa-1111-4111-8111-111111111111";await new Promise(r=>setTimeout(r,80)); // native hashchange only, as in a browser
   ok($("sheetTitle").textContent==="تسعير طلب الموقع"&&d.querySelector('#sheetBody [data-price]').value==="550"&&/aaaaaaaa-1111/.test($("sheetBody").textContent),"#order/<ref> opens that order's card with the price filled in");
+  // V8.7.5: the pricing sheet shows the required deposit only; no received-amount field.
+  ok(!d.querySelector('#sheetBody [data-paid]')&&/العربون المطلوب \(50%\): 275\.00/.test(d.querySelector('#sheetBody [data-dep-req]').textContent),"pricing sheet shows the 50% deposit due (275.00) and has no received-amount field");
+  { const pr=d.querySelector('#sheetBody [data-price]');pr.value="600";pr.dispatchEvent(new w.Event("input",{bubbles:true})); }
+  ok(/300\.00/.test(d.querySelector('#sheetBody [data-dep-req]').textContent),"the deposit due follows the price as it is typed (600 -> 300.00)");
   if(!$("sheet").hidden)$("sheetX").click();
   const printRow=[...d.querySelectorAll('#inboxList [data-inbox]')].find(b=>/زبون طباعة/.test(b.textContent));
   printRow.click();
@@ -256,6 +260,13 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
   ok(!!linked,"the saved print order carries the website reference");
   nav("home");await new Promise(r=>setTimeout(r,50));
   ok($("inboxCount").textContent==="1"&&!/زبون طباعة/.test($("inboxList").textContent),"the converted 3D request leaves the inbox");
+  // V8.7.5: saving the quote records no received amount; the order waits at the deposit stage.
+  w.location.hash="order/aaaaaaaa-1111-4111-8111-111111111111";await new Promise(r=>setTimeout(r,80));
+  { const c=d.querySelector('#sheetBody [data-cost]');c.value="200";c.dispatchEvent(new w.Event("input",{bubbles:true})); }
+  d.querySelector('#sheetBody [data-save-quote]').click();await new Promise(r=>setTimeout(r,30));
+  { const q=(pro().serviceDrafts||[]).find(x=>x.webId==="aaaaaaaa-1111-4111-8111-111111111111"||x.id==="aaaaaaaa-1111-4111-8111-111111111111");
+    ok(!!q&&q.status==="quoted"&&Number(q.price)===550&&Number(q.paid||0)===0,"saved quote: price 550, received amount stays 0 until the customer pays"); }
+  if(!$("sheet").hidden)$("sheetX").click();
   w.localStorage.removeItem("p3dcalc_websync_remember_v1:"+encodeURIComponent(pro().cur));
 }
 // V8.7.1: turning on new-order notifications registers this device with the read-only key (stubs only).

@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.7.4";
+const APP_VERSION="8.7.5";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -698,36 +698,42 @@ function openServiceDraftSaved(record,label){
     body.querySelector("[data-keep-draft]").onclick=()=>{closeSheet();toast("تم حفظ مسودة الخدمة")};
   });
 }
+// V8.7.5: the pricing sheet only shows the deposit the customer owes (50%,
+// computed, read-only). The amount actually received is recorded from the
+// order card when the customer pays, never while pricing.
+function webQuoteDepositText(price){
+  const p=Number(price);
+  const req=Number.isFinite(p)&&p>0?PRO.depositRequired({price:p}):0;
+  return 'العربون المطلوب ('+PRO.DEPOSIT_PCT+'%): <b class="num">'+esc(money(req))+'</b> · المستلم يُسجَّل من بطاقة الطلب يوم يدفع العميل.';
+}
 function openWebQuote(id){
   if(storageBlocked||roleBlocksView("calc"))return;
   const owner=pro.cur, record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
   if(!record)return;
-  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p><p class="note">مرجع الطلب: '+esc(record.webId||record.id)+'</p>'+(record.type==="print3d"?'<p class="note">طلب طباعة ثلاثية: تسعيره بالوزن والوقت في الحاسبة، ويتحول لطلب طباعة بنفس المرجع.</p><button type="button" class="btn2 pri2" data-web-print>تسعير في الحاسبة</button>':"")+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required value="'+(num(record.price)>0?esc(String(record.price)):"")+'"></label><label>العربون<input data-paid type="number" min="0" step="0.01" value="0"></label><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
+  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p><p class="note">مرجع الطلب: '+esc(record.webId||record.id)+'</p>'+(record.type==="print3d"?'<p class="note">طلب طباعة ثلاثية: تسعيره بالوزن والوقت في الحاسبة، ويتحول لطلب طباعة بنفس المرجع.</p><button type="button" class="btn2 pri2" data-web-print>تسعير في الحاسبة</button>':"")+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required value="'+(num(record.price)>0?esc(String(record.price)):"")+'"></label><p class="note" data-dep-req>'+webQuoteDepositText(record.price)+'</p><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
     const v=k=>body.querySelector("[data-"+k+"]").value.trim();
     const el=k=>body.querySelector("[data-"+k+"]");
     const toPrint=body.querySelector("[data-web-print]");if(toPrint)toPrint.onclick=()=>openPrintFromWeb(id);
     // Same rejection set as before, but each case names itself and its field(s).
     const problem=()=>{
-      const price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
+      const price=Number(v("price")),cost=Number(v("cost"));
       if(!v("price"))return{msg:"السعر مطلوب — اكتب السعر الإجمالي قبل الحفظ",fields:[el("price")]};
       if(!v("cost"))return{msg:"التكلفة مطلوبة — اكتب التكلفة المباشرة قبل الحفظ",fields:[el("cost")]};
       if(!Number.isFinite(price)||price<0)return{msg:"السعر غير صالح — اكتب سعرًا صحيحًا (صفر أو أكثر)",fields:[el("price")]};
-      if(!Number.isFinite(paid)||paid<0)return{msg:"العربون غير صالح — اكتب مبلغًا صحيحًا (صفر أو أكثر)",fields:[el("paid")]};
       if(!Number.isFinite(cost)||cost<0)return{msg:"التكلفة غير صالحة — اكتب تكلفة صحيحة (صفر أو أكثر)",fields:[el("cost")]};
-      if(paid>price)return{msg:"العربون أكبر من السعر — خفّض العربون أو ارفع السعر",fields:[el("paid"),el("price")]};
       return null;
     };
-    const onInput=()=>{if(!body.querySelector("[data-save-quote]"))return;const e=body.querySelector("[data-form-err]");if(e&&!e.hidden){const p=problem();if(p)showFormErr(body,p);else clearFormErr(body)}};
+    const onInput=()=>{if(!body.querySelector("[data-save-quote]"))return;const dr=body.querySelector("[data-dep-req]");if(dr)dr.innerHTML=webQuoteDepositText(v("price"));const e=body.querySelector("[data-form-err]");if(e&&!e.hidden){const p=problem();if(p)showFormErr(body,p);else clearFormErr(body)}};
     body.addEventListener("input",onInput);
     body.querySelector("[data-save-quote]").onclick=()=>{
       if(storageBlocked||roleBlocksView("calc")||pro.cur!==owner)return;
       const current=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
       if(!current)return;
-      const price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
+      const price=Number(v("price")),cost=Number(v("cost"));
       const p=problem();
-      if(p){showFormErr(body,p);toast("راجع السعر والعربون والتكلفة");return}
+      if(p){showFormErr(body,p);toast("راجع السعر والتكلفة");return}
       const before=clone(pro);
-      try{const now=Date.now(),from=current.workflowStage||"new";Object.assign(current,{price,paid,cost,due:v("due"),status:"quoted",quotedAt:now,workflowStage:"quote",workflowHistory:[...(Array.isArray(current.workflowHistory)?current.workflowHistory:[]),{from,to:"quote",at:now,reason:"حفظ عرض السعر"}]});savePro()}catch(e){pro=before;return}
+      try{const now=Date.now(),from=current.workflowStage||"new";Object.assign(current,{price,paid:Math.max(0,num(current.paid)),cost,due:v("due"),status:"quoted",quotedAt:now,workflowStage:"quote",workflowHistory:[...(Array.isArray(current.workflowHistory)?current.workflowHistory:[]),{from,to:"quote",at:now,reason:"حفظ عرض السعر"}]});savePro()}catch(e){pro=before;return}
       closeSheet();openServiceDrafts();
     };
     return ()=>body.removeEventListener("input",onInput);
@@ -792,7 +798,7 @@ function openServiceOrderSummary(id){
   const gateNote=stage==="deposit"&&gates.deposit?'<p class="note bad">سجّل العربون ('+PRO.DEPOSIT_PCT+'%'+(depLeft>0.005?'، الباقي منه '+esc(money(depLeft)):'')+') لينتقل الطلب تلقائيًا إلى «معتمد».</p>':stage==="confirmed"&&gates.deposit&&!PRO.depositMet(record)?'<p class="note bad">سجّل العربون ('+PRO.DEPOSIT_PCT+'%'+(depLeft>0.005?'، الباقي منه '+esc(money(depLeft)):'')+') قبل بدء التصميم.</p>':stage==="design"&&gates.preview&&!record.previewApprovedAt?'<p class="note bad">اعتماد المعاينة مطلوب قبل التنفيذ.</p>':stage==="ready"&&gates.fullPay&&num(record.paid)+0.005<num(record.price)?'<p class="note bad">حصّل الرصيد كاملًا قبل التسليم.</p>':"";
   // The owner alone may explicitly waive an otherwise mandatory gate for this order.
   const canEditGates=PRO.canDo(curRole(),"edit.service.gates");
-  const gatesHtml=['complete','cancelled'].includes(stage)?"":'<h3>شروط هذا الطلب</h3><p class="note">كل الشروط إلزامية افتراضيًا. المالك فقط يقدر يستثني شرطًا لهذا الطلب، ويُسجّل التغيير. اعتماد العميل يبقى مطلوبًا.</p>'+Object.entries(PRO.SERVICE_GATES).map(([k,label])=>'<label class="ck sm"><input type="checkbox" data-svc-gate="'+k+'"'+(gates[k]?' checked':'')+(canEditGates?'':' disabled')+'><span>'+esc(label)+'</span></label>').join("");
+  const gatesHtml=['complete','cancelled'].includes(stage)?"":'<h3>شروط هذا الطلب</h3><p class="note">كل الشروط إلزامية افتراضيًا. المالك فقط يقدر يستثني شرطًا لهذا الطلب، ويُسجّل التغيير. اعتماد العميل يبقى مطلوبًا.</p>'+Object.entries(PRO.SERVICE_GATES).map(([k,label])=>'<label class="ck sm gate"><input type="checkbox" data-svc-gate="'+k+'"'+(gates[k]?' checked':'')+(canEditGates?'':' disabled')+'><span>'+esc(label)+'</span></label>').join("");
   const flowButtons=stage==="deposit"&&!gates.deposit?'<button type="button" class="btn2 pri2" data-svc-next="confirmed">اعتماد الطلب</button>':stage==="confirmed"?'<button type="button" class="btn2 pri2" data-svc-next="design">بدء التصميم</button>':stage==="design"?'<button type="button" class="btn2" data-svc-preview>تسجيل معاينة</button><button type="button" class="btn2" data-svc-preview-ok>اعتماد المعاينة</button><button type="button" class="btn2 pri2" data-svc-next="production">بدء التنفيذ</button>':stage==="production"?'<button type="button" class="btn2 pri2" data-fulfill>إكمال التنفيذ وصرف المخزون</button>':stage==="quality"?'<button type="button" class="btn2 pri2" data-svc-next="ready">اجتاز فحص الجودة</button>':stage==="ready"?'<button type="button" class="btn2 pri2" data-svc-next="delivered">تأكيد التسليم</button>':stage==="delivered"?'<button type="button" class="btn2 pri2" data-svc-next="complete">إغلاق الطلب</button><button type="button" class="btn2" data-svc-next="aftercare">فتح معالجة بعد التسليم</button>':stage==="aftercare"?'<button type="button" class="btn2 pri2" data-svc-next="complete">إغلاق المعالجة</button>':"";
   const previews=Array.isArray(record.previews)&&record.previews.length?'<p>المعاينات: '+record.previews.map(p=>'#'+p.no+(p.approved?' ✓':'')).join(' · ')+'</p>':"";
   const history=Array.isArray(record.workflowHistory)&&record.workflowHistory.length?'<h3>سجل المراحل</h3><ul class="clist">'+record.workflowHistory.slice().reverse().map(h=>'<li><b>'+esc(PRO.SERVICE_STAGES[h.to]||h.to)+'</b> · '+esc(new Date(h.at).toLocaleString("ar-AE"))+(h.reason?' · '+esc(h.reason):'')+(h.by?' · '+esc(h.by):'')+'</li>').join('')+'</ul>':"";
