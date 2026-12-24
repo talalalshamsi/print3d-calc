@@ -326,6 +326,8 @@ textarea[data-pay-text]{box-sizing:border-box;background:var(--field);border:1px
 .ck{display:flex;align-items:center;gap:10px;flex:1;margin:0;color:var(--ink);font-size:15px;min-height:40px;cursor:pointer}
 .ck input{width:20px;height:20px;accent-color:var(--ok);flex:none}
 .ck input:checked+span{text-decoration:line-through;color:var(--mut)}
+/* V8.7.5: a ticked order gate is mandatory and active, not done or waived */
+.ck.gate input:checked+span{text-decoration:none;color:inherit}
 .addline{display:flex;gap:8px;margin:10px 0 14px}
 .addline .in{flex:1}
 /* spools */
