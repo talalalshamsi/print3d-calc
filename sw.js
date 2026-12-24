@@ -1,5 +1,5 @@
 // غيّر رقم النسخة كل ما تعدّل ملفات التطبيق عشان الجوال ينزّل التحديث
-const VERSION = "v44";
+const VERSION = "v49";
 const CACHE = "p3dcalc-" + VERSION;
 const CORE = [
   "./", "./index.html", "./styles.css", "./app.js", "./catalog-pricing.js", "./pro.js", "./i18n.js", "./manifest.webmanifest",
@@ -52,4 +52,30 @@ self.addEventListener("fetch", e => {
       })
     );
   }
+});
+
+// V8.7: new-order notifications. The text is generic (no customer data on the
+// lock screen); a tap opens that order's card in the app (#order/<reference>).
+const REF_RE = /^[A-Za-z0-9-]{1,64}$/;
+self.addEventListener("push", e => {
+  let p = {};
+  try { p = e.data ? e.data.json() : {}; } catch (err) { p = {}; }
+  const ref = typeof p.ref === "string" && REF_RE.test(p.ref) ? p.ref : "";
+  const body = p.test ? "إشعار تجريبي من INCIRA PRO" : p.source === "whatsapp" ? "استفسار جديد على واتساب — افتح الطلب" : "وصلك طلب جديد من الموقع — افتح الطلب";
+  const url = new URL(ref ? "./#order/" + ref : "./#home", self.registration.scope).href;
+  const jobs = [self.registration.showNotification("INCIRA", { body, icon: "./icon-192.png", tag: ref || "incira-order", data: { url, ref } })];
+  if (Number.isInteger(p.count) && p.count >= 0 && self.navigator.setAppBadge) jobs.push(self.navigator.setAppBadge(p.count).catch(() => {}));
+  e.waitUntil(Promise.all(jobs));
+});
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const data = e.notification.data || {};
+  const ref = typeof data.ref === "string" && REF_RE.test(data.ref) ? data.ref : "";
+  const url = new URL(ref ? "./#order/" + ref : "./#home", self.registration.scope).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const app = wins.find(c => c.url.startsWith(self.registration.scope) && !/\/(order|about)\.html/.test(new URL(c.url).pathname));
+    if (app) { app.postMessage({ type: "open-order", ref }); return app.focus(); }
+    return self.clients.openWindow(url);
+  })());
 });
