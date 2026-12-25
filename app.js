@@ -1172,6 +1172,44 @@ async function shopifySyncFetchOrders(fetchImpl,base,token,since){
     throw new Error("connection");
   }finally{clearTimeout(timer)}
 }
+/* Post-import changes (V8.7.7 fix): an order already pulled into PRO that
+   Shopify later cancels or refunds must not stay "paid" in PRO. The card
+   is matched by shopifyId; the change is recorded on the card (Shopify
+   payment field + a visible alert field + shopifyChange), and:
+   - cancelled / fully refunded / voided, with NO invoice or receipt on the
+     card and the card not already closed → the card is cancelled through
+     the normal workflow transition (it stays in the log, out of sales);
+   - anything else (a partial refund, or a card that carries an invoice or
+     receipt, or is already complete) → flagged for the owner's review only;
+     money fields and financial documents are never changed by the sync.
+   Each change is handled once per kind+status; a repeat row changes nothing. */
+const SHOPIFY_CHANGE_LABEL={cancelled:"أُلغي في Shopify",refunded:"انرد المبلغ كامل في Shopify",voided:"انلغى الدفع في Shopify",partial:"انرد جزء من المبلغ في Shopify"};
+function shopifyChangeKind(o){
+  if(o.cancelled)return "cancelled";
+  if(o.financialStatus==="REFUNDED")return "refunded";
+  if(o.financialStatus==="VOIDED")return "voided";
+  if(o.financialStatus==="PARTIALLY_REFUNDED")return "partial";
+  return null;
+}
+function shopifyCardHasDocs(card){
+  return typeof invs!=="undefined"&&Array.isArray(invs)&&invs.some(d=>d&&d.svc===card.id);
+}
+function applyShopifyChange(card,o,at){
+  const kind=shopifyChangeKind(o);if(!kind)return null;
+  const prev=card.shopifyChange;
+  if(prev&&prev.kind===kind&&prev.financialStatus===o.financialStatus)return null;
+  const label=SHOPIFY_CHANGE_LABEL[kind];
+  const stage=typeof PRO!=="undefined"&&PRO&&typeof PRO.serviceStage==="function"?PRO.serviceStage(card):null;
+  const closable=kind!=="partial"&&!shopifyCardHasDocs(card)&&stage&&stage!=="complete"&&stage!=="cancelled"&&typeof PRO.serviceTransition==="function";
+  let next={...card},action="review";
+  if(closable){try{next=PRO.serviceTransition(next,"cancelled",{at,reason:label});action="cancelled"}catch(e){next={...card};action="review"}}
+  if(stage==="cancelled")action="noted";
+  const fields=(Array.isArray(next.fields)?next.fields:[]).filter(f=>f&&f.label!=="تنبيه من Shopify").map(f=>f.label==="حالة الدفع في Shopify"?{...f,value:o.financialStatus||"—"}:f);
+  fields.push({label:"تنبيه من Shopify",value:label+(action==="cancelled"?" · انلغى الطلب تلقائيًا":action==="review"?" · راجع الطلب":"")});
+  next.fields=fields;
+  next.shopifyChange={kind,financialStatus:o.financialStatus,cancelled:o.cancelled,received:o.totalReceived,updatedAt:o.updatedAt,at,action};
+  return {card:next,kind,action,label};
+}
 async function syncShopifyOrders(fetchImpl){
   if(!canSyncWebOrders())return {ok:false,reason:"permission"};
   const owner=pro.cur,cfg=shopifySyncConfig(),token=webSyncHasToken()?webSyncToken:"";
@@ -1185,27 +1223,45 @@ async function syncShopifyOrders(fetchImpl){
   if(pro.cur!==owner||!canSyncWebOrders()||!webSyncHasToken()||webSyncToken!==token)return {ok:false,reason:"permission"};
   const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
   const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.shopifyId).filter(Boolean),...cfg.refs]);
-  const added=[],newRefs=[];let invalid=0,skipped=0,maxSince=cfg.lastSince,maxSinceMs=Date.parse(cfg.lastSince)||0;
+  const mine=new Map(existing.filter(x=>x&&x.user===owner&&x.shopifyId).map(x=>[x.shopifyId,x]));
+  const added=[],newRefs=[],changes=new Map();let invalid=0,skipped=0,maxSince=cfg.lastSince,maxSinceMs=Date.parse(cfg.lastSince)||0;
+  const changeAt=Date.now();
   for(const row of rows){
     let o;
     try{o=parseShopifyOrder(row)}catch(e){invalid++;continue}
     const ms=Date.parse(o.updatedAt);
     if(ms>maxSinceMs){maxSinceMs=ms;maxSince=o.updatedAt}
+    const card=mine.get(o.shopifyId);
+    if(card){const ch=applyShopifyChange(changes.has(card.id)?changes.get(card.id).card:card,o,changeAt);if(ch)changes.set(card.id,ch);skipped++;continue}
     if(o.cancelled){if(!seen.has(o.shopifyId))newRefs.push(o.shopifyId);seen.add(o.shopifyId);skipped++;continue}
     if(seen.has(o.shopifyId)){skipped++;continue}
     seen.add(o.shopifyId);
     added.push(shopifyOrderDraft(o,owner));
   }
-  cfg.lastSyncAt=Date.now();cfg.lastSince=maxSince;
-  if(!added.length){
+  const changed=[...changes.values()],cancelled=changed.filter(x=>x.action==="cancelled").length,review=changed.filter(x=>x.action==="review").length;
+  if(!added.length&&!changed.length){
+    cfg.lastSyncAt=Date.now();cfg.lastSince=maxSince;
     cfg.refs=[...new Set([...cfg.refs,...newRefs])];
     saveShopifySyncConfig(cfg);
-    return {ok:true,added:0,skipped,invalid,total:rows.length};
+    return {ok:true,added:0,changed:0,cancelled:0,review:0,skipped,invalid,total:rows.length};
   }
   const before=clone(pro);
-  try{pro.serviceDrafts=[...existing,...added];savePro()}catch(e){pro=before;return {ok:false,reason:"storage"}}
+  try{
+    const upd=new Map(changed.map(x=>[x.card.id,x.card]));
+    pro.serviceDrafts=[...existing.map(x=>upd.has(x.id)&&x.user===owner?upd.get(x.id):x),...added];
+    savePro();
+  }catch(e){pro=before;return {ok:false,reason:"storage"}}
+  // The since mark advances only after the save, so a failed save re-reads the same changes.
+  cfg.lastSyncAt=Date.now();cfg.lastSince=maxSince;
   cfg.refs=[...new Set([...cfg.refs,...newRefs,...added.map(d=>d.shopifyId)])];cfg.lastOkAt=Date.now();saveShopifySyncConfig(cfg);
-  return {ok:true,added:added.length,skipped,invalid,total:rows.length};
+  if(changed.length&&typeof audit!=="undefined"&&Array.isArray(audit)){
+    try{
+      for(const x of changed)audit.unshift({id:uid(),t:changeAt,by:(typeof curUser==="function"&&curUser()||{}).name||"",role:typeof curRole==="function"?curRole():"",text:(x.card.shopifyRef||x.card.name||"طلب")+": "+x.label+(x.action==="cancelled"?" · انلغى تلقائيًا":x.action==="review"?" · يحتاج مراجعة":"")});
+      if(audit.length>1000)audit.length=1000;
+      if(typeof writeLS==="function"&&typeof K!=="undefined")writeLS(K.audit,audit);
+    }catch(e){/* the change itself is saved on the card; the log entry is best-effort like other audit writes */}
+  }
+  return {ok:true,added:added.length,changed:changed.length,cancelled,review,skipped,invalid,total:rows.length};
 }
 /* END SHOPIFY ORDER SYNC */
 /* BEGIN WEB ORDER SYNC */
@@ -1440,7 +1496,7 @@ function openWebSync(){
       shopBtn.disabled=false;
       if(!res.ok){toast(res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
       closeSheet();refreshAll();
-      toast(res.added?"تمت مزامنة "+res.added+" طلب من المتجر":"لا توجد طلبات متجر جديدة");
+      toast((res.added?"تمت مزامنة "+res.added+" طلب من المتجر":"لا توجد طلبات متجر جديدة")+(res.changed?" · "+res.changed+" طلب تغيّر في Shopify"+(res.review?" ("+res.review+" يحتاج مراجعتك)":""):""));
     };
   });
 }
@@ -2737,7 +2793,7 @@ async function autoSyncInbox(manual){
   let shopRes=null;
   if(res&&res.ok){try{shopRes=await syncShopifyOrders((u,o)=>fetch(u,o))}catch(e){shopRes=null}}
   inboxSyncing=false;
-  if(res.ok){inboxRejectedShown=false;const addedTotal=res.added+(shopRes&&shopRes.ok?shopRes.added:0);if(addedTotal){refreshAll();toast("وصل "+addedTotal+" طلب جديد في «الوارد»","افتح",()=>{location.hash="home"})}else{renderInbox();if(manual)toast("لا توجد طلبات جديدة")}return}
+  if(res.ok){inboxRejectedShown=false;const addedTotal=res.added+(shopRes&&shopRes.ok?shopRes.added:0),shopChanged=shopRes&&shopRes.ok?shopRes.changed||0:0,shopReview=shopRes&&shopRes.ok?shopRes.review||0:0;if(shopChanged&&!addedTotal){refreshAll();toast(shopChanged+" طلب تغيّر في Shopify بعد السحب"+(shopReview?" · "+shopReview+" يحتاج مراجعتك":""),"افتح",()=>{location.hash="home"});return}if(addedTotal){if(shopChanged)setTimeout(()=>toast(shopChanged+" طلب تغيّر في Shopify بعد السحب"+(shopReview?" · "+shopReview+" يحتاج مراجعتك":"")),3500);refreshAll();toast("وصل "+addedTotal+" طلب جديد في «الوارد»","افتح",()=>{location.hash="home"})}else{renderInbox();if(manual)toast("لا توجد طلبات جديدة")}return}
   if((res.reason==="unauthorized"||res.reason==="expired")&&!inboxRejectedShown){inboxRejectedShown=true;toast(res.reason==="expired"?"انتهت صلاحية مفتاح القراءة — أدخله من جديد":"مفتاح القراءة غير مقبول — أدخله من جديد");renderInbox();return}
   if(manual)toast("تعذر الاتصال — جرّب بعد شوي");
 }
