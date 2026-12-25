@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.7.6";
+const APP_VERSION="8.7.7";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -892,6 +892,7 @@ function openServiceDelete(id){
       const gone=pro.serviceDrafts[i],before=clone(pro);
       try{pro.serviceDrafts.splice(i,1);savePro()}catch(e){pro=before;toast("تعذر الحذف — ما تغيّر شي");return}
       if(gone.webId)addWebSyncRefs([gone.webId]);
+      if(gone.shopifyId)addShopifySyncRefs([gone.shopifyId]);
       try{audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:(gone.name||"طلب")+": حذف طلب تجربة"});writeLS(K.audit,audit)}catch(e){}
       closeSheet();if(typeof refreshAll==="function")refreshAll();openServiceDrafts();toast("انحذف الطلب");
     };
@@ -1013,6 +1014,200 @@ function openWebRequestImport(){
     };
   });
 }
+/* BEGIN SHOPIFY ORDER SYNC */
+/* Automatic sync of Shopify orders (shop.incira.ae → INCIRA PRO), phase 1
+   of the approved INCIRA full-link plan (owner-approved 2026-12-25).
+   Same guarantees as the website sync below, by construction (this block
+   sits before it so the push module's slice stays push-only):
+   - READ-ONLY: only GET /admin/shopify-orders on the SAME pinned Worker,
+     with the SAME dedicated read-only key the owner already enters for
+     website orders (held in the same memory variable; the persisted
+     "remember" copy, when opted in, is shared too). No new credential is
+     asked for, stored, or logged by this section.
+   - Identity/dedupe: the numeric Shopify order id (shopifyId) is the
+     identity, with its own tombstone ref set under SHOPIFY_SYNC_KEY
+     (refs + the updated_at high-water mark + timestamps — never a key).
+     The refs ride along in backups exactly like the website refs, and a
+     locally deleted Shopify order is tombstoned at deletion time, so it
+     never resurrects.
+   - Atomicity/resume: rows are validated one by one (parseShopifyOrder)
+     so one malformed row cannot block the rest; the batch persists with
+     ONE savePro() in the same clone/rollback pattern, and the tombstones
+     and the since mark advance only after the drafts are saved. The
+     Worker's updated_at window plus the high-water mark make a re-run
+     land exactly the missing orders.
+   - Landing rule (owner-approved): a digital order paid in full lands
+     CONFIRMED (price = Shopify total, paid = total, deposit gate met by
+     the actual payment). Everything else — partial/manual deposit,
+     coordination, 3D, unpaid — lands as a web-pending draft for the
+     owner's review; the mandatory gates are never bypassed and no
+     inventory or cost moves here. Shopify test orders always land as
+     flagged drafts (isTest) and are never auto-confirmed, so they stay
+     out of sales reports unless the owner deliberately confirms one.
+     Cancelled Shopify orders are never imported; their ids are
+     tombstoned so they cannot surface later.
+   - Delivery: the Worker already zeroes the delivery fee for non-physical
+     orders; this client asserts the same rule again (a digital-only order
+     is stored with deliveryFee 0) — digital work is delivered
+     electronically and never carries a delivery fee. */
+const SHOPIFY_SYNC_KEY="p3dcalc_shopifysync_v1";
+const SHOPIFY_SERVICE_TYPE={digital:"invite",print3d:"print3d",coordination:"event",other:"other"};
+const SHOPIFY_SERVICE_LABEL={digital:"دعوة رقمية",print3d:"طباعة ثلاثية الأبعاد",coordination:"تنسيق مناسبة",other:"طلب آخر"};
+function shopifySyncConfig(){
+  const empty={refs:[],lastSince:"",lastSyncAt:0,lastOkAt:0};
+  try{
+    const raw=localStorage.getItem(SHOPIFY_SYNC_KEY+":"+encodeURIComponent(pro.cur));
+    if(!raw)return empty;
+    const c=JSON.parse(raw);
+    if(!c||typeof c!=="object"||Array.isArray(c))return empty;
+    return {refs:Array.isArray(c.refs)?[...new Set(c.refs.filter(x=>typeof x==="string"&&x))]:[],lastSince:typeof c.lastSince==="string"?c.lastSince:"",lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)};
+  }catch(e){return empty}
+}
+function saveShopifySyncConfig(cfg){
+  try{localStorage.setItem(SHOPIFY_SYNC_KEY+":"+encodeURIComponent(pro.cur),JSON.stringify({refs:[...new Set(cfg.refs||[])],lastSince:cfg.lastSince||"",lastSyncAt:cfg.lastSyncAt||0,lastOkAt:cfg.lastOkAt||0}))}catch(e){/* resume aid only; the drafts' own shopifyIds still dedupe */}
+}
+function addShopifySyncRefs(ids){
+  const cfg=shopifySyncConfig();
+  const refs=[...new Set([...cfg.refs,...(ids||[]).filter(x=>typeof x==="string"&&x)])];
+  if(refs.length===cfg.refs.length)return;
+  saveShopifySyncConfig({...cfg,refs});
+}
+function collectShopifySyncBackup(){
+  const users={};
+  const ids=new Set([...(Array.isArray(pro.users)?pro.users.map(u=>u&&u.id):[]),pro.cur].filter(x=>typeof x==="string"&&x));
+  for(const id of ids){
+    let c=null;
+    try{const raw=localStorage.getItem(SHOPIFY_SYNC_KEY+":"+encodeURIComponent(id));if(raw)c=JSON.parse(raw)}catch(e){}
+    if(!c||typeof c!=="object"||Array.isArray(c))continue;
+    const refs=Array.isArray(c.refs)?[...new Set(c.refs.filter(x=>typeof x==="string"&&x))]:[];
+    if(!refs.length)continue;
+    users[id]={refs,lastSince:typeof c.lastSince==="string"?c.lastSince:"",lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)};
+  }
+  return Object.keys(users).length?{users}:undefined;
+}
+function mergeShopifySyncBackup(section){
+  if(!section||typeof section!=="object"||Array.isArray(section)||!section.users||typeof section.users!=="object"||Array.isArray(section.users))return;
+  for(const [user,u] of Object.entries(section.users)){
+    if(!u||typeof u!=="object"||Array.isArray(u)||!Array.isArray(u.refs))continue;
+    const key=SHOPIFY_SYNC_KEY+":"+encodeURIComponent(user);
+    let cur={refs:[],lastSince:"",lastSyncAt:0,lastOkAt:0};
+    try{const raw=localStorage.getItem(key);if(raw){const c=JSON.parse(raw);if(c&&typeof c==="object"&&!Array.isArray(c))cur={refs:Array.isArray(c.refs)?c.refs.filter(x=>typeof x==="string"&&x):[],lastSince:typeof c.lastSince==="string"?c.lastSince:"",lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)}}}catch(e){}
+    const refs=[...new Set([...cur.refs,...u.refs.filter(x=>typeof x==="string"&&x)])];
+    const lastSince=String(u.lastSince||"")>cur.lastSince?String(u.lastSince||""):cur.lastSince;
+    try{localStorage.setItem(key,JSON.stringify({refs,lastSince,lastSyncAt:Math.max(cur.lastSyncAt,num(u.lastSyncAt)),lastOkAt:Math.max(cur.lastOkAt,num(u.lastOkAt))}))}catch(e){/* resume aid only; never fail over it */}
+  }
+}
+function parseShopifyOrder(row){
+  if(!row||typeof row!=="object"||Array.isArray(row))throw Error("بيانات طلب غير صالحة");
+  const str=(v,n)=>typeof v==="string"&&v.length<=n?v:"";
+  const money=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=1000000?v:-1;
+  if(typeof row.shopifyId!=="string"||!/^\d{1,24}$/.test(row.shopifyId))throw Error("بيانات طلب غير صالحة");
+  if(typeof row.ref!=="string"||!/^SHOP-\d{1,12}$/.test(row.ref))throw Error("بيانات طلب غير صالحة");
+  if(!Object.hasOwn(SHOPIFY_SERVICE_TYPE,row.serviceType))throw Error("بيانات طلب غير صالحة");
+  const total=money(row.total),received=money(row.totalReceived);
+  if(total<0||received<0)throw Error("بيانات طلب غير صالحة");
+  if(typeof row.updatedAt!=="string"||!Number.isFinite(Date.parse(row.updatedAt)))throw Error("بيانات طلب غير صالحة");
+  if(!Array.isArray(row.items)||row.items.length>50)throw Error("بيانات طلب غير صالحة");
+  const items=row.items.map(li=>{
+    if(!li||typeof li!=="object"||typeof li.title!=="string"||li.title.length>300||!Object.hasOwn(SHOPIFY_SERVICE_TYPE,li.serviceType))throw Error("بيانات طلب غير صالحة");
+    if(!Number.isInteger(li.quantity)||li.quantity<1||li.quantity>100000)throw Error("بيانات طلب غير صالحة");
+    return {title:li.title,quantity:li.quantity,requiresShipping:li.requiresShipping===true,serviceType:li.serviceType};
+  });
+  let deliveryFee=money(row.deliveryFee);if(deliveryFee<0)deliveryFee=0;
+  // Defence in depth: a digital-only order never carries a delivery fee.
+  if(row.serviceType==="digital")deliveryFee=0;
+  return {
+    shopifyId:row.shopifyId,ref:row.ref,
+    name:str(row.name,300),phone:str(row.phone,60),email:str(row.email,200),
+    serviceType:row.serviceType,items,total,totalReceived:received,deliveryFee,
+    financialStatus:str(row.financialStatus,40),gateway:str(row.gateway,200),
+    test:row.test===true,cancelled:row.cancelled===true,
+    createdAt:str(row.createdAt,40),updatedAt:row.updatedAt
+  };
+}
+function shopifyOrderDraft(o,owner){
+  const fields=[{label:"المصدر",value:"متجر Shopify · "+o.ref},{label:"الخدمة المطلوبة",value:SHOPIFY_SERVICE_LABEL[o.serviceType]||"طلب آخر"}];
+  for(const it of o.items)fields.push({label:"بند من المتجر",value:it.title+(it.quantity>1?" × "+it.quantity:"")});
+  fields.push({label:"حالة الدفع في Shopify",value:o.financialStatus||"—"});
+  if(o.gateway)fields.push({label:"بوابة الدفع",value:o.gateway});
+  if(o.deliveryFee>0)fields.push({label:"التوصيل",value:String(o.deliveryFee)});
+  if(o.test)fields.push({label:"نوع الطلب",value:"طلب تجربة — لا يدخل المبيعات"});
+  const base={id:uid(),shopifyId:o.shopifyId,shopifyRef:o.ref,source:"shopify",type:SHOPIFY_SERVICE_TYPE[o.serviceType]||"other",name:o.name||"عميل Shopify",phone:o.phone||"",due:"",price:o.total,paid:o.totalReceived,deliveryFee:o.deliveryFee,fields,created:Date.now(),user:owner};
+  if(o.test){base.status="web-pending";base.isTest=true;return base}
+  if(o.serviceType==="digital"&&o.financialStatus==="PAID"&&!o.cancelled){
+    const now=Date.now();
+    return {...base,status:"confirmed",paid:o.total,confirmedAt:now,clientApprovedAt:now,workflowStage:"confirmed",workflowHistory:[{from:"new",to:"confirmed",at:now,reason:"طلب Shopify رقمي مدفوع كاملًا"}]};
+  }
+  base.status="web-pending";
+  return base;
+}
+async function shopifySyncFetchOrders(fetchImpl,base,token,since){
+  if(base!==WEB_SYNC_API_DEFAULT)throw new Error("connection");
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),12000);
+  try{
+    const rows=[],seenCursors=new Set();
+    let cursor=null;
+    for(let page=0;page<100;page++){
+      const qs=new URLSearchParams();
+      if(since)qs.set("since",since);
+      if(cursor!==null)qs.set("cursor",cursor);
+      const url=base+"/admin/shopify-orders"+(qs.toString()?"?"+qs.toString():"");
+      const r=await fetchImpl(url,{method:"GET",headers:{Authorization:"Bearer "+token,"X-INCIRA-SYNC":"1"},cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
+      if(r.status===401||r.status===403){
+        let code="";
+        try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
+        throw new Error(code==="expired"?"expired":"unauthorized");
+      }
+      if(!r.ok)throw new Error("connection");
+      const j=await r.json();
+      if(!j||j.ok!==true||!Array.isArray(j.orders))throw new Error("connection");
+      if(j.scope!=="shopify:read")throw new Error("unauthorized");
+      if(j.orders.length>100)throw new Error("connection");
+      rows.push(...j.orders);
+      if(j.nextCursor===null)return rows;
+      if(typeof j.nextCursor!=="string"||!j.nextCursor||j.nextCursor.length>2048||seenCursors.has(j.nextCursor)||j.orders.length===0)throw new Error("connection");
+      seenCursors.add(j.nextCursor);cursor=j.nextCursor;
+    }
+    throw new Error("connection");
+  }finally{clearTimeout(timer)}
+}
+async function syncShopifyOrders(fetchImpl){
+  if(!canSyncWebOrders())return {ok:false,reason:"permission"};
+  const owner=pro.cur,cfg=shopifySyncConfig(),token=webSyncHasToken()?webSyncToken:"";
+  if(!webSyncHasToken())return {ok:false,reason:"unconfigured"};
+  let rows;
+  try{rows=await shopifySyncFetchOrders(fetchImpl,webSyncApiBase(),token,cfg.lastSince)}catch(e){
+    const reason=e&&e.message==="expired"?"expired":e&&e.message==="unauthorized"?"unauthorized":"connection";
+    if(reason!=="connection"&&webSyncOwner===owner&&webSyncToken===token)forgetWebSyncKey();
+    return {ok:false,reason};
+  }
+  if(pro.cur!==owner||!canSyncWebOrders()||!webSyncHasToken()||webSyncToken!==token)return {ok:false,reason:"permission"};
+  const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
+  const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.shopifyId).filter(Boolean),...cfg.refs]);
+  const added=[],newRefs=[];let invalid=0,skipped=0,maxSince=cfg.lastSince,maxSinceMs=Date.parse(cfg.lastSince)||0;
+  for(const row of rows){
+    let o;
+    try{o=parseShopifyOrder(row)}catch(e){invalid++;continue}
+    const ms=Date.parse(o.updatedAt);
+    if(ms>maxSinceMs){maxSinceMs=ms;maxSince=o.updatedAt}
+    if(o.cancelled){if(!seen.has(o.shopifyId))newRefs.push(o.shopifyId);seen.add(o.shopifyId);skipped++;continue}
+    if(seen.has(o.shopifyId)){skipped++;continue}
+    seen.add(o.shopifyId);
+    added.push(shopifyOrderDraft(o,owner));
+  }
+  cfg.lastSyncAt=Date.now();cfg.lastSince=maxSince;
+  if(!added.length){
+    cfg.refs=[...new Set([...cfg.refs,...newRefs])];
+    saveShopifySyncConfig(cfg);
+    return {ok:true,added:0,skipped,invalid,total:rows.length};
+  }
+  const before=clone(pro);
+  try{pro.serviceDrafts=[...existing,...added];savePro()}catch(e){pro=before;return {ok:false,reason:"storage"}}
+  cfg.refs=[...new Set([...cfg.refs,...newRefs,...added.map(d=>d.shopifyId)])];cfg.lastOkAt=Date.now();saveShopifySyncConfig(cfg);
+  return {ok:true,added:added.length,skipped,invalid,total:rows.length};
+}
+/* END SHOPIFY ORDER SYNC */
 /* BEGIN WEB ORDER SYNC */
 /* Automatic sync of website orders (incira.ae → INCIRA PRO), V8.6.
    Pull-based, idempotent, local-first — design contract:
@@ -1209,7 +1404,7 @@ async function syncWebOrders(fetchImpl){
 function openWebSync(){
   if(!canSyncWebOrders())return;
   const owner=pro.cur,cfg=webSyncConfig();
-  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><label class="ck sm"><input type="checkbox" data-sync-remember'+(webSyncRemembered(owner)?" checked":"")+'><span>تذكّر المفتاح على هذا الجهاز (الطلبات الجديدة تدخل «الوارد» تلقائيًا)</span></label><p class="note">بدون التذكّر يبقى المفتاح في ذاكرة هذه الجلسة فقط ويُطلب عند كل فتح. مع التذكّر يُحفظ على هذا الجهاز وحده، ولا يدخل أي نسخة احتياطية أو سجل، و«نسيان المفتاح» يمسحه.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()||webSyncRemembered(owner)?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
+  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><label class="ck sm"><input type="checkbox" data-sync-remember'+(webSyncRemembered(owner)?" checked":"")+'><span>تذكّر المفتاح على هذا الجهاز (الطلبات الجديدة تدخل «الوارد» تلقائيًا)</span></label><p class="note">بدون التذكّر يبقى المفتاح في ذاكرة هذه الجلسة فقط ويُطلب عند كل فتح. مع التذكّر يُحفظ على هذا الجهاز وحده، ولا يدخل أي نسخة احتياطية أو سجل، و«نسيان المفتاح» يمسحه.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-shopify>مزامنة طلبات المتجر (Shopify)</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()||webSyncRemembered(owner)?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
     body.querySelector("[data-sync-manual]").onclick=()=>openWebRequestImport();
     const clear=body.querySelector("[data-sync-clear]");
     if(clear)clear.onclick=()=>{forgetWebSyncKey();closeSheet();renderInbox();toast("نُسي المفتاح من الذاكرة ومن هذا الجهاز")};
@@ -1230,9 +1425,27 @@ function openWebSync(){
       closeSheet();refreshAll();
       toast(res.added?"تمت مزامنة "+res.added+" طلب جديد للمراجعة":"لا توجد طلبات جديدة");
     };
+    const shopBtn=body.querySelector("[data-sync-shopify]");
+    if(shopBtn)shopBtn.onclick=async()=>{
+      if(!canSyncWebOrders()||pro.cur!==owner)return;
+      const typed=body.querySelector("[data-sync-token]").value.trim();
+      if(typed)setWebSyncToken(typed);
+      if(!webSyncHasToken()){toast("أدخل مفتاح القراءة أولًا");return}
+      body.querySelector("[data-sync-token]").value="";
+      const remember=body.querySelector("[data-sync-remember]");
+      if(remember)rememberWebSyncKey(remember.checked);
+      shopBtn.disabled=true;
+      let res;
+      try{res=await syncShopifyOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
+      shopBtn.disabled=false;
+      if(!res.ok){toast(res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
+      closeSheet();refreshAll();
+      toast(res.added?"تمت مزامنة "+res.added+" طلب من المتجر":"لا توجد طلبات متجر جديدة");
+    };
   });
 }
 /* END WEB ORDER SYNC */
+
 /* V8.7 new-order notifications in INCIRA PRO. The read-only key registers
    this device with the orders Worker; the push carries the order reference
    and a tap opens that order's card. Separate from the read-only sync slice
@@ -2521,8 +2734,10 @@ async function autoSyncInbox(manual){
   if(!restoreWebSyncKey()){if(manual)openWebSync();return}
   inboxSyncing=true;let res;
   try{res=await syncWebOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
+  let shopRes=null;
+  if(res&&res.ok){try{shopRes=await syncShopifyOrders((u,o)=>fetch(u,o))}catch(e){shopRes=null}}
   inboxSyncing=false;
-  if(res.ok){inboxRejectedShown=false;if(res.added){refreshAll();toast("وصل "+res.added+" طلب جديد في «الوارد»","افتح",()=>{location.hash="home"})}else{renderInbox();if(manual)toast("لا توجد طلبات جديدة")}return}
+  if(res.ok){inboxRejectedShown=false;const addedTotal=res.added+(shopRes&&shopRes.ok?shopRes.added:0);if(addedTotal){refreshAll();toast("وصل "+addedTotal+" طلب جديد في «الوارد»","افتح",()=>{location.hash="home"})}else{renderInbox();if(manual)toast("لا توجد طلبات جديدة")}return}
   if((res.reason==="unauthorized"||res.reason==="expired")&&!inboxRejectedShown){inboxRejectedShown=true;toast(res.reason==="expired"?"انتهت صلاحية مفتاح القراءة — أدخله من جديد":"مفتاح القراءة غير مقبول — أدخله من جديد");renderInbox();return}
   if(manual)toast("تعذر الاتصال — جرّب بعد شوي");
 }
@@ -3147,7 +3362,7 @@ async function deliver(name,type,text){
   return true;
 }
 $("expJson").onclick=async()=>{
-  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined}));
+  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined,shopifySync:typeof collectShopifySyncBackup==="function"?collectShopifySyncBackup():undefined}));
   if(ok){S.lastBackup=Date.now();writeLS(K.set,S);renderLastBk();renderHome();toast("تمام، أخذت نسخة احتياطية ✓")}
 };
 function renderLastBk(){const lb=num(S.lastBackup);$("lastBk").textContent=lb?`آخر نسخة: ${ymd(new Date(lb))}.`:"ما خذت نسخة للحين."}
@@ -3470,6 +3685,7 @@ function applyImportedBackup(d,fxRate){
     // here. Best-effort and strictly after the state commit: a failure
     // here must never fail or roll back the restore itself.
     if(d.webSync&&typeof mergeWebSyncBackup==="function"){try{mergeWebSyncBackup(d.webSync)}catch(e){}}
+    if(d.shopifySync&&typeof mergeShopifySyncBackup==="function"){try{mergeShopifySyncBackup(d.shopifySync)}catch(e){}}
     return added;
   }catch(err){
     let rollbackFailed=false;
