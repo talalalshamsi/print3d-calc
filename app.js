@@ -1208,6 +1208,95 @@ async function syncShopifyOrders(fetchImpl){
   return {ok:true,added:added.length,skipped,invalid,total:rows.length};
 }
 /* END SHOPIFY ORDER SYNC */
+/* BEGIN PRO DEVICES */
+/* INCIRA PRO devices (V8.8.0, shared-ledger plan stage 1).
+   The owner signs in each of their devices (iPhone, iPad, computer) with the
+   admin password on the Worker's /pro/login and gets a device key. The key
+   is kept on this device only (its own localStorage entry, never in a
+   backup, an export, the audit log or a toast) and sent as a Bearer header
+   to the pinned Worker. The password is sent once and never stored. This
+   stage moves no business data: orders, invoices and money stay on the
+   device exactly as before. Owner role only. */
+const PRO_DEVICE_KEY="p3dcalc_pro_device_v1";
+const PRO_DEVICE_TOKEN_RE=/^pd1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{43}$/;
+function proDeviceToken(){try{const v=localStorage.getItem(PRO_DEVICE_KEY);return typeof v==="string"&&PRO_DEVICE_TOKEN_RE.test(v)?v:""}catch(e){return ""}}
+function setProDeviceToken(v){try{if(v&&PRO_DEVICE_TOKEN_RE.test(v))localStorage.setItem(PRO_DEVICE_KEY,v);else localStorage.removeItem(PRO_DEVICE_KEY)}catch(e){}}
+function proDeviceGuessName(){
+  const ua=typeof navigator!=="undefined"?String(navigator.userAgent||""):"";
+  const touch=typeof navigator!=="undefined"&&navigator.maxTouchPoints>1;
+  if(/iPhone|Android.+Mobile/.test(ua))return "آيفون";
+  if(/iPad/.test(ua)||(/Macintosh/.test(ua)&&touch))return "آيباد";
+  return "كمبيوتر";
+}
+async function proDeviceCall(path,{method="GET",body,token}={},fetchImpl=(u,o)=>fetch(u,o)){
+  const headers={};
+  if(token)headers.Authorization="Bearer "+token;
+  if(body!==undefined)headers["Content-Type"]="application/json";
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+  try{
+    const r=await fetchImpl(WEB_SYNC_API_DEFAULT+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
+    let j=null;try{j=await r.json()}catch(e){}
+    return {status:r.status,ok:r.ok&&!!j&&j.ok===true,data:j||{}};
+  }catch(e){return {status:0,ok:false,data:{}}}
+  finally{clearTimeout(timer)}
+}
+async function proDeviceLogin(password,name,fetchImpl){
+  if(typeof password!=="string"||!password)return {ok:false,reason:"empty"};
+  const r=await proDeviceCall("/pro/login",{method:"POST",body:{password,device:String(name||"").slice(0,40)}},fetchImpl);
+  if(r.ok&&PRO_DEVICE_TOKEN_RE.test(r.data.token||"")){setProDeviceToken(r.data.token);return {ok:true,device:r.data.device}}
+  return {ok:false,reason:r.status===401?"login":r.status===429?"locked":r.status===409?"full":r.status===503?"unconfigured":"connection",retryAfter:r.data.retryAfter||0};
+}
+async function proDeviceList(fetchImpl){
+  const token=proDeviceToken();if(!token)return {ok:false,reason:"signed-out"};
+  const r=await proDeviceCall("/pro/devices",{token},fetchImpl);
+  if(r.status===401){setProDeviceToken("");return {ok:false,reason:"expired"}}
+  if(!r.ok||!Array.isArray(r.data.devices))return {ok:false,reason:"connection"};
+  return {ok:true,devices:r.data.devices,max:r.data.max};
+}
+async function proDeviceRevoke(id,fetchImpl){
+  const token=proDeviceToken();if(!token)return {ok:false,reason:"signed-out"};
+  const r=await proDeviceCall("/pro/devices/revoke",{method:"POST",token,body:{id}},fetchImpl);
+  if(r.status===401){setProDeviceToken("");return {ok:false,reason:"expired"}}
+  if(r.ok&&r.data.current)setProDeviceToken("");
+  return r.ok?{ok:true,current:!!r.data.current}:{ok:false,reason:r.status===404?"missing":"connection"};
+}
+async function proDeviceLogout(fetchImpl){
+  const token=proDeviceToken();if(!token)return {ok:true};
+  const r=await proDeviceCall("/pro/logout",{method:"POST",token},fetchImpl);
+  // Forget the key here even if the server could not be reached; it can be removed from another device.
+  setProDeviceToken("");
+  return {ok:r.ok||r.status===401,offline:!r.ok&&r.status!==401};
+}
+const PRO_DEVICE_MSG={login:"كلمة المرور غلط",locked:"محاولات كثيرة، جرّب بعد شوي",full:"وصلت للحد الأقصى من الأجهزة، شيل جهاز قديم أول",unconfigured:"الدخول مو مفعّل في الخادم للحين",connection:"تعذر الاتصال — جرّب بعد شوي",empty:"اكتب كلمة المرور",expired:"انتهى دخول هالجهاز، ادخل من جديد"};
+function proDeviceDate(sec){try{return new Date(sec*1000).toLocaleDateString("en-GB",{day:"2-digit",month:"2-digit",year:"numeric"})}catch(e){return ""}}
+async function renderProDevices(msg){
+  const box=$("devBox");if(!box)return;
+  if(typeof curRole==="function"&&curRole()!=="owner"){box.innerHTML='<p class="note">إدارة الأجهزة للمالك بس.</p>';return}
+  const token=proDeviceToken();
+  if(!token){
+    box.innerHTML=(msg?'<p class="note bad">'+esc(msg)+'</p>':'')+'<div class="grid"><div class="full"><label for="devPass">كلمة مرور لوحة الإدارة</label><input id="devPass" type="password" autocomplete="current-password" maxlength="200"></div><div class="full"><label for="devName">اسم هالجهاز</label><input id="devName" type="text" maxlength="40"></div></div><div class="btnrow"><button type="button" class="btn2 pri2" id="devLogin">دخول هالجهاز</button></div>';
+    $("devName").value=proDeviceGuessName();
+    $("devLogin").onclick=async()=>{
+      const pass=$("devPass"),btn=$("devLogin");btn.disabled=true;
+      const res=await proDeviceLogin(pass.value,$("devName").value);
+      pass.value="";btn.disabled=false;
+      if(res.ok){toast("دخل هالجهاز ✓");renderProDevices()}else renderProDevices(PRO_DEVICE_MSG[res.reason]||PRO_DEVICE_MSG.connection);
+    };
+    return;
+  }
+  box.innerHTML='<p class="note">جاري التحميل…</p>';
+  const res=await proDeviceList();
+  if(!res.ok){if(res.reason==="expired"||res.reason==="signed-out"){renderProDevices(PRO_DEVICE_MSG.expired);return}box.innerHTML='<p class="note bad">'+esc(PRO_DEVICE_MSG.connection)+'</p><div class="btnrow"><button type="button" class="btn2" id="devRetry">حاول مرة ثانية</button></div>';$("devRetry").onclick=()=>renderProDevices();return}
+  box.innerHTML=(msg?'<p class="note">'+esc(msg)+'</p>':'')+'<ul class="clist">'+res.devices.map(d=>'<li><div><b>'+esc(d.name)+(d.current?' · هالجهاز':'')+'</b><small>دخل '+esc(proDeviceDate(d.createdAt))+' · آخر استخدام '+esc(proDeviceDate(d.lastSeenAt))+'</small></div>'+(d.current?'':'<button type="button" class="btn2 sm warn" data-dev-revoke="'+esc(d.id)+'">إزالة</button>')+'</li>').join("")+'</ul><div class="btnrow"><button type="button" class="btn2" id="devLogout">تسجيل خروج هالجهاز</button></div>';
+  box.querySelectorAll("[data-dev-revoke]").forEach(b=>b.onclick=async()=>{
+    const d=res.devices.find(x=>x.id===b.dataset.devRevoke);
+    if(!d||!confirm("تشيل «"+d.name+"»؟ يطلع من التطبيق فورًا."))return;
+    const r=await proDeviceRevoke(d.id);
+    if(r.ok)renderProDevices("انشال «"+d.name+"»");else renderProDevices(PRO_DEVICE_MSG[r.reason]||PRO_DEVICE_MSG.connection);
+  });
+  $("devLogout").onclick=async()=>{const r=await proDeviceLogout();renderProDevices(r.offline?"طلعت من هالجهاز. ما وصلنا للخادم، فشيله من جهاز ثاني لو لزم":"")};
+}
+/* END PRO DEVICES */
 /* BEGIN WEB ORDER SYNC */
 /* Automatic sync of website orders (incira.ae → INCIRA PRO), V8.6.
    Pull-based, idempotent, local-first — design contract:
@@ -4009,6 +4098,7 @@ function route(){
   if(v==="orders")renderJobs();
   if(v==="stock")renderStock();
   if(v==="home"){renderHome();renderInbox()}
+  if(v==="settings")renderProDevices();
   if(!$("sheet").hidden)closeSheet();
   window.scrollTo(0,0);
 }
