@@ -207,3 +207,57 @@ test('unrelated updates change nothing; a new cancelled order is still never imp
   assert.ok(c.shopifySyncConfig().refs.includes('14'));
   assert.equal(c.pro.serviceDrafts.filter(d => d.shopifyId === '12').length, 1);
 });
+
+// F05 (re-review): another window saves AFTER the sync has read storage and
+// BEFORE it writes. Simulated with a storage hook that applies window B's
+// save on the sync's next read of the orders (the compare-and-set check).
+function racingStore(store, mutate, times = 1) {
+  let reads = 0, left = times;
+  const get = store.get.bind(store);
+  store.get = k => {
+    if (k === 'p3dcalc_pro_v1' && left > 0 && ++reads % 2 === 0) { left--; mutate(); }
+    return get(k);
+  };
+}
+test('F05 re-review: a save from another window between read and write is never overwritten (ChatGPT steps)', async () => {
+  const { c, store } = setup({ withStorage: true });
+  await c.syncShopifyOrders(feed([srow(15, { total: 100, totalReceived: 50, financialStatus: 'PARTIALLY_PAID' })]));
+  const id = card(c, 15).id;
+  racingStore(store, () => {
+    const saved = JSON.parse(store.get('p3dcalc_pro_v1'));
+    Object.assign(saved.serviceDrafts.find(d => d.id === id), { price: 120, paid: 100, status: 'confirmed', workflowStage: 'confirmed', confirmedAt: 1 });
+    store.set('p3dcalc_pro_v1', JSON.stringify(saved));
+    store.set('p3dcalc_invoices_v1', JSON.stringify([{ id: 'rcp9', kind: 'rcp', svc: id, no: 'RCP-0009', amt: 100 }]));
+  });
+  const res = await c.syncShopifyOrders(feed([srow(15, { total: 100, totalReceived: 50, financialStatus: 'REFUNDED', totalRefunded: 50, updatedAt: '2026-12-26T01:00:00Z' })]));
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.equal(res.cancelled, 0, 'planned again on window B\'s data: receipt + 100 received blocks the cancel');
+  const disk = JSON.parse(store.get('p3dcalc_pro_v1')).serviceDrafts.find(d => d.id === id);
+  assert.equal(disk.price, 120); assert.equal(disk.paid, 100);
+  assert.equal(disk.status, 'confirmed'); assert.notEqual(disk.workflowStage, 'cancelled');
+  assert.equal(disk.shopifyChange.action, 'review');
+  assert.deepEqual([...disk.shopifyChange.reasons].sort(), ['documents', 'money']);
+  assert.equal(JSON.parse(store.get('p3dcalc_invoices_v1'))[0].amt, 100, 'receipt untouched');
+});
+test('F05 re-review: if storage keeps changing, the sync writes nothing, reports busy and does not advance', async () => {
+  const { c, store } = setup({ withStorage: true });
+  await c.syncShopifyOrders(feed([srow(16)]));
+  const since = c.shopifySyncConfig().lastSince;
+  let n = 0;
+  racingStore(store, () => {
+    const saved = JSON.parse(store.get('p3dcalc_pro_v1'));
+    saved.serviceDrafts[0].name = 'تعديل ' + (++n);
+    store.set('p3dcalc_pro_v1', JSON.stringify(saved));
+  }, 99);
+  const res = await c.syncShopifyOrders(feed([srow(16, { financialStatus: 'REFUNDED', totalRefunded: 20, updatedAt: '2026-12-26T01:00:00Z' })]));
+  assert.equal(res.ok, false); assert.equal(res.reason, 'busy');
+  const disk = JSON.parse(store.get('p3dcalc_pro_v1')).serviceDrafts[0];
+  assert.equal(disk.workflowStage, 'confirmed'); assert.equal(disk.shopifyChange, undefined);
+  assert.equal(c.shopifySyncConfig().lastSince, since, 'the same change is read again next time');
+});
+test('no await between the storage re-read and the write (static check)', () => {
+  const a = source.indexOf('async function syncShopifyOrders'), b = source.indexOf('/* END SHOPIFY ORDER SYNC */', a);
+  const fn = source.slice(a, b).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''), afterFetch = fn.slice(fn.indexOf('shopifySyncFetchOrders(') + 1);
+  assert.equal((afterFetch.match(/\bawait\b/g) || []).length, 0, 'nothing asynchronous after the network call');
+  assert.ok(fn.indexOf('shopifyStateUnchanged(latest)') < fn.indexOf('savePro()'), 'the compare-and-set check sits right before the write');
+});
