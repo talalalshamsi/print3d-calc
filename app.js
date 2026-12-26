@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.7.7";
+const APP_VERSION="8.9.0";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -1451,6 +1451,11 @@ function openWebSync(){
    and a tap opens that order's card. Separate from the read-only sync slice
    above: this is the one place the app sends a POST, and only to add or
    remove its own device. */
+/* V8.7.7 (Talal, 26 Dec 2026: «إيه أصلحه»): the number on the home screen
+   icon is set by a new-order push and nothing ever cleared it, so it kept
+   showing old test orders after they were gone from the app. Opening the
+   app means its orders have been seen, so the number is cleared. */
+function clearIconBadge(){try{if(typeof navigator!=="undefined"&&typeof navigator.clearAppBadge==="function")navigator.clearAppBadge().catch(()=>{})}catch(e){}}
 const PUSH_FLAG_KEY="p3dcalc_push_device_v1";
 const pushSupported=()=>typeof navigator!=="undefined"&&"serviceWorker" in navigator&&typeof window!=="undefined"&&"PushManager" in window&&"Notification" in window;
 const appInstalled=()=>{try{return navigator.standalone===true||window.matchMedia("(display-mode: standalone)").matches}catch(e){return false}};
@@ -4029,7 +4034,8 @@ try{
   // New website orders arrive by themselves while the app is open (owner, key in memory or remembered).
   setTimeout(()=>autoSyncInbox(false),1500);
   setInterval(()=>{if(document.visibilityState==="visible")autoSyncInbox(false)},180000);
-  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")autoSyncInbox(false)});
+  clearIconBadge();
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){clearIconBadge();autoSyncInbox(false)}});
   const lang=curLang();document.querySelectorAll("#langSeg button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.lang===lang)));
   if(lang==="en"&&globalThis.IncI18n)IncI18n.start(document,"en");
 }catch(e){blockStorage("تعذر قراءة أو تهيئة البيانات المحلية. أوقفنا التطبيق حتى لا يستبدل بياناتك بقيم فارغة.")}
