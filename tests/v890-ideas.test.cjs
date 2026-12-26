@@ -504,6 +504,30 @@ test('F01: ideas calls go through the real proDeviceCall with this device\'s key
   assert.deepEqual(seen.map(c=>c.method+' '+c.url.replace('https://incira-orders-api.example','')),['POST /pro/ideas','GET /pro/ideas','POST /pro/ideas/delete']);
   for(const c of seen)assert.equal(c.auth,'Bearer '+TOKEN,'every ideas call carries the device key: '+c.method+' '+c.url);
 });
+test('F05: a delete pressed in an old window names the version it shows, so a newer idea is not deleted',async()=>{
+  const w=fakeWorker();
+  // Two windows of the same app share one cache (same localStorage).
+  const shared=loadIdeas(w.call);
+  const made=(await shared.api.ideaSave({name:'نافذتين',note:'أول'})).idea;
+  const shownInA={...shared.api.ideasCacheRead().ideas[0]};    // window A renders version 1
+  assert.equal(shownInA.version,1);
+  await shared.api.ideaSave({...shownInA,note:'من النافذة ب'});  // window B saves version 2 into the shared cache
+  assert.equal(shared.api.ideasCacheRead().ideas[0].version,2);
+  const r=await shared.api.ideaRemove(shownInA.id,undefined,shownInA.version); // A's delete button
+  assert.equal(r.ok,false);assert.equal(r.reason,'conflict');
+  assert.equal(w.rows.has(made.id),true,'the newer idea is still on the server');
+  assert.equal(w.rows.get(made.id).note,'من النافذة ب');
+  // Offline, the queued delete keeps the shown version and is refused on sync.
+  const off=loadIdeas(async()=>({status:0,ok:false,data:{}}));
+  off.api.ideasCacheWrite({ideas:[w.rows.get(made.id)],dirty:[],deleted:[],restore:[]});
+  const d=await off.api.ideaRemove(made.id,undefined,1);
+  assert.equal(d.synced,false);
+  assert.equal(off.api.ideasCacheRead().deleted[0].version,1,'the tombstone keeps the version that was on screen');
+  off.ctx.proDeviceCall=w.call;
+  const s=await off.api.ideasSync();
+  assert.equal(s.conflicts,1);assert.equal(w.rows.has(made.id),true);
+  assert.match(app,/const r=await ideaRemove\(i\.id,undefined,i\.version\);/,'the delete button passes the shown version');
+});
 test('cap: the 501st idea is refused and nothing is queued',async()=>{
   const full=async(p,o)=>p==='/pro/ideas'&&o&&o.method==='POST'?{status:409,ok:false,data:{error:'too many ideas',max:500}}:{status:200,ok:true,data:{ok:true,ideas:[]}};
   const {api}=loadIdeas(full);

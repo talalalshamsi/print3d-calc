@@ -1348,14 +1348,18 @@ async function ideaSave(raw,fetchImpl){
   ideasCacheWrite(cache);
   return {ok:true,idea:local,synced:false,reason:token?"connection":"signed-out"};
 }
-async function ideaRemove(id,fetchImpl){
+/* shownVersion: the version on screen when the owner pressed delete. Another
+   window or a sync may have put a newer version in the cache since; the
+   delete must name what the owner saw, so the Worker refuses it (409) if the
+   idea changed after that. */
+async function ideaRemove(id,fetchImpl,shownVersion){
   if(!ideasAllowed())return {ok:false,reason:"permission"};
   const cache=ideasCacheRead();
   const token=typeof proDeviceToken==="function"?proDeviceToken():"";
   const existing=cache.ideas.find(i=>i.id===id);
   if(!existing)return {ok:true,synced:true};
   if(id.startsWith("loc")){cache.ideas=cache.ideas.filter(i=>i.id!==id);undirty(cache,id);ideasCacheWrite(cache);return {ok:true,synced:true}}
-  const version=existing.version||1;
+  const version=Number.isSafeInteger(shownVersion)&&shownVersion>=1?shownVersion:existing.version||1;
   if(token){
     const r=await ideasApi("/pro/ideas/delete",{method:"POST",body:{id,baseVersion:version}},fetchImpl);
     if(r.ok||r.status===404){cache.ideas=cache.ideas.filter(i=>i.id!==id);undirty(cache,id);ideasCacheWrite(cache);return {ok:true,synced:true}}
@@ -4232,7 +4236,7 @@ function renderIdeas(){
   $("ideaAddManual").onclick=()=>ideaSheet(null);
   $("ideaSyncNow").onclick=async()=>{const r=await ideasSync();renderIdeas();if(r.ok&&r.restorable){askIdeasRestore(r.restorable);return}toast(r.ok?(r.conflicts?"تمت المزامنة ✓ — "+fmt(r.conflicts,0)+" تعديل انعدل من جهاز ثاني، فانحفظ تعديلك كنسخة ثانية":r.full?"تمت المزامنة، بس وصلت للحد الأقصى (500 فكرة)":"تمت المزامنة ✓"):r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"تعذرت المزامنة — الأفكار محفوظة وبتنرفع لاحقًا")};
   box.querySelectorAll("[data-iedit]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.iedit);if(i)ideaSheet(i)});
-  box.querySelectorAll("[data-idelete]").forEach(b=>b.onclick=async()=>{const i=vis.find(x=>x.id===b.dataset.idelete);if(!i)return;const r=await ideaRemove(i.id);renderIdeas();toast(r.ok?"انحذفت الفكرة":r.reason==="conflict"?"انعدلت الفكرة من جهاز ثاني، فما انحذفت. شوف آخر نسخة":r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"ما قدرت أحذفها")});
+  box.querySelectorAll("[data-idelete]").forEach(b=>b.onclick=async()=>{const i=vis.find(x=>x.id===b.dataset.idelete);if(!i)return;const r=await ideaRemove(i.id,undefined,i.version);renderIdeas();toast(r.ok?"انحذفت الفكرة":r.reason==="conflict"?"انعدلت الفكرة من جهاز ثاني، فما انحذفت. شوف آخر نسخة":r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"ما قدرت أحذفها")});
   box.querySelectorAll("[data-icalc]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.icalc);if(i)ideaCalcSheet(i,null)});
   box.querySelectorAll("[data-iborrow]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.iborrow);if(i)borrowIdeaToCalc(i)});
 }
