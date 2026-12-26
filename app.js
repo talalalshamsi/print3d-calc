@@ -1211,7 +1211,10 @@ function ideasCacheWrite(cache){
 }
 function ideasVisible(cache){const del=new Set(cache.deleted.map(t=>t.id));return cache.ideas.filter(i=>!del.has(i.id))}
 async function ideasApi(path,{method="GET",body}={},fetchImpl){
-  if(typeof proDeviceCall==="function")return proDeviceCall(path,{method,body},fetchImpl);
+  // Every ideas route needs this device's «أجهزتي» key (Authorization).
+  const token=typeof proDeviceToken==="function"?proDeviceToken():"";
+  if(!token)return {status:401,ok:false,data:{}};
+  if(typeof proDeviceCall==="function")return proDeviceCall(path,{method,body,token},fetchImpl);
   return {status:0,ok:false,data:{}};
 }
 function ideaCopyOf(idea){
@@ -1291,16 +1294,15 @@ async function ideasSync(fetchImpl){
   const serverIds=new Set(server.map(i=>i.id));
   for(const i of cache.ideas)if(dirty.has(i.id)&&!serverIds.has(i.id))merged.push(i);
   const next={ideas:merged.filter(i=>!tomb.has(i.id)),dirty:cache.dirty.filter(id=>merged.some(i=>i.id===id)),deleted:cache.deleted,restore:[]};
-  // Ideas from a restored backup that the server already knew: they come
-  // back only if the server has no ideas at all (a fresh or emptied store).
-  // Otherwise the server is newer, and they never overwrite an idea or bring
-  // back one that was deleted.
-  let restored=0;
-  if(cache.restore.length&&!server.length){
-    for(const i of cache.restore){const lid=ideaLocalId();next.ideas.push({...ideaBody(i),id:lid});next.dirty.push(lid);restored++}
-  }
+  // Ideas from a restored backup that the server already knew. One the
+  // server still has is dropped: the server's copy is newer. One the server
+  // no longer has may have been deleted on purpose (here or on another
+  // device), or the store may be new. The app cannot tell these apart, so
+  // nothing comes back by itself: they wait for the owner's own answer
+  // (ideasRestoreDecide), and stay out of the list until then.
+  next.restore=cache.restore.filter(i=>!serverIds.has(i.id));
   ideasCacheWrite(next);
-  return {ok:true,count:next.ideas.length,pending:next.dirty.length+next.deleted.length,conflicts,full,restored,skipped:cache.restore.length-restored};
+  return {ok:true,count:next.ideas.length,pending:next.dirty.length+next.deleted.length,conflicts,full,restorable:next.restore.length,skipped:cache.restore.length-next.restore.length};
 }
 /* Save one idea: server first when signed in; the cache always ends up
    holding what the owner sees, with a dirty mark when the server has not
@@ -1312,8 +1314,12 @@ async function ideaSave(raw,fetchImpl){
   const token=typeof proDeviceToken==="function"?proDeviceToken():"";
   const existing=clean.id?cache.ideas.find(i=>i.id===clean.id):null;
   const server=existing&&!existing.id.startsWith("loc");
+  // The version the form was opened on, not the one in the cache now: if a
+  // sync brought a newer version while the form was open, the Worker must
+  // still see this edit as made from the older one and refuse it (409).
+  const baseVersion=Number.isSafeInteger(clean.version)&&clean.version>=1?clean.version:(existing&&existing.version)||1;
   if(token&&server){
-    const r=await ideasApi("/pro/ideas/update",{method:"POST",body:{id:existing.id,baseVersion:existing.version||1,idea:ideaBody(clean)}},fetchImpl);
+    const r=await ideasApi("/pro/ideas/update",{method:"POST",body:{id:existing.id,baseVersion,idea:ideaBody(clean)}},fetchImpl);
     if(r.ok&&r.data.idea){const saved=sanitizeIdea(r.data.idea);setIdea(cache,existing.id,saved);undirty(cache,existing.id);ideasCacheWrite(cache);return {ok:true,idea:saved,synced:true}}
     if(r.status===401)return {ok:false,reason:"expired"};
     if(r.status===409&&r.data&&r.data.idea){
@@ -1336,7 +1342,7 @@ async function ideaSave(raw,fetchImpl){
   // idea keeps the version it was made from, so the Worker can still refuse
   // it later if another device changed the idea meanwhile.
   let local;
-  if(existing){local={...clean,id:existing.id};if(existing.version)local.version=existing.version;else delete local.version;setIdea(cache,existing.id,local)}
+  if(existing){local={...clean,id:existing.id};if(server)local.version=baseVersion;else delete local.version;setIdea(cache,existing.id,local)}
   else{local={...ideaBody(clean),id:ideaLocalId()};cache.ideas.unshift(local)}
   if(!cache.dirty.includes(local.id))cache.dirty.push(local.id);
   ideasCacheWrite(cache);
@@ -1364,18 +1370,29 @@ async function ideaRemove(id,fetchImpl){
   ideasCacheWrite(cache);
   return {ok:true,synced:false};
 }
+/* The owner's answer about backup ideas the server no longer has: yes
+   queues them as new ideas (they upload on the next sync), no drops them. */
+function ideasRestoreDecide(bringBack){
+  if(!ideasAllowed())return 0;
+  const cache=ideasCacheRead();let n=0;
+  if(bringBack)for(const i of cache.restore){const lid=ideaLocalId()+n;cache.ideas.push({...ideaBody(i),id:lid});cache.dirty.push(lid);n++}
+  cache.restore=[];ideasCacheWrite(cache);
+  return n;
+}
 /* Backup: ideas ride as their own section (a snapshot of the cache, which
    mirrors the server). Undefined when there is nothing to carry, so a
    backup made without ideas keeps the exact old shape. */
 function collectIdeasBackup(){
+  // Ideas carry costs and prices: only the owner's backup includes them.
+  if(!ideasAllowed())return undefined;
   const vis=ideasVisible(ideasCacheRead());
   return vis.length?vis.map(i=>sanitizeIdea(i)):undefined;
 }
 /* Restore never overwrites and never revives. An idea that was never
    uploaded (no server id) is queued as a new idea. An idea the server
-   already knew is held aside; the next sync brings it back only if the
-   server has no ideas at all, and drops it otherwise, because the server's
-   copy is newer (or the idea was deleted on purpose). */
+   already knew is held aside; the next sync drops it if the server still
+   has it (the server's copy is newer), and otherwise asks the owner
+   whether to bring it back, because it may have been deleted on purpose. */
 function mergeIdeasBackup(section){
   if(!Array.isArray(section)||!ideasAllowed())return 0;
   const cache=ideasCacheRead();let added=0;
@@ -4213,11 +4230,19 @@ function renderIdeas(){
   box.querySelectorAll("[data-ifilter]").forEach(b=>b.onclick=()=>{ideasFilter=b.dataset.ifilter;renderIdeas()});
   $("ideaAddFile").onclick=()=>{ideaFileTarget={mode:"new"};$("ideaFile").click()};
   $("ideaAddManual").onclick=()=>ideaSheet(null);
-  $("ideaSyncNow").onclick=async()=>{const r=await ideasSync();renderIdeas();toast(r.ok?(r.conflicts?"تمت المزامنة ✓ — "+fmt(r.conflicts,0)+" تعديل انعدل من جهاز ثاني، فانحفظ تعديلك كنسخة ثانية":r.full?"تمت المزامنة، بس وصلت للحد الأقصى (500 فكرة)":"تمت المزامنة ✓"):r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"تعذرت المزامنة — الأفكار محفوظة وبتنرفع لاحقًا")};
+  $("ideaSyncNow").onclick=async()=>{const r=await ideasSync();renderIdeas();if(r.ok&&r.restorable){askIdeasRestore(r.restorable);return}toast(r.ok?(r.conflicts?"تمت المزامنة ✓ — "+fmt(r.conflicts,0)+" تعديل انعدل من جهاز ثاني، فانحفظ تعديلك كنسخة ثانية":r.full?"تمت المزامنة، بس وصلت للحد الأقصى (500 فكرة)":"تمت المزامنة ✓"):r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"تعذرت المزامنة — الأفكار محفوظة وبتنرفع لاحقًا")};
   box.querySelectorAll("[data-iedit]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.iedit);if(i)ideaSheet(i)});
   box.querySelectorAll("[data-idelete]").forEach(b=>b.onclick=async()=>{const i=vis.find(x=>x.id===b.dataset.idelete);if(!i)return;const r=await ideaRemove(i.id);renderIdeas();toast(r.ok?"انحذفت الفكرة":r.reason==="conflict"?"انعدلت الفكرة من جهاز ثاني، فما انحذفت. شوف آخر نسخة":r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"ما قدرت أحذفها")});
   box.querySelectorAll("[data-icalc]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.icalc);if(i)ideaCalcSheet(i,null)});
   box.querySelectorAll("[data-iborrow]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.iborrow);if(i)borrowIdeaToCalc(i)});
+}
+/* Backup ideas the server no longer has come back only on the owner's yes. */
+function askIdeasRestore(n){
+  if(!ideasAllowed()||!n)return;
+  const yes=confirm(`النسخة الاحتياطية فيها ${fmt(n,0)} فكرة مو موجودة الحين. يمكن انحذفت عمدًا من هالجهاز أو من جهاز ثاني. ترجعها؟`);
+  const got=ideasRestoreDecide(yes);
+  if(yes){renderIdeas();toast(`رجعت ${fmt(got,0)} فكرة، وبتنرفع مع المزامنة`);ideasSync().then(r=>{if(r.ok)renderIdeas()}).catch(()=>{})}
+  else toast("ما رجعت شي من النسخة الاحتياطية");
 }
 function ideaSheet(idea){
   const isNew=!idea;
@@ -4335,7 +4360,7 @@ function route(){
   if(v==="stock")renderStock();
   if(v==="home"){renderHome();renderInbox()}
   if(v==="settings")renderProDevices();
-  if(v==="ideas"){renderIdeas();if(ideasAllowed())ideasSync().then(r=>{if(r.ok)renderIdeas()}).catch(()=>{})}
+  if(v==="ideas"){renderIdeas();if(ideasAllowed())ideasSync().then(r=>{if(r.ok){renderIdeas();if(r.restorable)askIdeasRestore(r.restorable)}}).catch(()=>{})}
   if(!$("sheet").hidden)closeSheet();
   window.scrollTo(0,0);
 }

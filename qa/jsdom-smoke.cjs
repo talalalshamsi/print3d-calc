@@ -338,6 +338,27 @@ ok(!!$("ideasSignIn"),"ideas sign-in button renders");
 ok(!!$("fromIdea"),"calculator has the borrow-from-ideas button");
 ok(!w.localStorage.getItem("p3dcalc_ideas_cache_v1"),"no ideas cache is written while signed out");
 nav("home");
+// ChatGPT F03 on #60: the real home «backup now» button. The owner's backup
+// carries the ideas; another profile's backup never does.
+{
+  const blobs=[];const realURL=w.URL.createObjectURL;
+  w.URL.createObjectURL=b=>{blobs.push(b);return "blob:x"};
+  w.localStorage.setItem("p3dcalc_ideas_cache_v1",JSON.stringify({ideas:[{id:"srv0000000000001",name:"فكرة سرية",stage:"idea",material:"",note:"",version:1,lastCalc:{cost:9,price:20,at:"2026-12-26"}}],dirty:[],deleted:[],restore:[]}));
+  const lastBackup=async()=>{await new Promise(r=>setTimeout(r,30));const b=blobs.at(-1);if(!b)return null;const t=await new Promise(r=>{const fr=new w.FileReader();fr.onload=()=>r(fr.result);fr.readAsText(b)});return JSON.parse(t)};
+  $("backupNow").click();
+  let bk=await lastBackup();
+  ok(bk&&Array.isArray(bk.ideas)&&bk.ideas[0].name==="فكرة سرية","owner backup from the home button carries the ideas");
+  $("userPill").click();[...d.querySelectorAll("#sheetBody button[data-uid]")][1].click();
+  ok(d.body.dataset.role==="production","switched to production for the backup check");
+  const before=blobs.length;
+  $("backupNow").click();
+  bk=await lastBackup();
+  ok(blobs.length===before+1&&bk&&!("ideas" in bk)&&!JSON.stringify(bk).includes("فكرة سرية"),"a production profile's backup from the same button carries no ideas");
+  $("userPill").click();[...d.querySelectorAll("#sheetBody button[data-uid]")][0].click();
+  ok(d.body.dataset.role==="owner","back to owner after the backup check");
+  w.localStorage.removeItem("p3dcalc_ideas_cache_v1");
+  w.URL.createObjectURL=realURL;
+}
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
 store.p3dcalc_lang_v1="en";

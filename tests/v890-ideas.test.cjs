@@ -31,7 +31,7 @@ function loadIdeas(proDeviceCallImpl){
     Date,Math,JSON,Set,Map,Array,Object,String,Number,Promise,
   };
   vm.createContext(ctx);
-  vm.runInContext(core+'\n'+sync+'\nthis.api={sanitizeIdea,ideaEstimate,partFromIdea,IDEA_STAGES,IDEAS_CACHE_KEY,ideasCacheRead,ideasCacheWrite,ideasVisible,ideasSync,ideaSave,ideaRemove,collectIdeasBackup,mergeIdeasBackup};',ctx);
+  vm.runInContext(core+'\n'+sync+'\nthis.api={sanitizeIdea,ideaEstimate,partFromIdea,IDEA_STAGES,IDEAS_CACHE_KEY,ideasCacheRead,ideasCacheWrite,ideasVisible,ideasSync,ideaSave,ideaRemove,collectIdeasBackup,mergeIdeasBackup,ideasRestoreDecide};',ctx);
   return {api:ctx.api,store,ctx,writes};
 }
 /* A tiny in-test stand-in for the Worker's /pro/ideas endpoints (same
@@ -257,7 +257,7 @@ test('backup carries ideas as their own section and restores them as pending upl
   assert.equal(b.api.ideasCacheRead().dirty.length,0);
   assert.equal(b.api.ideasCacheRead().restore.length,1);
   const r=await b.api.ideasSync();
-  assert.equal(r.ok,true);assert.equal(r.restored,0);assert.equal(r.skipped,1,'the server already has ideas, so the backup copy is dropped');
+  assert.equal(r.ok,true);assert.equal(r.restorable,0);assert.equal(r.skipped,1,'the server already has that idea, so the backup copy is dropped');
   assert.equal(w.rows.size,1,'nothing duplicated on the server');
   assert.equal(b.api.ideasVisible(b.api.ideasCacheRead()).length,1);
   assert.equal(b.api.ideasCacheRead().restore.length,0);
@@ -374,9 +374,13 @@ test('A4: an old backup restored on a fresh device neither overwrites nor revive
   const fresh=loadIdeas(w.call);
   assert.equal(fresh.api.mergeIdeasBackup(oldBackup),2);
   const r=await fresh.api.ideasSync();
-  assert.equal(r.ok,true);assert.equal(r.restored,0);
-  assert.equal(w.rows.size,1,'the deleted idea is not brought back');
+  assert.equal(r.ok,true);assert.equal(r.restorable,1,'the deleted idea waits for the owner\'s answer');
+  assert.equal(w.rows.size,1,'the deleted idea is not brought back by itself');
   assert.equal(w.rows.get(keep.id).note,'أحدث','the newer edit is not overwritten');
+  assert.equal(fresh.api.ideasVisible(fresh.api.ideasCacheRead()).length,1,'it does not show in the list either');
+  assert.equal(fresh.api.ideasRestoreDecide(false),0);
+  await fresh.api.ideasSync();
+  assert.equal(w.rows.size,1);assert.equal(fresh.api.ideasCacheRead().restore.length,0,'after a no it is gone');
 });
 test('A4: a backup brings ideas back when the server has none at all',async()=>{
   const w=fakeWorker();
@@ -387,9 +391,28 @@ test('A4: a backup brings ideas back when the server has none at all',async()=>{
   const fresh=loadIdeas(w.call);
   fresh.api.mergeIdeasBackup(backup);
   const r=await fresh.api.ideasSync();
-  assert.equal(r.restored,2);
+  assert.equal(r.restorable,2,'an empty server does not bring them back by itself');
+  assert.equal(w.rows.size,0);
+  assert.equal(fresh.api.ideasRestoreDecide(true),2,'the owner said yes');
   await fresh.api.ideasSync();
   assert.deepEqual([...w.rows.values()].map(i=>i.name).sort(),['اثنين','واحد']);
+});
+test('F04: deleting the last idea on purpose, then an old backup, brings nothing back without a yes',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call);
+  const only=(await a.api.ideaSave({name:'الأخيرة'})).idea;
+  const backup=a.api.collectIdeasBackup();
+  await a.api.ideaRemove(only.id);
+  assert.equal(w.rows.size,0,'the owner deleted the last idea');
+  assert.equal(a.api.mergeIdeasBackup(backup),1);
+  const r=await a.api.ideasSync();
+  assert.equal(r.ok,true);assert.equal(r.restorable,1);
+  assert.equal(w.rows.size,0,'not revived by the sync');
+  assert.equal(a.api.ideasVisible(a.api.ideasCacheRead()).length,0);
+  await a.api.ideasSync();
+  assert.equal(w.rows.size,0,'still not revived on the next sync');
+  assert.match(app,/function askIdeasRestore\(n\)\{\n  if\(!ideasAllowed\(\)\|\|!n\)return;\n  const yes=confirm\(/);
+  assert.match(app,/if\(r\.ok&&r\.restorable\)\{askIdeasRestore\(r\.restorable\);return\}/);
 });
 test('A4: ideas never uploaded are restored as new ideas',async()=>{
   const w=fakeWorker();
@@ -410,6 +433,76 @@ test('A2: a non-owner profile neither sees nor changes ideas',async()=>{
   assert.equal(w.rows.size,1);
   assert.match(app,/if\(!ideasAllowed\(\)\)\{box\.innerHTML='<section class="card"><p class="note">أفكار الطباعة للمالك بس\.<\/p><\/section>';return\}/);
   assert.match(app,/\$\("fromIdea"\)\.onclick=\(\)=>\{\n  if\(!ideasAllowed\(\)\)/);
+});
+test('F02: a form opened on an older version saves as a copy even after a sync refreshed the cache',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call),b=loadIdeas(w.call);
+  const made=(await a.api.ideaSave({name:'كوب',note:'أصل'})).idea;
+  await b.api.ideasSync();
+  const opened={...b.api.ideasCacheRead().ideas[0]};          // the form opens on version 1
+  assert.equal(opened.version,1);
+  await a.api.ideaSave({...made,note:'تعديل أ'});            // another device makes version 2
+  await b.api.ideasSync();                                     // b's cache now holds version 2
+  assert.equal(b.api.ideasCacheRead().ideas[0].version,2);
+  const r=await b.api.ideaSave({...opened,note:'تعديل ب من النموذج القديم'});
+  assert.equal(r.ok,true);assert.equal(r.conflict,true,'refused as stale, not saved over version 2');
+  assert.equal(w.rows.get(made.id).note,'تعديل أ','the newer edit stays');
+  assert.ok([...w.rows.values()].some(i=>i.note==='تعديل ب من النموذج القديم'&&/نسخة من هالجهاز/.test(i.name)),'the old-form edit is kept as a copy');
+});
+test('F02: an offline save from an old form keeps the form\'s version, so the Worker refuses it later',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call),b=loadIdeas(w.call);
+  const made=(await a.api.ideaSave({name:'صحن'})).idea;
+  await b.api.ideasSync();
+  const opened={...b.api.ideasCacheRead().ideas[0]};
+  await a.api.ideaSave({...made,note:'أحدث'});
+  await b.api.ideasSync();
+  b.ctx.proDeviceCall=async()=>({status:0,ok:false,data:{}});
+  const off=await b.api.ideaSave({...opened,note:'بدون نت'});
+  assert.equal(off.synced,false);
+  assert.equal(b.api.ideasCacheRead().ideas.find(i=>i.id===made.id).version,1,'queued with the version the form opened on');
+  b.ctx.proDeviceCall=w.call;
+  const r=await b.api.ideasSync();
+  assert.equal(r.conflicts,1);assert.equal(w.rows.get(made.id).note,'أحدث');
+});
+test('F03: a non-owner backup carries no ideas',async()=>{
+  const w=fakeWorker();
+  const {api,ctx}=loadIdeas(w.call);
+  await api.ideaSave({name:'تكلفة سرية',lastCalc:{cost:5,price:9,at:'2026-12-26'}});
+  assert.equal(api.collectIdeasBackup().length,1,'the owner backup has it');
+  ctx.curRole=()=>'production';
+  assert.equal(api.collectIdeasBackup(),undefined,'production backup has no ideas section');
+  ctx.curRole=()=>'staff';
+  assert.equal(api.collectIdeasBackup(),undefined,'staff backup has no ideas section');
+});
+test('F01: ideas calls go through the real proDeviceCall with this device\'s key',async()=>{
+  const devices=app.slice(app.indexOf('/* BEGIN PRO DEVICES */'),app.indexOf('/* END PRO DEVICES */'));
+  const TOKEN='pd1.'+'Q'.repeat(16)+'.'+'w'.repeat(43);
+  const store=new Map();
+  const seen=[],rows=[];
+  const ctx={
+    localStorage:{getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)},
+    WEB_SYNC_API_DEFAULT:'https://incira-orders-api.example',
+    AbortController,setTimeout,clearTimeout,Date,Math,JSON,Set,Map,Array,Object,String,Number,Promise,RegExp,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(devices+'\n'+core+'\n'+sync+'\nthis.api={ideasSync,ideaSave,ideaRemove,PRO_DEVICE_KEY};',ctx);
+  store.set(ctx.api.PRO_DEVICE_KEY,TOKEN);
+  const fetchImpl=async(url,opts)=>{
+    seen.push({url,auth:opts.headers.Authorization,method:opts.method});
+    if(opts.headers.Authorization!=='Bearer '+TOKEN)return {status:401,ok:false,json:async()=>({error:'device'})};
+    if(url.endsWith('/pro/ideas')&&opts.method==='POST'){rows.push({...JSON.parse(opts.body).idea,id:'srv0000000000009',version:1});return {status:200,ok:true,json:async()=>({ok:true,idea:rows[0]})}}
+    if(url.endsWith('/pro/ideas/delete')){rows.length=0;return {status:200,ok:true,json:async()=>({ok:true})}}
+    return {status:200,ok:true,json:async()=>({ok:true,ideas:rows.slice()})};
+  };
+  const saved=await ctx.api.ideaSave({name:'بمفتاح الجهاز'},fetchImpl);
+  assert.equal(saved.ok,true);assert.equal(saved.synced,true,'a real device saves straight to the server');
+  const s=await ctx.api.ideasSync(fetchImpl);
+  assert.equal(s.ok,true,'sync is not refused');
+  const del=await ctx.api.ideaRemove(saved.idea.id,fetchImpl);
+  assert.equal(del.synced,true);
+  assert.deepEqual(seen.map(c=>c.method+' '+c.url.replace('https://incira-orders-api.example','')),['POST /pro/ideas','GET /pro/ideas','POST /pro/ideas/delete']);
+  for(const c of seen)assert.equal(c.auth,'Bearer '+TOKEN,'every ideas call carries the device key: '+c.method+' '+c.url);
 });
 test('cap: the 501st idea is refused and nothing is queued',async()=>{
   const full=async(p,o)=>p==='/pro/ideas'&&o&&o.method==='POST'?{status:409,ok:false,data:{error:'too many ideas',max:500}}:{status:200,ok:true,data:{ok:true,ideas:[]}};
