@@ -149,7 +149,8 @@ test('the card is owner-only, clears the password field, and calls only the pinn
   assert.match(app,/if\(v==="settings"\)renderProDevices\(\);/);
 });
 
-test('version is 8.8.0 with a new service worker cache',()=>{
-  assert.match(app,/const APP_VERSION="8\.8\.0";/);
-  assert.match(sw,/const VERSION = "v55";/);
+test('version 8.8.0 or later with service worker cache v55 or later',()=>{
+  const v=app.match(/const APP_VERSION="(\d+)\.(\d+)\.(\d+)";/);assert.ok(v);
+  const [a,b,c]=v.slice(1).map(Number);assert.ok(a>8||a===8&&(b>8||b===8&&c>=0),v[0]);
+  const w=sw.match(/const VERSION = "v(\d+)";/);assert.ok(w&&Number(w[1])>=55,w&&w[0]);
 });

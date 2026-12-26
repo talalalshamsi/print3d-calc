@@ -1,0 +1,214 @@
+// V8.7.7 — automatic Shopify-order sync (shop.incira.ae → INCIRA PRO),
+// phase 1 of the approved INCIRA full-link plan (owner, 2026-12-25).
+// Same security contract as the website sync (v86 tests):
+//  - READ-ONLY client: only GET /admin/shopify-orders, with the SAME
+//    dedicated read-only key as website orders (shared memory variable);
+//  - the key never reaches localStorage, pro, a backup, or any output;
+//  - landing rule: digital + paid-in-full → confirmed; everything else →
+//    web-pending draft; test orders always flagged drafts; cancelled
+//    orders never import; a digital order never carries a delivery fee.
+// ALL tests run against a LOCAL MOCK of the Worker contract (stubbed
+// fetch). Synthetic data and synthetic keys only.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const source = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+
+const plain = x => JSON.parse(JSON.stringify(x));
+const RO = ['READ', 'ONLY', 'TEST', 'KEY', '9f27'].join('-');
+const API = 'https://incira-orders-api.almazaji-ad.workers.dev';
+const item = (serviceType, over = {}) => ({ title: 'بند ' + serviceType, quantity: 1, requiresShipping: serviceType === 'print3d', serviceType, ...over });
+const srow = (id, over = {}) => ({
+  shopifyId: String(id), ref: 'SHOP-' + (1000 + id), name: 'عميلة متجر ' + id, phone: '0500000000', email: '',
+  serviceType: 'digital', items: [item('digital')], total: 20, totalReceived: 20, deliveryFee: 0,
+  financialStatus: 'PAID', gateway: 'Ziina', test: false, cancelled: false,
+  createdAt: '2026-12-24T10:00:00Z', updatedAt: '2026-12-24T10:0' + id + ':00Z', ...over,
+});
+const ROWS = [
+  srow(1, { deliveryFee: 15 }), // worker must never send this for digital; PRO asserts 0 anyway
+  srow(2, { serviceType: 'print3d', items: [item('print3d')], total: 380, totalReceived: 175, deliveryFee: 30, financialStatus: 'PARTIALLY_PAID' }),
+  srow(3, { serviceType: 'coordination', items: [item('coordination', { requiresShipping: false })], total: 350, totalReceived: 350 }),
+  srow(4, { test: true }),
+  srow(5, { cancelled: true }),
+  srow(6, { shopifyId: 'not-a-number' }), // malformed: counted invalid, blocks nothing
+  srow(7, { total: 45, totalReceived: 20, financialStatus: 'PARTIALLY_PAID' }),
+];
+
+function setup({ roleBlocked = false, storageBlocked = false, store = new Map() } = {}) {
+  const a0 = source.indexOf('function parseWebRequests'), a1 = source.indexOf('/* END WEB ORDER SYNC */', a0);
+  const b0 = source.indexOf('/* BEGIN SHOPIFY ORDER SYNC */'), b1 = source.indexOf('/* END SHOPIFY ORDER SYNC */', b0);
+  assert.ok(a0 >= 0 && a1 > a0 && b0 >= 0 && b1 > b0, 'both sync slices present');
+  const flags = { failSave: false };
+  const localStorage = {
+    getItem: k => store.has(k) ? store.get(k) : null,
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: k => store.delete(k),
+  };
+  const toasts = [], logs = [];
+  let n = 0;
+  const c = vm.createContext({
+    pro: { cur: 'u1', serviceDrafts: [], acc: [], users: [{ id: 'u1', role: 'owner' }] },
+    storageBlocked, roleBlocksView: () => roleBlocked, curRole: () => roleBlocked ? 'staff' : 'owner', AbortController, setTimeout, clearTimeout, URLSearchParams,
+    clone: x => JSON.parse(JSON.stringify(x)), uid: () => 'draft' + (++n),
+    savePro() { if (flags.failSave) throw Error('storage'); },
+    sheet() {}, closeSheet() {}, toast(...a) { toasts.push(a.map(String).join(' ')); }, refreshAll() {}, esc: String,
+    console: { log(...a) { logs.push(a.map(String).join(' ')); }, error(...a) { logs.push(a.map(String).join(' ')); }, warn(...a) { logs.push(a.map(String).join(' ')); } },
+    num: (v, def = 0) => { const x = parseFloat(v); return isFinite(x) && x >= 0 ? x : def; },
+    localStorage,
+  });
+  // The shopify block lives inside the web slice's span in app.js (before
+  // the BEGIN WEB ORDER SYNC marker); cut it out of the web slice and run
+  // it exactly once, after the web slice it depends on.
+  const webSlice = source.slice(a0, a1).replace(source.slice(b0, b1 + '/* END SHOPIFY ORDER SYNC */'.length), '');
+  vm.runInContext(webSlice + '\n' + source.slice(b0, b1 + '/* END SHOPIFY ORDER SYNC */'.length), c);
+  return { c, store, flags, toasts, logs };
+}
+
+// Local mock of the Worker shopify contract: GET-only, dedicated key,
+// scope shopify:read, updated_at >= since, offset cursor paging (page 3).
+function shopifyFetch(rows, { scope = 'shopify:read' } = {}) {
+  const calls = [];
+  const impl = async (url, opts = {}) => {
+    calls.push({ url, opts });
+    const u = new URL(url);
+    if (!u.pathname.endsWith('/admin/shopify-orders') || (opts.method || 'GET') !== 'GET') return { ok: false, status: 403, json: async () => ({ ok: false, error: 'forbidden' }) };
+    if ((opts.headers || {}).Authorization !== 'Bearer ' + RO || opts.headers['X-INCIRA-SYNC'] !== '1') return { ok: false, status: 401, json: async () => ({ ok: false, error: 'unauthorized' }) };
+    const since = u.searchParams.get('since');
+    const eligible = rows.filter(r => !since || String(r.updatedAt) >= since);
+    const off = Number(u.searchParams.get('cursor') || 0);
+    const page = eligible.slice(off, off + 3);
+    const next = off + 3 < eligible.length ? String(off + 3) : null;
+    return { ok: true, status: 200, json: async () => ({ ok: true, scope, orders: page, nextCursor: next }) };
+  };
+  impl.calls = calls;
+  return impl;
+}
+const byShopId = (c, id) => c.pro.serviceDrafts.find(d => d.shopifyId === String(id));
+
+test('landing rule: digital paid-in-full confirmed; others draft; test flagged; cancelled skipped; malformed isolated', async () => {
+  const { c } = setup();
+  c.setWebSyncToken(RO);
+  const f = shopifyFetch(ROWS);
+  const res = await c.syncShopifyOrders(f);
+  assert.equal(res.ok, true);
+  assert.equal(res.added, 5, JSON.stringify(res));
+  assert.equal(res.invalid, 1);
+  assert.equal(c.pro.serviceDrafts.length, 5);
+  const d1 = byShopId(c, 1);
+  assert.equal(d1.status, 'confirmed');
+  assert.equal(d1.workflowStage, 'confirmed');
+  assert.equal(d1.price, 20); assert.equal(d1.paid, 20);
+  assert.equal(d1.deliveryFee, 0, 'a digital order never carries a delivery fee');
+  assert.equal(d1.type, 'invite'); assert.equal(d1.source, 'shopify'); assert.equal(d1.shopifyRef, 'SHOP-1001');
+  const d2 = byShopId(c, 2);
+  assert.equal(d2.status, 'web-pending'); assert.equal(d2.type, 'print3d');
+  assert.equal(d2.price, 380); assert.equal(d2.paid, 175); assert.equal(d2.deliveryFee, 30);
+  const d3 = byShopId(c, 3);
+  assert.equal(d3.status, 'web-pending', 'coordination never auto-confirms, even when paid');
+  assert.equal(d3.type, 'event');
+  const d4 = byShopId(c, 4);
+  assert.equal(d4.status, 'web-pending'); assert.equal(d4.isTest, true, 'test orders land flagged, never auto-confirmed');
+  const d7 = byShopId(c, 7);
+  assert.equal(d7.status, 'web-pending', 'partially paid digital stays a draft');
+  assert.equal(byShopId(c, 5), undefined, 'cancelled orders are not imported');
+  // Sales-report membership is exactly: confirmed and not cancelled.
+  const inReports = c.pro.serviceDrafts.filter(r => r.status === 'confirmed' && r.workflowStage !== 'cancelled').map(r => r.shopifyId);
+  assert.deepEqual(plain(inReports), ['1'], 'only the real paid digital order enters sales reports');
+  assert.ok(f.calls.every(x => (x.opts.method || 'GET') === 'GET'), 'the client only ever issues GET');
+});
+
+test('dedupe, tombstones and the since high-water mark', async () => {
+  const store = new Map();
+  const { c } = setup({ store });
+  c.setWebSyncToken(RO);
+  await c.syncShopifyOrders(shopifyFetch(ROWS));
+  const cfg1 = c.shopifySyncConfig();
+  assert.equal(cfg1.lastSince, '2026-12-24T10:07:00Z', 'since advances to the newest updatedAt');
+  assert.ok(cfg1.refs.includes('5'), 'the cancelled order is tombstoned');
+  const f2 = shopifyFetch(ROWS);
+  const again = await c.syncShopifyOrders(f2);
+  assert.equal(again.added, 0, 'a re-run imports nothing twice');
+  assert.ok(f2.calls[0].url.includes('since='), 'the next sync sends the high-water mark');
+  // Locally deleting the 3D draft tombstones it: it must never come back.
+  c.pro.serviceDrafts = c.pro.serviceDrafts.filter(d => d.shopifyId !== '2');
+  c.addShopifySyncRefs(['2']);
+  const f3 = shopifyFetch(ROWS);
+  const third = await c.syncShopifyOrders(f3);
+  assert.equal(third.added, 0);
+  assert.equal(byShopId(c, 2), undefined);
+  // The deletion path in the shipped UI tombstones shopify orders too.
+  const del = source.slice(source.indexOf('function openServiceDelete('), source.indexOf('function openServiceCancel('));
+  assert.match(del, /gone\.shopifyId\)addShopifySyncRefs\(\[gone\.shopifyId\]\)/);
+});
+
+test('credential: shared session key, memory-only, never persisted anywhere', async () => {
+  const { c, store, toasts, logs } = setup();
+  const f0 = shopifyFetch(ROWS);
+  const noKey = await c.syncShopifyOrders(f0);
+  assert.deepEqual(plain({ ok: noKey.ok, reason: noKey.reason }), { ok: false, reason: 'unconfigured' });
+  assert.equal(f0.calls.length, 0, 'no network call without the session key');
+  c.setWebSyncToken(RO);
+  assert.equal((await c.syncShopifyOrders(shopifyFetch(ROWS))).ok, true);
+  const dump = [...store.values()].join('\n');
+  assert.ok(!dump.includes(RO), 'the key is in no localStorage value');
+  assert.ok(!JSON.stringify(c.pro).includes(RO), 'the key is in no order record');
+  assert.ok(!JSON.stringify(c.collectShopifySyncBackup() || {}).includes(RO), 'the key is in no backup section');
+  assert.ok(!toasts.join('\n').includes(RO) && !logs.join('\n').includes(RO), 'the key is in no toast or log');
+  const cfg = JSON.parse(store.get('p3dcalc_shopifysync_v1:u1'));
+  assert.ok(!('token' in cfg) && !('key' in cfg), 'the persisted shopify config carries no credential field');
+});
+
+test('wrong scope is treated as unauthorized and the key is forgotten', async () => {
+  const { c } = setup();
+  c.setWebSyncToken(RO);
+  const res = await c.syncShopifyOrders(shopifyFetch(ROWS, { scope: 'inbox:read' }));
+  assert.deepEqual(plain({ ok: res.ok, reason: res.reason }), { ok: false, reason: 'unauthorized' });
+  assert.equal(c.webSyncHasToken(), false);
+  assert.equal(c.pro.serviceDrafts.length, 0);
+});
+
+test('atomicity: a storage failure lands nothing and advances nothing', async () => {
+  const { c, flags } = setup();
+  c.setWebSyncToken(RO);
+  flags.failSave = true;
+  const res = await c.syncShopifyOrders(shopifyFetch(ROWS));
+  assert.deepEqual(plain({ ok: res.ok, reason: res.reason }), { ok: false, reason: 'storage' });
+  assert.equal(c.pro.serviceDrafts.length, 0);
+  const cfg = c.shopifySyncConfig();
+  assert.equal(cfg.refs.length, 0); assert.equal(cfg.lastSince, '');
+  flags.failSave = false;
+  const retry = await c.syncShopifyOrders(shopifyFetch(ROWS));
+  assert.equal(retry.added, 5, 'the retry lands the whole batch exactly once');
+});
+
+test('backup carries shopify tombstones; a restore keeps deleted orders deleted', async () => {
+  const store = new Map();
+  const a = setup({ store });
+  a.c.setWebSyncToken(RO);
+  await a.c.syncShopifyOrders(shopifyFetch(ROWS));
+  a.c.pro.serviceDrafts = a.c.pro.serviceDrafts.filter(d => d.shopifyId !== '2');
+  a.c.addShopifySyncRefs(['2']);
+  const section = a.c.collectShopifySyncBackup();
+  assert.ok(section && section.users.u1.refs.includes('2'));
+  const b = setup({ store: new Map() });
+  // A real restore brings the surviving drafts back with the backup; the
+  // merged tombstones must stop ONLY the locally deleted one returning.
+  b.c.pro.serviceDrafts = plain(a.c.pro.serviceDrafts);
+  b.c.mergeShopifySyncBackup(section);
+  b.c.setWebSyncToken(RO);
+  const res = await b.c.syncShopifyOrders(shopifyFetch(ROWS));
+  assert.equal(byShopId(b.c, 2), undefined, 'the tombstoned order stays deleted after a restore');
+  assert.equal(res.added, 0, 'restored drafts dedupe by their own shopifyId');
+  assert.equal(b.c.pro.serviceDrafts.length, 4);
+});
+
+test('bundle scan: no hardcoded credential ships in the shopify slice', () => {
+  const b0 = source.indexOf('/* BEGIN SHOPIFY ORDER SYNC */'), b1 = source.indexOf('/* END SHOPIFY ORDER SYNC */');
+  const slice = source.slice(b0, b1);
+  assert.ok(!/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/.test(slice), 'no literal Bearer <redacted> in the slice');
+  assert.ok(!slice.includes(RO), 'no key value in the slice');
+  assert.match(slice, /\/admin\/shopify-orders/, 'the slice targets the shopify sync route');
+  assert.ok(!/method:\s*"(POST|PUT|DELETE|PATCH)"/.test(slice), 'the slice issues no write method');
+});
