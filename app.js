@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.8.0";
+const APP_VERSION="8.8.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -1085,7 +1085,7 @@ async function renderProDevices(msg){
       const pass=$("devPass"),btn=$("devLogin");btn.disabled=true;
       const res=await proDeviceLogin(pass.value,$("devName").value);
       pass.value="";btn.disabled=false;
-      if(res.ok){toast("دخل هالجهاز ✓");renderProDevices()}else renderProDevices(PRO_DEVICE_MSG[res.reason]||PRO_DEVICE_MSG.connection);
+      if(res.ok){toast("دخل هالجهاز ✓");renderProDevices();if(typeof autoSyncInbox==="function")autoSyncInbox(false)}else renderProDevices(PRO_DEVICE_MSG[res.reason]||PRO_DEVICE_MSG.connection);
     };
     return;
   }
@@ -1167,8 +1167,21 @@ function forgetWebSyncKey(){
 function restoreWebSyncKey(){
   if(webSyncHasToken())return true;
   if(!canSyncWebOrders())return false;
-  const v=webSyncRemembered(pro.cur);if(!v)return false;
-  setWebSyncToken(v);return true;
+  const v=webSyncRemembered(pro.cur);if(v){setWebSyncToken(v);return true}
+  return !!webSyncDeviceToken();
+}
+/* V8.8.1 (Talal, 26 Dec 2026: «أجهزتي تكفي»): a device signed in through
+   «أجهزتي» needs no read-only key. When this device has no read key, the
+   sync and the push registration send its device key on the very same
+   read-only routes. A read key, when there is one, is still used first and
+   behaves exactly as before. A device key the Worker no longer accepts
+   (removed, idle 90 days, admin password changed) is forgotten here. */
+function webSyncDeviceToken(){try{return typeof proDeviceToken==="function"?proDeviceToken():""}catch(e){return ""}}
+function webSyncCredential(){
+  if(!canSyncWebOrders())return null;
+  if(webSyncHasToken())return {kind:"read",token:webSyncToken};
+  const d=webSyncDeviceToken();
+  return d?{kind:"device",token:d}:null;
 }
 function webSyncConfig(){
   const empty={api:"",refs:[],lastSyncAt:0,lastOkAt:0};
@@ -1244,7 +1257,7 @@ async function webSyncFetchInbox(fetchImpl,base,token){
       if(r.status===401||r.status===403){
         let code="";
         try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
-        throw new Error(code==="expired"?"expired":"unauthorized");
+        throw new Error(code==="expired"?"expired":code==="device"?"device":"unauthorized");
       }
       if(!r.ok)throw new Error("connection");
       const j=await r.json();
@@ -1262,15 +1275,24 @@ async function webSyncFetchInbox(fetchImpl,base,token){
 }
 async function syncWebOrders(fetchImpl){
   if(!canSyncWebOrders())return {ok:false,reason:"permission"};
-  const owner=pro.cur,cfg=webSyncConfig(),token=webSyncToken;
-  if(!webSyncHasToken())return {ok:false,reason:"unconfigured"};
+  const owner=pro.cur,cfg=webSyncConfig(),cred=webSyncCredential();
+  if(!cred)return {ok:false,reason:"unconfigured"};
+  const token=cred.token;
   let rows;
   try{rows=await webSyncFetchInbox(fetchImpl,webSyncApiBase(),token)}catch(e){
-    const reason=e&&e.message==="expired"?"expired":e&&e.message==="unauthorized"?"unauthorized":"connection";
+    const m=e&&e.message;
+    if(cred.kind==="device"){
+      // Only the Worker's own "device" answer signs this device out; any
+      // other refusal (an older Worker, a blocked origin) keeps the key.
+      if(m==="device"){if(webSyncDeviceToken()===token&&typeof setProDeviceToken==="function")setProDeviceToken("");return {ok:false,reason:"device"}}
+      return {ok:false,reason:m==="unauthorized"||m==="expired"?"unsupported":"connection"};
+    }
+    const reason=m==="expired"?"expired":m==="unauthorized"||m==="device"?"unauthorized":"connection";
     if(reason!=="connection"&&webSyncOwner===owner&&webSyncToken===token)forgetWebSyncKey();
     return {ok:false,reason};
   }
-  if(pro.cur!==owner||!canSyncWebOrders()||!webSyncHasToken()||webSyncToken!==token)return {ok:false,reason:"permission"};
+  const still=webSyncCredential();
+  if(pro.cur!==owner||!still||still.token!==token)return {ok:false,reason:"permission"};
   const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
   const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.webId).filter(Boolean),...cfg.refs]);
   const added=[];let invalid=0;
@@ -1298,7 +1320,7 @@ async function syncWebOrders(fetchImpl){
 function openWebSync(){
   if(!canSyncWebOrders())return;
   const owner=pro.cur,cfg=webSyncConfig();
-  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p><label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><label class="ck sm"><input type="checkbox" data-sync-remember'+(webSyncRemembered(owner)?" checked":"")+'><span>تذكّر المفتاح على هذا الجهاز (الطلبات الجديدة تدخل «الوارد» تلقائيًا)</span></label><p class="note">بدون التذكّر يبقى المفتاح في ذاكرة هذه الجلسة فقط ويُطلب عند كل فتح. مع التذكّر يُحفظ على هذا الجهاز وحده، ولا يدخل أي نسخة احتياطية أو سجل، و«نسيان المفتاح» يمسحه.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()||webSyncRemembered(owner)?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
+  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p>'+(webSyncDeviceToken()?'<p class="note">هالجهاز داخل «أجهزتي»، فالمزامنة تشتغل بدون مفتاح القراءة.</p>':"")+'<label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><label class="ck sm"><input type="checkbox" data-sync-remember'+(webSyncRemembered(owner)?" checked":"")+'><span>تذكّر المفتاح على هذا الجهاز (الطلبات الجديدة تدخل «الوارد» تلقائيًا)</span></label><p class="note">بدون التذكّر يبقى المفتاح في ذاكرة هذه الجلسة فقط ويُطلب عند كل فتح. مع التذكّر يُحفظ على هذا الجهاز وحده، ولا يدخل أي نسخة احتياطية أو سجل، و«نسيان المفتاح» يمسحه.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()||webSyncRemembered(owner)?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
     body.querySelector("[data-sync-manual]").onclick=()=>openWebRequestImport();
     const clear=body.querySelector("[data-sync-clear]");
     if(clear)clear.onclick=()=>{forgetWebSyncKey();closeSheet();renderInbox();toast("نُسي المفتاح من الذاكرة ومن هذا الجهاز")};
@@ -1307,7 +1329,7 @@ function openWebSync(){
       if(!canSyncWebOrders()||pro.cur!==owner)return;
       const typed=body.querySelector("[data-sync-token]").value.trim();
       if(typed)setWebSyncToken(typed);
-      if(!webSyncHasToken()){toast("أدخل مفتاح القراءة أولًا");return}
+      if(!webSyncCredential()){toast("ادخل «أجهزتي» من الإعدادات، أو أدخل مفتاح القراءة");return}
       body.querySelector("[data-sync-token]").value="";
       const remember=body.querySelector("[data-sync-remember]");
       if(remember)rememberWebSyncKey(remember.checked);
@@ -1315,12 +1337,13 @@ function openWebSync(){
       let res;
       try{res=await syncWebOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
       btn.disabled=false;
-      if(!res.ok){toast(res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
+      if(!res.ok){toast(res.reason==="device"?WEB_SYNC_DEVICE_MSG.device:res.reason==="unsupported"?WEB_SYNC_DEVICE_MSG.unsupported:res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
       closeSheet();refreshAll();
       toast(res.added?"تمت مزامنة "+res.added+" طلب جديد للمراجعة":"لا توجد طلبات جديدة");
     };
   });
 }
+const WEB_SYNC_DEVICE_MSG={device:"انتهى دخول هالجهاز — ادخل «أجهزتي» من جديد من الإعدادات",unsupported:"خادم الطلبات للحين يطلب مفتاح القراءة"};
 /* END WEB ORDER SYNC */
 /* V8.7 new-order notifications in INCIRA PRO. The read-only key registers
    this device with the orders Worker; the push carries the order reference
@@ -1338,7 +1361,8 @@ const appInstalled=()=>{try{return navigator.standalone===true||window.matchMedi
 const pushOn=()=>{try{return !!localStorage.getItem(PUSH_FLAG_KEY)}catch(e){return false}};
 function b64uToBytes(s){const b=atob(String(s).replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-String(s).length%4)%4));return Uint8Array.from(b,c=>c.charCodeAt(0))}
 async function pushCall(path,body){
-  const r=await fetch(webSyncApiBase()+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+webSyncToken,"X-INCIRA-SYNC":"1",...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,cache:"no-store",credentials:"omit",redirect:"error"});
+  const cred=webSyncCredential();if(!cred)throw new Error("unauthorized");
+  const r=await fetch(webSyncApiBase()+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+cred.token,"X-INCIRA-SYNC":"1",...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,cache:"no-store",credentials:"omit",redirect:"error"});
   if(r.status===401||r.status===403)throw new Error("unauthorized");
   if(!r.ok)throw new Error("connection");
   return r.json();
@@ -1347,7 +1371,7 @@ async function enableOrderPush(){
   if(!canSyncWebOrders())return;
   if(!pushSupported()){toast("الإشعارات غير مدعومة في هذا المتصفح");return}
   if(!appInstalled()){toast("أضف التطبيق للشاشة الرئيسية وافتحه منها، بعدين فعّل الإشعارات");return}
-  if(!restoreWebSyncKey()){toast("أدخل مفتاح القراءة أول");openWebSync();return}
+  if(!restoreWebSyncKey()){toast("ادخل «أجهزتي» أو أدخل مفتاح القراءة أول");openWebSync();return}
   let perm="default";try{perm=await Notification.requestPermission()}catch(e){}
   if(perm!=="granted"){toast("الإشعارات غير مسموحة — فعّلها من إعدادات الجوال للتطبيق");return}
   try{
@@ -2586,7 +2610,7 @@ function renderInbox(){
   $("inboxCount").hidden=!rows.length;$("inboxCount").textContent=String(rows.length);
   const cfg=webSyncConfig();
   const pb=$("inboxPush");if(pb){pb.hidden=!pushSupported();pb.textContent=pushOn()?"إيقاف الإشعارات":"تفعيل الإشعارات"}
-  $("inboxSum").textContent=webSyncHasToken()||webSyncRemembered(pro.cur)?(cfg.lastOkAt?"آخر مزامنة "+new Date(cfg.lastOkAt).toLocaleTimeString("ar-AE",{hour:"2-digit",minute:"2-digit"}):"المزامنة جاهزة"):"المزامنة تحتاج مفتاح القراءة";
+  $("inboxSum").textContent=webSyncHasToken()||webSyncRemembered(pro.cur)||webSyncDeviceToken()?(cfg.lastOkAt?"آخر مزامنة "+new Date(cfg.lastOkAt).toLocaleTimeString("ar-AE",{hour:"2-digit",minute:"2-digit"}):"المزامنة جاهزة"):"المزامنة تحتاج دخول «أجهزتي» أو مفتاح القراءة";
   $("inboxList").innerHTML=rows.length?rows.slice(0,8).map(x=>'<li><button type="button" class="linkrow" data-inbox="'+esc(x.id)+'"><b>'+esc(x.name)+'</b> · '+esc(SVC_TYPES[x.type]||"طلب")+' · '+(num(x.price)>0?'<span class="num">'+esc(fmt(x.price,2))+'</span> '+esc(S.cur):'بانتظار التسعير')+'<br><small class="note0">مرجع '+esc(String(x.webId||x.id).slice(0,8))+(x.due?' · '+esc(x.due):'')+'</small></button></li>').join(""):'<li class="note0">ما فيه طلبات جديدة.</li>';
 }
 function openInboxOrder(ref,retried){
@@ -2617,6 +2641,7 @@ async function autoSyncInbox(manual){
   try{res=await syncWebOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
   inboxSyncing=false;
   if(res.ok){inboxRejectedShown=false;if(res.added){refreshAll();toast("وصل "+res.added+" طلب جديد في «الوارد»","افتح",()=>{location.hash="home"})}else{renderInbox();if(manual)toast("لا توجد طلبات جديدة")}return}
+  if((res.reason==="device"||res.reason==="unsupported")&&!inboxRejectedShown){inboxRejectedShown=true;toast(WEB_SYNC_DEVICE_MSG[res.reason]);renderInbox();return}
   if((res.reason==="unauthorized"||res.reason==="expired")&&!inboxRejectedShown){inboxRejectedShown=true;toast(res.reason==="expired"?"انتهت صلاحية مفتاح القراءة — أدخله من جديد":"مفتاح القراءة غير مقبول — أدخله من جديد");renderInbox();return}
   if(manual)toast("تعذر الاتصال — جرّب بعد شوي");
 }
