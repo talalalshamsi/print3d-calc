@@ -2874,8 +2874,8 @@ function renderHome(){
   // month
   const mo=today().slice(0,7), mine=jobs.filter(j=>j.R.cur===S.cur), thisMo=mine.filter(j=>String(j.date).startsWith(mo));
   const sum=(a,f)=>a.reduce((s,j)=>s+f(j),0);
-  const hasData=jobs.length||spools.length||exps.length, lb=num(S.lastBackup), ago=lb?Math.floor((Date.now()-lb)/864e5):null;
-  $("backupCard").hidden=!hasData||(ago!=null&&ago<7);
+  const bk=backupReminder({jobs,spools,exps,invs,serviceDrafts:pro&&pro.serviceDrafts,lastBackup:S.lastBackup,now:Date.now()}), ago=bk.ago;
+  $("backupCard").hidden=!bk.show;
   $("backupMsg").textContent=ago==null?"ما خذت نسخة احتياطية أبد. بياناتك موجودة في هالجوال بس، فلو ضاع أو تغيّر تروح كلها.":`آخر نسخة احتياطية قبل ${ago} يوم. خذ وحدة جديدة واحفظها في الملفات أو أرسلها لنفسك.`;
   const idle=customers().filter(c=>c.idle>=60&&c.phone).sort((a,b)=>b.spent-a.spent).slice(0,3);
   $("winCard").hidden=!idle.length;
@@ -3577,6 +3577,18 @@ $("expJson").onclick=async()=>{
   const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined,shopifySync:typeof collectShopifySyncBackup==="function"?collectShopifySyncBackup():undefined}));
   if(ok){S.lastBackup=Date.now();writeLS(K.set,S);renderLastBk();renderHome();toast("تمام، أخذت نسخة احتياطية ✓")}
 };
+/* Weekly backup reminder (V8.7.7): shown when there is anything worth
+   losing and no backup in the last 7 days. Service orders (invitations,
+   styling, website/WhatsApp/Shopify drafts) and financial documents count
+   as data too — before this, a device holding only service orders never
+   showed the reminder. Pure: no DOM, no storage. */
+function backupReminder({jobs,spools,exps,invs,serviceDrafts,lastBackup,now}){
+  const n=a=>Array.isArray(a)?a.length:0;
+  const hasData=n(jobs)+n(spools)+n(exps)+n(invs)+n(serviceDrafts)>0;
+  const lb=Number(lastBackup)>0?Number(lastBackup):0;
+  const ago=lb?Math.max(0,Math.floor((now-lb)/864e5)):null;
+  return {show:hasData&&(ago==null||ago>=7),ago};
+}
 function renderLastBk(){const lb=num(S.lastBackup);$("lastBk").textContent=lb?`آخر نسخة: ${ymd(new Date(lb))}.`:"ما خذت نسخة للحين."}
 $("expCsv").onclick=()=>{
   if(!jobs.length){toast("ما فيه طلبات للتصدير");return}
