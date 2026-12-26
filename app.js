@@ -1025,7 +1025,11 @@ function openWebRequestImport(){
 const PRO_DEVICE_KEY="p3dcalc_pro_device_v1";
 const PRO_DEVICE_TOKEN_RE=/^pd1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{43}$/;
 function proDeviceToken(){try{const v=localStorage.getItem(PRO_DEVICE_KEY);return typeof v==="string"&&PRO_DEVICE_TOKEN_RE.test(v)?v:""}catch(e){return ""}}
-function setProDeviceToken(v){try{if(v&&PRO_DEVICE_TOKEN_RE.test(v))localStorage.setItem(PRO_DEVICE_KEY,v);else localStorage.removeItem(PRO_DEVICE_KEY)}catch(e){}}
+// Returns whether this device now holds exactly what was asked (the key, or none).
+function setProDeviceToken(v){
+  try{if(v&&PRO_DEVICE_TOKEN_RE.test(v))localStorage.setItem(PRO_DEVICE_KEY,v);else localStorage.removeItem(PRO_DEVICE_KEY)}catch(e){}
+  try{const now=localStorage.getItem(PRO_DEVICE_KEY);return v&&PRO_DEVICE_TOKEN_RE.test(v)?now===v:now===null}catch(e){return false}
+}
 function proDeviceGuessName(){
   const ua=typeof navigator!=="undefined"?String(navigator.userAgent||""):"";
   const touch=typeof navigator!=="undefined"&&navigator.maxTouchPoints>1;
@@ -1069,7 +1073,8 @@ async function proDeviceLogout(fetchImpl){
   const token=proDeviceToken();if(!token)return {ok:true};
   const r=await proDeviceCall("/pro/logout",{method:"POST",token},fetchImpl);
   // Forget the key here even if the server could not be reached; it can be removed from another device.
-  setProDeviceToken("");
+  // If the key could not be removed from this device, do not say it signed out.
+  if(!setProDeviceToken(""))return {ok:false,stuck:true};
   return {ok:r.ok||r.status===401,offline:!r.ok&&r.status!==401};
 }
 const PRO_DEVICE_MSG={login:"كلمة المرور غلط",locked:"محاولات كثيرة، جرّب بعد شوي",full:"وصلت للحد الأقصى من الأجهزة، شيل جهاز قديم أول",unconfigured:"الدخول مو مفعّل في الخادم للحين",connection:"تعذر الاتصال — جرّب بعد شوي",empty:"اكتب كلمة المرور",expired:"انتهى دخول هالجهاز، ادخل من جديد"};
@@ -1099,7 +1104,7 @@ async function renderProDevices(msg){
     const r=await proDeviceRevoke(d.id);
     if(r.ok)renderProDevices("انشال «"+d.name+"»");else renderProDevices(PRO_DEVICE_MSG[r.reason]||PRO_DEVICE_MSG.connection);
   });
-  $("devLogout").onclick=async()=>{const r=await proDeviceLogout();renderProDevices(r.offline?"طلعت من هالجهاز. ما وصلنا للخادم، فشيله من جهاز ثاني لو لزم":"")};
+  $("devLogout").onclick=async()=>{const r=await proDeviceLogout();if(r.stuck){toast("ما قدرت أمسح الدخول من هالجهاز، جرّب مرة ثانية");return}renderProDevices(r.offline?"طلعت من هالجهاز. ما وصلنا للخادم، فشيله من جهاز ثاني لو لزم":"")};
 }
 /* END PRO DEVICES */
 /* BEGIN WEB ORDER SYNC */
@@ -1176,6 +1181,10 @@ function restoreWebSyncKey(){
    read-only routes. A read key, when there is one, is still used first and
    behaves exactly as before. A device key the Worker no longer accepts
    (removed, idle 90 days, admin password changed) is forgotten here. */
+function webSyncDeviceRejected(){const e=new Error("device");e.webSyncDevice401=true;return e}
+// Forget this device's key only if it is still the key that was refused, so
+// a newer sign-in made while the request waited is never thrown away.
+function webSyncForgetDevice(token){if(webSyncDeviceToken()===token&&typeof setProDeviceToken==="function")setProDeviceToken("")}
 function webSyncDeviceToken(){try{return typeof proDeviceToken==="function"?proDeviceToken():""}catch(e){return ""}}
 function webSyncCredential(){
   if(!canSyncWebOrders())return null;
@@ -1257,7 +1266,10 @@ async function webSyncFetchInbox(fetchImpl,base,token){
       if(r.status===401||r.status===403){
         let code="";
         try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
-        throw new Error(code==="expired"?"expired":code==="device"?"device":"unauthorized");
+        // Only the Worker's own HTTP 401 {error:"device"} means this device
+        // was signed out; a 403, or any other answer, never does.
+        if(r.status===401&&code==="device")throw webSyncDeviceRejected();
+        throw new Error(code==="expired"?"expired":"unauthorized");
       }
       if(!r.ok)throw new Error("connection");
       const j=await r.json();
@@ -1280,14 +1292,15 @@ async function syncWebOrders(fetchImpl){
   const token=cred.token;
   let rows;
   try{rows=await webSyncFetchInbox(fetchImpl,webSyncApiBase(),token)}catch(e){
-    const m=e&&e.message;
+    const m=e&&e.message,deviceRefused=!!(e&&e.webSyncDevice401===true);
     if(cred.kind==="device"){
-      // Only the Worker's own "device" answer signs this device out; any
-      // other refusal (an older Worker, a blocked origin) keeps the key.
-      if(m==="device"){if(webSyncDeviceToken()===token&&typeof setProDeviceToken==="function")setProDeviceToken("");return {ok:false,reason:"device"}}
+      // Only the Worker's own 401 "device" answer signs this device out; any
+      // other refusal (an older Worker, a blocked origin) or a network error
+      // keeps the key.
+      if(deviceRefused){webSyncForgetDevice(token);return {ok:false,reason:"device"}}
       return {ok:false,reason:m==="unauthorized"||m==="expired"?"unsupported":"connection"};
     }
-    const reason=m==="expired"?"expired":m==="unauthorized"||m==="device"?"unauthorized":"connection";
+    const reason=m==="expired"?"expired":m==="unauthorized"||deviceRefused?"unauthorized":"connection";
     if(reason!=="connection"&&webSyncOwner===owner&&webSyncToken===token)forgetWebSyncKey();
     return {ok:false,reason};
   }
@@ -1363,7 +1376,18 @@ function b64uToBytes(s){const b=atob(String(s).replace(/-/g,"+").replace(/_/g,"/
 async function pushCall(path,body){
   const cred=webSyncCredential();if(!cred)throw new Error("unauthorized");
   const r=await fetch(webSyncApiBase()+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+cred.token,"X-INCIRA-SYNC":"1",...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,cache:"no-store",credentials:"omit",redirect:"error"});
-  if(r.status===401||r.status===403)throw new Error("unauthorized");
+  if(r.status===401||r.status===403){
+    let code="";
+    try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
+    // Same rule as the inbox: only a 401 "device" signs this device out, and
+    // only if the key it refused is still this device's key. A read key is
+    // never forgotten here.
+    if(cred.kind==="device"){
+      if(r.status===401&&code==="device"){webSyncForgetDevice(cred.token);throw new Error("device")}
+      throw new Error("unsupported");
+    }
+    throw new Error("unauthorized");
+  }
   if(!r.ok)throw new Error("connection");
   return r.json();
 }
@@ -1384,7 +1408,7 @@ async function enableOrderPush(){
     await pushCall("/admin/push-subscribe",{endpoint:j.endpoint,p256dh:j.keys&&j.keys.p256dh,auth:j.keys&&j.keys.auth});
     try{localStorage.setItem(PUSH_FLAG_KEY,"1")}catch(e){}
     renderInbox();toast("تفعّلت الإشعارات على هذا الجهاز ✓");
-  }catch(e){toast(e&&e.message==="unauthorized"?"المفتاح ما يسمح بالإشعارات — حدّث خادم الطلبات أول":"تعذر تفعيل الإشعارات — جرّب بعد شوي")}
+  }catch(e){const m=e&&e.message;toast(m==="device"||m==="unsupported"?WEB_SYNC_DEVICE_MSG[m]:m==="unauthorized"?"المفتاح ما يسمح بالإشعارات — حدّث خادم الطلبات أول":"تعذر تفعيل الإشعارات — جرّب بعد شوي")}
 }
 async function disableOrderPush(){
   try{

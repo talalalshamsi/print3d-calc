@@ -34,6 +34,10 @@ function setup({device='',role='owner'}={}){
     WEB_SYNC_API_DEFAULT:API,
   });
   vm.runInContext(source.slice(start,end+endMark.length),c);
+  // pushCall sits just after the slice; load it into the same context.
+  const ps=source.indexOf('async function pushCall(path,body){'),pe=source.indexOf('\n}\n',ps)+3;
+  assert.ok(ps>0&&pe>ps);
+  vm.runInContext(source.slice(ps,pe),c);
   assert.ok(source.slice(start,end).includes('function proDeviceToken'),'device block inside the slice');
   return {c,store,toasts,dev:()=>store.get(DEV_KEY)||''};
 }
@@ -130,6 +134,86 @@ test('push registration and the inbox card use the same credential',()=>{
 
 test('signing a device in starts one sync',()=>{
   assert.match(source,/toast\("دخل هالجهاز ✓"\);renderProDevices\(\);if\(typeof autoSyncInbox==="function"\)autoSyncInbox\(false\)/);
+});
+
+// ChatGPT F03 on #58: only a confirmed HTTP 401 {error:"device"} signs the device out.
+function oneShot(status,body,{throwErr}={}){
+  const calls=[];
+  const f=async(url,opts)=>{calls.push({url,opts});if(throwErr)throw throwErr;return {ok:status>=200&&status<300,status,json:async()=>body}};
+  f.calls=calls;return f;
+}
+test('F03: 401 device signs the device out',async()=>{
+  const {c,dev}=setup({device:DEVICE});
+  const r=await c.syncWebOrders(oneShot(401,{error:'device'}));
+  assert.equal(r.reason,'device');assert.equal(dev(),'');
+});
+test('F03: 401 unauthorized from an older Worker keeps the device key',async()=>{
+  const {c,dev}=setup({device:DEVICE});
+  const r=await c.syncWebOrders(oneShot(401,{error:'unauthorized'}));
+  assert.equal(r.reason,'unsupported');assert.equal(dev(),DEVICE);
+});
+test('F03: 403 with error device keeps the device key',async()=>{
+  const {c,dev}=setup({device:DEVICE});
+  const r=await c.syncWebOrders(oneShot(403,{error:'device'}));
+  assert.equal(r.ok,false);assert.notEqual(r.reason,'device');assert.equal(dev(),DEVICE);
+});
+test('F03: a network error whose message is "device" keeps the device key',async()=>{
+  const {c,dev}=setup({device:DEVICE});
+  const r=await c.syncWebOrders(oneShot(0,null,{throwErr:new Error('device')}));
+  assert.equal(r.reason,'connection');assert.equal(dev(),DEVICE);
+});
+test('F03: a sign-in with a new key while a request waits is not thrown away',async()=>{
+  const {c,store,dev}=setup({device:DEVICE});
+  const NEW='pd1.'+'N'.repeat(16)+'.'+'n'.repeat(43);
+  const f=async()=>{store.set('p3dcalc_pro_device_v1',NEW);return {ok:false,status:401,json:async()=>({error:'device'})}};
+  const r=await c.syncWebOrders(f);
+  assert.equal(r.ok,false);assert.equal(dev(),NEW,'new key kept');
+});
+
+// ChatGPT F04 on #58: push registration follows the same rule.
+test('F04: push with 401 device signs the device out and says so',async()=>{
+  const {c,dev}=setup({device:DEVICE});
+  c.fetch=oneShot(401,{error:'device'});
+  await assert.rejects(c.pushCall('/admin/push-key'),/device/);
+  assert.equal(dev(),'');
+});
+test('F04: push on an older Worker keeps the device key',async()=>{
+  for(const [st,body] of [[401,{error:'unauthorized'}],[403,{error:'forbidden'}],[403,{error:'device'}]]){
+    const {c,dev}=setup({device:DEVICE});
+    c.fetch=oneShot(st,body);
+    await assert.rejects(c.pushCall('/admin/push-subscribe',{endpoint:'https://web.push.apple.com/x',remove:true}),/unsupported/);
+    assert.equal(dev(),DEVICE,st+' '+body.error);
+  }
+});
+test('F04: push with a device key goes only to the pinned Worker, read-only marker set',async()=>{
+  const {c}=setup({device:DEVICE});
+  c.fetch=oneShot(200,{ok:true,key:'k'});
+  const j=await c.pushCall('/admin/push-key');
+  assert.equal(j.key,'k');
+  assert.equal(c.fetch.calls[0].url,API+'/admin/push-key');
+  assert.equal(c.fetch.calls[0].opts.headers.Authorization,'Bearer '+DEVICE);
+  assert.equal(c.fetch.calls[0].opts.headers['X-INCIRA-SYNC'],'1');
+  assert.equal(c.fetch.calls[0].opts.credentials,'omit');
+  c.fetch=oneShot(200,{ok:true});
+  await c.pushCall('/admin/push-subscribe',{endpoint:'https://web.push.apple.com/x',p256dh:'p',auth:'a'});
+  assert.equal(c.fetch.calls[0].opts.method,'POST');
+  assert.equal(c.fetch.calls[0].url,API+'/admin/push-subscribe');
+});
+test('F04: a refused read key is not forgotten by push, and the device key is untouched',async()=>{
+  const {c,dev}=setup({device:DEVICE});
+  c.setWebSyncToken(RO);
+  c.fetch=oneShot(401,{error:'device'});
+  await assert.rejects(c.pushCall('/admin/push-key'),/unauthorized/);
+  assert.equal(c.webSyncHasToken(),true);assert.equal(dev(),DEVICE);
+});
+test('F04: sign-out that cannot clear this device does not claim success',async()=>{
+  const blockStart=source.indexOf('/* BEGIN PRO DEVICES */'),blockEnd=source.indexOf('/* END PRO DEVICES */');
+  const block=source.slice(blockStart,blockEnd);
+  const ctx={localStorage:{getItem:()=>DEVICE,setItem(){},removeItem(){}},navigator:{userAgent:''},AbortController,setTimeout,clearTimeout,JSON,WEB_SYNC_API_DEFAULT:API};
+  vm.createContext(ctx);vm.runInContext(block+';this.out=proDeviceLogout;',ctx);
+  const r=await ctx.out(async()=>({ok:true,status:200,json:async()=>({ok:true})}));
+  assert.equal(r.ok,false);assert.equal(r.stuck,true);
+  assert.match(source,/if\(r\.stuck\)\{toast\("ما قدرت أمسح الدخول من هالجهاز، جرّب مرة ثانية"\);return\}/);
 });
 
 test('version 8.8.1 with service worker cache v56',()=>{
