@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.8.0","version shows v8.8.0");
+ok($("ver").textContent==="v8.9.0","version shows v8.9.0");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -329,6 +329,15 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
   ok(svcNow().workflowStage==="cancelled"&&svcNow().cancelReason==="طلب تجربة"&&!!svcNow(),"cancel with a reason keeps the order, marked cancelled");
   if(!$("sheet").hidden)$("sheetX").click();
 }
+// ideas tab (V8.9.0): signed out, the tab explains that ideas sync through
+// «أجهزتي» instead of forking a device-only copy; the borrow button exists.
+nav("ideas");
+ok(!$("v-ideas").hidden,"ideas view opens");
+ok($("ideasBox").textContent.includes("أجهزتي"),"ideas tab explains «أجهزتي» sign-in when signed out");
+ok(!!$("ideasSignIn"),"ideas sign-in button renders");
+ok(!!$("fromIdea"),"calculator has the borrow-from-ideas button");
+ok(!w.localStorage.getItem("p3dcalc_ideas_cache_v1"),"no ideas cache is written while signed out");
+nav("home");
 // English pass on a fresh page with the same storage
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
 store.p3dcalc_lang_v1="en";

@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.8.0";
+const APP_VERSION="8.9.0";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -14,7 +14,7 @@ const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","s
 const PRN_DEF=()=>[{id:uid(),name:"Creality SparkX i7",watt:150,price:2500,life:5000,maint:0.2}];
 const STATUS=PRO.STATUS;
 const NEXT=PRO.NEXT;
-const TITLES={home:"الرئيسية",calc:"الحاسبة",orders:"الطلبات",stock:"المخزون",settings:"الإعدادات"};
+const TITLES={home:"الرئيسية",calc:"الحاسبة",ideas:"أفكار الطباعة",orders:"الطلبات",stock:"المخزون",settings:"الإعدادات"};
 const LOGT={use:"طلب",back:"رجوع للمخزون",fail:"طبعة فشلت",buy:"شراء",adjust:"وزن البكرة",print:"طباعة ناجحة"};
 
 /* ============ helpers ============ */
@@ -403,6 +403,7 @@ let openEst="",filePart=null;
 const SHELL_MM=0.85;   // walls ~2 lines + top/bottom layers, averaged over the surface
 function srcText(p){
   const s=p.src||{};
+  if(s.t==="idea")return `<b>${esc(s.n)}</b>: من أفكار الطباعة (تجربة) — الأرقام تقدير، راجعها قبل حفظ أي طلب`;
   const many=s.ob>1?` · ${fmt(s.ob,0)} قطع في الملف، الأرقام للكل`:"";
   if(s.t==="slicer")return `<b>${esc(s.n)}</b>: الوزن والوقت من السلايسر${s.pl>1?` (${fmt(s.pl,0)} لوحات)`:""}${s.len?"، والوزن محسوب من طول الفلامنت":""}${many}`;
   const z=(s.sz||[]).map(v=>fmt(v,v<10?1:0)).join("×");
@@ -1102,6 +1103,200 @@ async function renderProDevices(msg){
   $("devLogout").onclick=async()=>{const r=await proDeviceLogout();renderProDevices(r.offline?"طلعت من هالجهاز. ما وصلنا للخادم، فشيله من جهاز ثاني لو لزم":"")};
 }
 /* END PRO DEVICES */
+/* BEGIN IDEAS CORE */
+/* INCIRA PRO ideas (V8.9.0, shared-ledger plan): «أفكار الطباعة» moved into
+   the app from the standalone print centre. An idea is NOT an order: idea
+   calculations are tagged «تجربة» and this module never writes orders,
+   invoices, spools or any sales/stock figure. Ideas live on the Worker
+   (pro_ideas, device key only — see IDEAS SYNC below); this core is the
+   shared shape, the centre's estimator, and the calculator borrow. */
+const IDEA_STAGES=[["idea","فكرة"],["design","قيد التصميم"],["ready","جاهز للطباعة"],["printed","انطبع"]];
+const IDEA_STAGE_KEYS=IDEA_STAGES.map(s=>s[0]);
+function ideaText(raw,max){if(typeof raw!=="string")return "";return raw.replace(/[\u0000-\u001f\u007f<>]/g,"").trim().slice(0,max)}
+function ideaNum(raw,max){if(raw===null||raw===undefined||raw==="")return null;const n=typeof raw==="number"?raw:Number(raw);return Number.isFinite(n)&&n>=0&&n<=max?n:null}
+/* One clean idea shape — the same contract the Worker enforces. Unknown
+   keys are dropped on both sides. id/createdAt/updatedAt ride along when
+   present (server rows); a locally created idea has a "loc" id until the
+   server answers with its own. */
+function sanitizeIdea(raw){
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))return null;
+  const name=ideaText(raw.name,80);
+  if(!name)return null;
+  let lastCalc=null;
+  if(raw.lastCalc&&typeof raw.lastCalc==="object"&&!Array.isArray(raw.lastCalc)){
+    const cost=ideaNum(raw.lastCalc.cost,1000000),price=ideaNum(raw.lastCalc.price,1000000),at=ideaText(raw.lastCalc.at,40);
+    if(cost!==null||price!==null||at)lastCalc={cost,price,at};
+  }
+  const out={name,stage:IDEA_STAGE_KEYS.includes(raw.stage)?raw.stage:"idea",
+    material:ideaText(raw.material,40),fileName:ideaText(raw.fileName,120),
+    fileKind:raw.fileKind==="stl"||raw.fileKind==="3mf"?raw.fileKind:"",
+    dimX:ideaNum(raw.dimX,100000),dimY:ideaNum(raw.dimY,100000),dimZ:ideaNum(raw.dimZ,100000),
+    volumeCm3:ideaNum(raw.volumeCm3,1000000),weightG:ideaNum(raw.weightG,1000000),timeHours:ideaNum(raw.timeHours,100000),
+    lastCalc,note:ideaText(raw.note,1000)};
+  if(typeof raw.id==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(raw.id))out.id=raw.id;
+  if(Number.isFinite(raw.createdAt))out.createdAt=raw.createdAt;
+  if(Number.isFinite(raw.updatedAt))out.updatedAt=raw.updatedAt;
+  return out;
+}
+/* The standalone centre's estimator, verbatim: 20% of the volume is solid
+   walls/shells and the rest scales with infill; time from the extrusion
+   rate; cost = (material + electricity) grossed up by the failure rate;
+   price adds the profit margin. Defaults are the centre's own; the app
+   feeds density/price from the chosen PRO material and flow/electricity/
+   failure from the shop settings. */
+const IDEA_CALC_DEFAULTS={infill:20,flowKgH:8,powerW:150,elecRate:0.268,failPct:5,profitPct:40};
+function ideaEstimate(inp){
+  const vol=inp&&Number.isFinite(inp.volumeCm3)&&inp.volumeCm3>0?inp.volumeCm3:0;
+  if(!vol)return null;
+  const g={...IDEA_CALC_DEFAULTS,...inp};
+  const density=Number.isFinite(g.density)&&g.density>0?g.density:1.24;
+  const pricePerKg=Number.isFinite(g.pricePerKg)&&g.pricePerKg>=0?g.pricePerKg:100;
+  const effectiveCm3=vol*(0.2+0.8*(Math.min(Math.max(g.infill,0),100)/100));
+  const weightG=effectiveCm3*density;
+  const hours=weightG/1000/(g.flowKgH>0?g.flowKgH:8);
+  const materialCost=weightG/1000*pricePerKg;
+  const elecCost=(g.powerW/1000)*hours*g.elecRate;
+  const cost=(materialCost+elecCost)/(1-Math.min(Math.max(g.failPct,0),99)/100);
+  return {weightG:Math.round(weightG*10)/10,timeHours:Math.round(hours*100)/100,
+    cost:Math.round(cost*100)/100,price:Math.round(cost*(1+g.profitPct/100)*100)/100};
+}
+/* Calculator borrow: an idea's stored specs fill a fresh part's inputs.
+   Pure — the caller runs the calculator's own estimate() for w/h and only
+   the draft changes; no order is created here or anywhere in this module. */
+function partFromIdea(idea,mats){
+  const clean=sanitizeIdea(idea);if(!clean)return null;
+  const mi=Math.max(0,(mats||[]).findIndex(m=>String(m.n||"").toLowerCase()===clean.material.toLowerCase()));
+  return {name:clean.name,mat:mi,est:{vol:clean.volumeCm3!=null?String(clean.volumeCm3):"",infill:"20",shell:"30",supp:"10"},
+    src:{n:clean.name,t:"idea",sz:[clean.dimX||0,clean.dimY||0,clean.dimZ||0]}};
+}
+/* END IDEAS CORE */
+
+/* BEGIN IDEAS SYNC */
+/* Ideas sync (V8.9.0): the server copy (Worker pro_ideas) is the source of
+   truth, so an idea added on the iPhone or iPad appears on the computer
+   after «أجهزتي» sync. This device keeps a CACHE only — last synced rows
+   plus what changed while offline (dirty ids and deletion tombstones) —
+   under its own storage key, never inside the app's data keys and never
+   in a backup as live state. With no device signed in there is no local
+   fork: the tab explains that ideas need «أجهزتي» sign-in. */
+const IDEAS_CACHE_KEY="p3dcalc_ideas_cache_v1";
+function ideasCacheRead(){
+  try{
+    const raw=localStorage.getItem(IDEAS_CACHE_KEY);if(!raw)return {ideas:[],dirty:[],deleted:[]};
+    const c=JSON.parse(raw);
+    if(!c||typeof c!=="object"||Array.isArray(c))return {ideas:[],dirty:[],deleted:[]};
+    return {ideas:(Array.isArray(c.ideas)?c.ideas:[]).map(sanitizeIdea).filter(Boolean),
+      dirty:Array.isArray(c.dirty)?c.dirty.filter(x=>typeof x==="string"&&x):[],
+      deleted:Array.isArray(c.deleted)?c.deleted.filter(x=>typeof x==="string"&&x):[]};
+  }catch(e){return {ideas:[],dirty:[],deleted:[]}}
+}
+function ideasCacheWrite(cache){
+  try{localStorage.setItem(IDEAS_CACHE_KEY,JSON.stringify({ideas:cache.ideas,dirty:[...new Set(cache.dirty)],deleted:[...new Set(cache.deleted)]}))}catch(e){/* cache only; the server copy is the truth */}
+}
+function ideasVisible(cache){const del=new Set(cache.deleted);return cache.ideas.filter(i=>!del.has(i.id))}
+async function ideasApi(path,{method="GET",body}={},fetchImpl){
+  if(typeof proDeviceCall==="function")return proDeviceCall(path,{method,body},fetchImpl);
+  return {status:0,ok:false,data:{}};
+}
+/* Push offline changes, then pull the server's list. A failed push keeps
+   its dirty mark for the next round; the pull never drops a local idea
+   the server has not confirmed. */
+async function ideasSync(fetchImpl){
+  const token=typeof proDeviceToken==="function"?proDeviceToken():"";
+  if(!token)return {ok:false,reason:"signed-out"};
+  const cache=ideasCacheRead();
+  for(const id of [...cache.deleted]){
+    const r=await ideasApi("/pro/ideas/delete",{method:"POST",body:{id}},fetchImpl);
+    if(r.ok||r.status===404){cache.ideas=cache.ideas.filter(i=>i.id!==id);cache.deleted=cache.deleted.filter(x=>x!==id);cache.dirty=cache.dirty.filter(x=>x!==id)}
+  }
+  for(const id of [...cache.dirty]){
+    const idea=cache.ideas.find(i=>i.id===id);if(!idea){cache.dirty=cache.dirty.filter(x=>x!==id);continue}
+    const local=id.startsWith("loc");
+    const r=local?await ideasApi("/pro/ideas",{method:"POST",body:{idea}},fetchImpl)
+                 :await ideasApi("/pro/ideas/update",{method:"POST",body:{id,idea}},fetchImpl);
+    if(r.ok&&r.data.idea){
+      const saved=sanitizeIdea(r.data.idea);
+      cache.ideas=cache.ideas.map(i=>i.id===id?saved:i);cache.dirty=cache.dirty.filter(x=>x!==id);
+    }else if(!local&&r.status===404){
+      const r2=await ideasApi("/pro/ideas",{method:"POST",body:{idea}},fetchImpl);
+      if(r2.ok&&r2.data.idea){const saved=sanitizeIdea(r2.data.idea);cache.ideas=cache.ideas.map(i=>i.id===id?saved:i);cache.dirty=cache.dirty.filter(x=>x!==id)}
+    }
+  }
+  ideasCacheWrite(cache);
+  const r=await ideasApi("/pro/ideas",{},fetchImpl);
+  if(r.status===401)return {ok:false,reason:"expired"};
+  if(!r.ok||!Array.isArray(r.data.ideas))return {ok:false,reason:"connection",pending:cache.dirty.length+cache.deleted.length};
+  const server=r.data.ideas.map(sanitizeIdea).filter(Boolean);
+  const serverIds=new Set(server.map(i=>i.id));
+  const keepLocal=cache.ideas.filter(i=>cache.dirty.includes(i.id)&&!serverIds.has(i.id));
+  const merged=[...server,...keepLocal].filter(i=>!cache.deleted.includes(i.id));
+  ideasCacheWrite({ideas:merged,dirty:cache.dirty.filter(id=>merged.some(i=>i.id===id)),deleted:cache.deleted});
+  return {ok:true,count:merged.length,pending:cache.dirty.length+cache.deleted.length};
+}
+/* Save one idea: server first when signed in; the cache always ends up
+   holding what the owner sees, with a dirty mark when the server has not
+   confirmed yet. */
+async function ideaSave(raw,fetchImpl){
+  const clean=sanitizeIdea(raw);if(!clean)return {ok:false,reason:"invalid"};
+  const cache=ideasCacheRead();
+  const token=typeof proDeviceToken==="function"?proDeviceToken():"";
+  const existing=clean.id?cache.ideas.find(i=>i.id===clean.id):null;
+  if(token&&existing&&!clean.id.startsWith("loc")){
+    const r=await ideasApi("/pro/ideas/update",{method:"POST",body:{id:clean.id,idea:clean}},fetchImpl);
+    if(r.ok&&r.data.idea){const saved=sanitizeIdea(r.data.idea);cache.ideas=cache.ideas.map(i=>i.id===clean.id?saved:i);ideasCacheWrite(cache);return {ok:true,idea:saved,synced:true}}
+    if(r.status===401)return {ok:false,reason:"expired"};
+  }
+  if(token&&!existing){
+    const r=await ideasApi("/pro/ideas",{method:"POST",body:{idea:clean}},fetchImpl);
+    if(r.ok&&r.data.idea){const saved=sanitizeIdea(r.data.idea);cache.ideas.unshift(saved);ideasCacheWrite(cache);return {ok:true,idea:saved,synced:true}}
+    if(r.status===401)return {ok:false,reason:"expired"};
+  }
+  const localId=existing?clean.id:"loc"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  const local={...clean,id:localId};
+  cache.ideas=existing?cache.ideas.map(i=>i.id===localId?local:i):[local,...cache.ideas];
+  if(!cache.dirty.includes(localId))cache.dirty.push(localId);
+  ideasCacheWrite(cache);
+  return {ok:true,idea:local,synced:false,reason:token?"connection":"signed-out"};
+}
+async function ideaRemove(id,fetchImpl){
+  const cache=ideasCacheRead();
+  const token=typeof proDeviceToken==="function"?proDeviceToken():"";
+  if(token&&typeof id==="string"&&!id.startsWith("loc")){
+    const r=await ideasApi("/pro/ideas/delete",{method:"POST",body:{id}},fetchImpl);
+    if(r.ok||r.status===404){cache.ideas=cache.ideas.filter(i=>i.id!==id);cache.dirty=cache.dirty.filter(x=>x!==id);ideasCacheWrite(cache);return {ok:true,synced:true}}
+    if(r.status===401)return {ok:false,reason:"expired"};
+  }
+  cache.ideas=cache.ideas.filter(i=>i.id!==id);cache.dirty=cache.dirty.filter(x=>x!==id);
+  if(typeof id==="string"&&!id.startsWith("loc")&&!cache.deleted.includes(id))cache.deleted.push(id);
+  ideasCacheWrite(cache);
+  return {ok:true,synced:false};
+}
+/* Backup: ideas ride as their own section (a snapshot of the cache, which
+   mirrors the server). Undefined when there is nothing to carry, so a
+   backup made without ideas keeps the exact old shape. */
+function collectIdeasBackup(){
+  const vis=ideasVisible(ideasCacheRead());
+  return vis.length?vis.map(i=>sanitizeIdea(i)):undefined;
+}
+/* Restore merges the backup's ideas into the cache as pending uploads:
+   the server stays the source of truth and confirms them on the next
+   sync; a restore never overwrites orders or any other section. */
+function mergeIdeasBackup(section){
+  if(!Array.isArray(section))return 0;
+  const cache=ideasCacheRead();let added=0;
+  for(const raw of section){
+    const clean=sanitizeIdea(raw);if(!clean)continue;
+    if(clean.id&&cache.ideas.some(i=>i.id===clean.id))continue;
+    const localId=clean.id&&!clean.id.startsWith("loc")?clean.id:"loc"+Date.now().toString(36)+Math.random().toString(36).slice(2,6)+added;
+    cache.ideas.push({...clean,id:localId});
+    if(!cache.dirty.includes(localId))cache.dirty.push(localId);
+    added++;
+  }
+  if(added)ideasCacheWrite(cache);
+  return added;
+}
+/* END IDEAS SYNC */
+
 /* BEGIN WEB ORDER SYNC */
 /* Automatic sync of website orders (incira.ae → INCIRA PRO), V8.6.
    Pull-based, idempotent, local-first — design contract:
@@ -3241,7 +3436,7 @@ async function deliver(name,type,text){
   return true;
 }
 $("expJson").onclick=async()=>{
-  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined}));
+  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined,ideas:typeof collectIdeasBackup==="function"?collectIdeasBackup():undefined}));
   if(ok){S.lastBackup=Date.now();writeLS(K.set,S);renderLastBk();renderHome();toast("تمام، أخذت نسخة احتياطية ✓")}
 };
 function renderLastBk(){const lb=num(S.lastBackup);$("lastBk").textContent=lb?`آخر نسخة: ${ymd(new Date(lb))}.`:"ما خذت نسخة للحين."}
@@ -3564,6 +3759,7 @@ function applyImportedBackup(d,fxRate){
     // here. Best-effort and strictly after the state commit: a failure
     // here must never fail or roll back the restore itself.
     if(d.webSync&&typeof mergeWebSyncBackup==="function"){try{mergeWebSyncBackup(d.webSync)}catch(e){}}
+    if(d.ideas&&typeof mergeIdeasBackup==="function"){try{mergeIdeasBackup(d.ideas)}catch(e){}}
     return added;
   }catch(err){
     let rollbackFailed=false;
@@ -3867,6 +4063,163 @@ $("planList").addEventListener("click",e=>{const b=e.target.closest("button[data
   if(b.dataset.p==="done"){const before=clone(pro);try{x.done=true;savePro()}catch(err){pro=before;return}renderPlan()}});
 function renderPro(){renderTips();renderQueue();renderRep();renderUsers();renderAcc();renderSvc();renderPlan()}
 
+/* ============ ideas tab (أفكار الطباعة) ============ */
+let ideasFilter="all",ideaFileTarget=null;
+const ideaStageLabel=k=>(IDEA_STAGES.find(s=>s[0]===k)||IDEA_STAGES[0])[1];
+function ideaSpecsLine(i){
+  const bits=[];
+  if(i.material)bits.push(esc(i.material));
+  if(i.dimX!=null&&i.dimY!=null&&i.dimZ!=null)bits.push(`${fmt(i.dimX,i.dimX<10?1:0)}×${fmt(i.dimY,i.dimY<10?1:0)}×${fmt(i.dimZ,i.dimZ<10?1:0)} مم`);
+  if(i.volumeCm3!=null)bits.push(`${fmt(i.volumeCm3,2)} سم³`);
+  if(i.weightG!=null)bits.push(`${fmt(i.weightG,1)} g`);
+  if(i.timeHours!=null)bits.push(hm(i.timeHours));
+  return bits.join(" · ");
+}
+function renderIdeas(){
+  const box=$("ideasBox");if(!box)return;
+  const token=proDeviceToken();
+  if(!token){
+    box.innerHTML=`<section class="card"><div class="ch"><h2>أفكار الطباعة</h2></div>
+      <p class="note">أفكارك تنحفظ في حسابك وتتزامن بين أجهزتك: الفكرة اللي تضيفها من الآيفون أو الآيباد تطلع عندك في الكمبيوتر من نفسها. عشان كذا التبويب يحتاج دخول «أجهزتي» أول — بدون الدخول ما تنحفظ الأفكار على هالجهاز بس عشان ما تتفرع نسختين.</p>
+      <div class="btnrow"><button type="button" class="btn2 pri2" id="ideasSignIn">دخول «أجهزتي»</button></div></section>`;
+    $("ideasSignIn").onclick=()=>{location.hash="settings"};
+    return;
+  }
+  const cache=ideasCacheRead(),vis=ideasVisible(cache);
+  const counts=Object.fromEntries(IDEA_STAGES.map(([k])=>[k,vis.filter(i=>i.stage===k).length]));
+  const pending=cache.dirty.length+cache.deleted.length;
+  const list=vis.filter(i=>ideasFilter==="all"||i.stage===ideasFilter);
+  box.innerHTML=`
+    <section class="card">
+      <div class="ch"><h2>أفكار الطباعة</h2><span class="note">${fmt(vis.length,0)} فكرة${pending?` · ${fmt(pending,0)} بانتظار المزامنة`:" · مزامنة ✓"}</span></div>
+      <div class="btnrow">
+        <button type="button" class="btn2 pri2" id="ideaAddFile">أضف فكرة بملف طباعة (STL / 3MF)</button>
+        <button type="button" class="btn2" id="ideaAddManual">أضف فكرة يدويًا</button>
+        <button type="button" class="btn2" id="ideaSyncNow">مزامنة الآن</button>
+      </div>
+      <p class="note">الأفكار ليست طلبات: حساباتها موسومة «تجربة» ولا تدخل المبيعات ولا المخزون أبدًا. الرقم الأدق للوزن والوقت يطلع من السلايسر قبل الطباعة الفعلية.</p>
+      <div class="chips">${[["all","الكل",vis.length],...IDEA_STAGES.map(([k,l])=>[k,l,counts[k]])].map(([k,l,n])=>`<button type="button" class="chip${ideasFilter===k?" on":""}" data-ifilter="${k}">${l} · ${fmt(n,0)}</button>`).join("")}</div>
+    </section>
+    ${list.length?list.map(i=>`<section class="card idea">
+      <div class="ch"><h3>${esc(i.name)}</h3><span class="tag">${ideaStageLabel(i.stage)}</span></div>
+      ${ideaSpecsLine(i)?`<p class="note">${ideaSpecsLine(i)}</p>`:""}
+      ${i.lastCalc?`<p class="note">آخر حساب (تجربة): تكلفة ${fmt(i.lastCalc.cost||0,2)} · سعر مقترح ${fmt(i.lastCalc.price||0,2)} ${S.cur}${i.lastCalc.at?` · ${esc(i.lastCalc.at)}`:""}</p>`:""}
+      ${i.note?`<p class="note">${esc(i.note)}</p>`:""}
+      <div class="btnrow">
+        <button type="button" class="btn2" data-icalc="${esc(i.id)}">احسب (تجربة)</button>
+        <button type="button" class="btn2" data-iborrow="${esc(i.id)}">استعِر للحاسبة</button>
+        <button type="button" class="btn2" data-iedit="${esc(i.id)}">تعديل</button>
+        <button type="button" class="btn2 danger" data-idelete="${esc(i.id)}">حذف</button>
+      </div>
+    </section>`).join(""):`<section class="card"><p class="note">${ideasFilter==="all"?"ما فيه أفكار للحين. أضف أول فكرة بملف طباعة أو يدويًا.":"ما فيه أفكار في هالمرحلة."}</p></section>`}`;
+  box.querySelectorAll("[data-ifilter]").forEach(b=>b.onclick=()=>{ideasFilter=b.dataset.ifilter;renderIdeas()});
+  $("ideaAddFile").onclick=()=>{ideaFileTarget={mode:"new"};$("ideaFile").click()};
+  $("ideaAddManual").onclick=()=>ideaSheet(null);
+  $("ideaSyncNow").onclick=async()=>{const r=await ideasSync();renderIdeas();toast(r.ok?"تمت المزامنة ✓":r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"تعذرت المزامنة — الأفكار محفوظة وبتنرفع لاحقًا")};
+  box.querySelectorAll("[data-iedit]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.iedit);if(i)ideaSheet(i)});
+  box.querySelectorAll("[data-idelete]").forEach(b=>b.onclick=async()=>{const i=vis.find(x=>x.id===b.dataset.idelete);if(!i)return;await ideaRemove(i.id);renderIdeas();toast("انحذفت الفكرة")});
+  box.querySelectorAll("[data-icalc]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.icalc);if(i)ideaCalcSheet(i,null)});
+  box.querySelectorAll("[data-iborrow]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.iborrow);if(i)borrowIdeaToCalc(i)});
+}
+function ideaSheet(idea){
+  const isNew=!idea;
+  const v=idea||{name:"",stage:"idea",material:"",note:"",dimX:null,dimY:null,dimZ:null,volumeCm3:null,weightG:null,timeHours:null,fileName:"",fileKind:""};
+  sheet(isNew?"فكرة جديدة":"تعديل الفكرة",`
+    <label>اسم الفكرة<input data-f="name" type="text" maxlength="80" value="${esc(v.name)}"></label>
+    <div class="grid">
+      <div><label>المرحلة</label><div class="in"><select data-f="stage">${IDEA_STAGES.map(([k,l])=>`<option value="${k}"${k===v.stage?" selected":""}>${l}</option>`).join("")}</select></div></div>
+      <div><label>المادة</label><div class="in"><select data-f="material"><option value="">—</option>${mats.map(m=>`<option value="${esc(m.n)}"${m.n===v.material?" selected":""}>${esc(m.n)}</option>`).join("")}</select></div></div>
+      <div><label>الطول (مم)</label><div class="in"><input data-f="dimX" type="number" min="0" step="any" value="${v.dimX??""}"></div></div>
+      <div><label>العرض (مم)</label><div class="in"><input data-f="dimY" type="number" min="0" step="any" value="${v.dimY??""}"></div></div>
+      <div><label>الارتفاع (مم)</label><div class="in"><input data-f="dimZ" type="number" min="0" step="any" value="${v.dimZ??""}"></div></div>
+      <div><label>الحجم (سم³)</label><div class="in"><input data-f="volumeCm3" type="number" min="0" step="any" value="${v.volumeCm3??""}"></div></div>
+      <div><label>الوزن التقديري (g)</label><div class="in"><input data-f="weightG" type="number" min="0" step="any" value="${v.weightG??""}"></div></div>
+      <div><label>الوقت التقديري (ساعة)</label><div class="in"><input data-f="timeHours" type="number" min="0" step="any" value="${v.timeHours??""}"></div></div>
+    </div>
+    <label>ملاحظة<textarea data-f="note" rows="2" maxlength="1000">${esc(v.note||"")}</textarea></label>
+    <p class="form-err" data-form-err role="alert" hidden></p>
+    <button type="button" class="btn2 pri2" data-save>حفظ الفكرة</button>`,body=>{
+    body.querySelector("[data-save]").onclick=async()=>{
+      const get=k=>body.querySelector(`[data-f="${k}"]`).value;
+      const raw={...(idea||{}),name:get("name"),stage:get("stage"),material:get("material"),note:get("note"),
+        dimX:get("dimX"),dimY:get("dimY"),dimZ:get("dimZ"),volumeCm3:get("volumeCm3"),weightG:get("weightG"),timeHours:get("timeHours")};
+      const r=await ideaSave(raw);
+      if(!r.ok){const e=body.querySelector("[data-form-err]");e.hidden=false;e.textContent=r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"اكتب اسم الفكرة أول";return}
+      closeSheet();renderIdeas();toast(r.synced?"انحفظت الفكرة ✓":"انحفظت الفكرة وبتنرفع مع أول مزامنة");
+    };
+  });
+}
+/* Trial calculation for one idea (or for a freshly parsed file): the
+   centre's estimator with PRO's material/settings values. The result is
+   tagged «تجربة» and saving writes it onto the idea only — never an order. */
+function ideaCalcSheet(idea,parsed){
+  const base=idea?{...idea}:(parsed?{name:parsed.fileName.replace(/\.[^.]+$/,"").slice(0,80),stage:"idea",material:"",note:"",fileName:parsed.fileName,fileKind:parsed.kind,dimX:parsed.dimX,dimY:parsed.dimY,dimZ:parsed.dimZ,volumeCm3:parsed.volumeCm3,weightG:null,timeHours:null,lastCalc:null}:{});
+  const startMat=Math.max(0,mats.findIndex(m=>m.n===base.material));
+  sheet("حساب تجريبي — «تجربة»",`
+    <p class="note"><b>${esc(base.name||"فكرة")}</b>${base.volumeCm3!=null?` · ${fmt(base.volumeCm3,2)} سم³`:""} — حساب الفكرة موسوم «تجربة»: ما ينشئ طلب ولا يغيّر مخزون ولا مبيعات.</p>
+    <div class="grid">
+      <div><label>المادة</label><div class="in"><select data-c="mat">${mats.map((m,i)=>`<option value="${i}"${i===startMat?" selected":""}>${esc(m.n)}</option>`).join("")}</select></div></div>
+      <div><label>الحشو %</label><div class="in"><input data-c="infill" type="number" min="0" max="100" step="any" value="20"></div></div>
+      <div><label>نسبة الربح %</label><div class="in"><input data-c="profit" type="number" min="0" step="any" value="40"></div></div>
+      <div><label>الحجم (سم³)</label><div class="in"><input data-c="vol" type="number" min="0" step="any" value="${base.volumeCm3??""}"></div></div>
+    </div>
+    <p class="note" data-c="out">اكتب الحجم واضغط «احسب».</p>
+    <div class="btnrow"><button type="button" class="btn2" data-calc>احسب</button>
+    <button type="button" class="btn2 pri2" data-save disabled>${idea?"احفظ على الفكرة":"احفظ كفكرة جديدة"}</button></div>`,body=>{
+    let result=null;
+    const out=body.querySelector('[data-c="out"]'),saveBtn=body.querySelector("[data-save]");
+    body.querySelector("[data-calc]").onclick=()=>{
+      const m=mats[+body.querySelector('[data-c="mat"]').value]||mats[0];
+      result=ideaEstimate({volumeCm3:num(body.querySelector('[data-c="vol"]').value),infill:num(body.querySelector('[data-c="infill"]').value,20),
+        density:m.d,pricePerKg:m.p,flowKgH:num(S.flow,8)||8,elecRate:num(S.kwh,0.38),failPct:num(S.fail,10),profitPct:num(body.querySelector('[data-c="profit"]').value,40)});
+      if(!result){out.textContent="ما قدرت أحسب — راجع الحجم.";saveBtn.disabled=true;return}
+      out.innerHTML=`الوزن التقديري: <b>${fmt(result.weightG,1)} g</b> · الوقت: <b>${hm(result.timeHours)}</b> · التكلفة: <b>${fmt(result.cost,2)} ${esc(S.cur)}</b> · السعر المقترح: <b>${fmt(result.price,2)} ${esc(S.cur)}</b> (تجربة)`;
+      saveBtn.disabled=false;
+    };
+    saveBtn.onclick=async()=>{
+      if(!result)return;
+      const m=mats[+body.querySelector('[data-c="mat"]').value]||mats[0];
+      const merged={...base,material:m.n,volumeCm3:num(body.querySelector('[data-c="vol"]').value)||base.volumeCm3,
+        weightG:result.weightG,timeHours:result.timeHours,
+        lastCalc:{cost:result.cost,price:result.price,at:today()}};
+      const r=await ideaSave(merged);
+      if(!r.ok){out.textContent="تعذر الحفظ — جرّب مرة ثانية";return}
+      closeSheet();renderIdeas();toast(r.synced?"انحفظ الحساب على الفكرة ✓":"انحفظ وبينرفع مع أول مزامنة");
+    };
+  });
+}
+async function useIdeaFile(f){
+  if(!f)return;
+  if(f.size>400*1024*1024){toast("الملف أكبر من 400 ميغا");return}
+  toast("أقرأ الملف…");
+  try{await loadScript("fflate.min.js");await loadScript("ideas-model.js")}
+  catch(e){toast("ما قدرت أحمّل قارئ الملفات. افتح التطبيق مرة وهو متصل بالنت");return}
+  let r;
+  try{r=self.IdeasModel.parseModel(await f.arrayBuffer(),f.name)}
+  catch(e){toast(String(e&&e.message||"ما قدرت أقرأ الملف"));return}
+  ideaCalcSheet(null,{fileName:f.name,kind:r.kind,dimX:r.dimX,dimY:r.dimY,dimZ:r.dimZ,volumeCm3:r.volumeCm3});
+}
+$("ideaFile").addEventListener("change",e=>{const f=e.target.files&&e.target.files[0];e.target.value="";ideaFileTarget=null;if(f)useIdeaFile(f)});
+/* Borrow into the calculator: fills a part's inputs from the idea and
+   switches to the calculator. Only the draft changes. */
+function borrowIdeaToCalc(idea){
+  const filled=partFromIdea(idea,mats);if(!filled){toast("الفكرة ناقصة البيانات");return}
+  const part={...newPart(filled.mat),name:filled.name,est:filled.est,src:filled.src};
+  const e=estimate(part);part.w=String(Math.round(e.w));part.h=String(+e.h.toFixed(2));
+  const only=draft.parts.length===1&&!draft.parts[0].name&&!num(draft.parts[0].w);
+  if(only)draft.parts[0]=part;else draft.parts.push(part);
+  saveDraft();fillTop();renderParts();recalc();closeSheet();location.hash="calc";
+  toast(`استعرت «${idea.name}» للحاسبة (تجربة) — راجع الأرقام قبل حفظ أي طلب`);
+}
+$("fromIdea").onclick=()=>{
+  if(!proDeviceToken()){toast("الأفكار تحتاج دخول «أجهزتي» — من الإعدادات");location.hash="ideas";return}
+  const vis=ideasVisible(ideasCacheRead());
+  if(!vis.length){toast("ما عندك أفكار محفوظة. أضفها من تبويب «أفكار الطباعة»");location.hash="ideas";return}
+  sheet("استعارة من فكرة",`<ul class="plist">${vis.map(i=>`<li><button type="button" data-id="${esc(i.id)}"><b>${esc(i.name)}</b><span>${ideaStageLabel(i.stage)}${ideaSpecsLine(i)?" · "+ideaSpecsLine(i):""}</span></button></li>`).join("")}</ul>`,body=>{
+    body.querySelector(".plist").addEventListener("click",e=>{const b=e.target.closest("button[data-id]");if(!b)return;const i=vis.find(x=>x.id===b.dataset.id);if(i)borrowIdeaToCalc(i)});
+  });
+};
+
 /* ============ routing ============ */
 function route(){
   if(storageBlocked)return;
@@ -3883,6 +4236,7 @@ function route(){
   if(v==="stock")renderStock();
   if(v==="home"){renderHome();renderInbox()}
   if(v==="settings")renderProDevices();
+  if(v==="ideas"){renderIdeas();ideasSync().then(r=>{if(r.ok)renderIdeas()}).catch(()=>{})}
   if(!$("sheet").hidden)closeSheet();
   window.scrollTo(0,0);
 }
