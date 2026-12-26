@@ -1136,6 +1136,7 @@ function sanitizeIdea(raw){
   if(typeof raw.id==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(raw.id))out.id=raw.id;
   if(Number.isFinite(raw.createdAt))out.createdAt=raw.createdAt;
   if(Number.isFinite(raw.updatedAt))out.updatedAt=raw.updatedAt;
+  if(Number.isSafeInteger(raw.version)&&raw.version>=1)out.version=raw.version;
   return out;
 }
 /* The standalone centre's estimator, verbatim: 20% of the volume is solid
@@ -1178,96 +1179,188 @@ function partFromIdea(idea,mats){
    plus what changed while offline (dirty ids and deletion tombstones) —
    under its own storage key, never inside the app's data keys and never
    in a backup as live state. With no device signed in there is no local
-   fork: the tab explains that ideas need «أجهزتي» sign-in. */
+   fork: the tab explains that ideas need «أجهزتي» sign-in.
+   Every server idea has a version. A change or delete names the version it
+   was made from; if another device changed the idea since, the Worker
+   refuses it (409) and returns the current idea. Then the newer idea is
+   kept as it is and this device's edit is saved as a SEPARATE copy, so no
+   edit is ever lost or silently overwritten. An edit wins over a delete
+   made elsewhere: a delete from an older version is refused and the idea
+   stays. Ideas are the owner's: non-owner profiles see nothing. */
 const IDEAS_CACHE_KEY="p3dcalc_ideas_cache_v1";
+const IDEA_COPY_SUFFIX=" (نسخة من هالجهاز)";
+function ideasAllowed(){return typeof curRole!=="function"||curRole()==="owner"}
+function ideaLocalId(){return "loc"+Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
 function ideasCacheRead(){
+  const empty={ideas:[],dirty:[],deleted:[],restore:[]};
   try{
-    const raw=localStorage.getItem(IDEAS_CACHE_KEY);if(!raw)return {ideas:[],dirty:[],deleted:[]};
+    const raw=localStorage.getItem(IDEAS_CACHE_KEY);if(!raw)return empty;
     const c=JSON.parse(raw);
-    if(!c||typeof c!=="object"||Array.isArray(c))return {ideas:[],dirty:[],deleted:[]};
+    if(!c||typeof c!=="object"||Array.isArray(c))return empty;
+    const tomb=x=>x&&typeof x==="object"&&typeof x.id==="string"&&x.id&&Number.isSafeInteger(x.version)&&x.version>=1;
     return {ideas:(Array.isArray(c.ideas)?c.ideas:[]).map(sanitizeIdea).filter(Boolean),
       dirty:Array.isArray(c.dirty)?c.dirty.filter(x=>typeof x==="string"&&x):[],
-      deleted:Array.isArray(c.deleted)?c.deleted.filter(x=>typeof x==="string"&&x):[]};
-  }catch(e){return {ideas:[],dirty:[],deleted:[]}}
+      deleted:Array.isArray(c.deleted)?c.deleted.filter(tomb).map(x=>({id:x.id,version:x.version})):[],
+      restore:(Array.isArray(c.restore)?c.restore:[]).map(sanitizeIdea).filter(Boolean)};
+  }catch(e){return empty}
 }
 function ideasCacheWrite(cache){
-  try{localStorage.setItem(IDEAS_CACHE_KEY,JSON.stringify({ideas:cache.ideas,dirty:[...new Set(cache.dirty)],deleted:[...new Set(cache.deleted)]}))}catch(e){/* cache only; the server copy is the truth */}
+  const seen=new Set(),deleted=[];
+  for(const t of cache.deleted||[])if(!seen.has(t.id)){seen.add(t.id);deleted.push(t)}
+  try{localStorage.setItem(IDEAS_CACHE_KEY,JSON.stringify({ideas:cache.ideas,dirty:[...new Set(cache.dirty)],deleted,restore:cache.restore||[]}))}catch(e){/* cache only; the server copy is the truth */}
 }
-function ideasVisible(cache){const del=new Set(cache.deleted);return cache.ideas.filter(i=>!del.has(i.id))}
+function ideasVisible(cache){const del=new Set(cache.deleted.map(t=>t.id));return cache.ideas.filter(i=>!del.has(i.id))}
 async function ideasApi(path,{method="GET",body}={},fetchImpl){
   if(typeof proDeviceCall==="function")return proDeviceCall(path,{method,body},fetchImpl);
   return {status:0,ok:false,data:{}};
 }
+function ideaCopyOf(idea){
+  const c=sanitizeIdea(idea);if(!c)return null;
+  delete c.id;delete c.version;delete c.createdAt;delete c.updatedAt;
+  c.name=(c.name.slice(0,80-IDEA_COPY_SUFFIX.length)+IDEA_COPY_SUFFIX);
+  return c;
+}
+function ideaBody(idea){const c=sanitizeIdea(idea);if(!c)return null;delete c.id;delete c.version;delete c.createdAt;delete c.updatedAt;return c}
+const setIdea=(cache,id,idea)=>{cache.ideas=cache.ideas.map(i=>i.id===id?idea:i)};
+const undirty=(cache,id)=>{cache.dirty=cache.dirty.filter(x=>x!==id)};
+/* Upload one queued idea. Returns "ok" | "conflict" | "full" | "expired" | "later". */
+async function ideaPushOne(cache,id,fetchImpl){
+  const idea=cache.ideas.find(i=>i.id===id);if(!idea){undirty(cache,id);return "ok"}
+  if(id.startsWith("loc")){
+    const r=await ideasApi("/pro/ideas",{method:"POST",body:{idea:ideaBody(idea)}},fetchImpl);
+    if(r.ok&&r.data.idea){const saved=sanitizeIdea(r.data.idea);if(saved){setIdea(cache,id,saved);undirty(cache,id)}return "ok"}
+    if(r.status===401)return "expired";
+    return r.status===409?"full":"later";
+  }
+  const r=await ideasApi("/pro/ideas/update",{method:"POST",body:{id,baseVersion:idea.version||1,idea:ideaBody(idea)}},fetchImpl);
+  if(r.ok&&r.data.idea){const saved=sanitizeIdea(r.data.idea);if(saved){setIdea(cache,id,saved);undirty(cache,id)}return "ok"}
+  if(r.status===401)return "expired";
+  if(r.status===409&&r.data&&r.data.idea){
+    // Someone else's newer edit stays; this device's edit becomes a copy.
+    const current=sanitizeIdea(r.data.idea);
+    if(current)setIdea(cache,id,current);
+    undirty(cache,id);
+    const copy=ideaCopyOf(idea);
+    if(copy){const lid=ideaLocalId();cache.ideas.unshift({...copy,id:lid});cache.dirty.push(lid);await ideaPushOne(cache,lid,fetchImpl)}
+    return "conflict";
+  }
+  if(r.status===404){
+    // Deleted on another device while this one edited it: keep the edit as a new idea.
+    const lid=ideaLocalId();setIdea(cache,id,{...ideaBody(idea),id:lid});undirty(cache,id);cache.dirty.push(lid);
+    await ideaPushOne(cache,lid,fetchImpl);
+    return "ok";
+  }
+  return "later";
+}
 /* Push offline changes, then pull the server's list. A failed push keeps
-   its dirty mark for the next round; the pull never drops a local idea
+   its dirty mark for the next round; the pull never drops a local change
    the server has not confirmed. */
 async function ideasSync(fetchImpl){
+  if(!ideasAllowed())return {ok:false,reason:"permission"};
   const token=typeof proDeviceToken==="function"?proDeviceToken():"";
   if(!token)return {ok:false,reason:"signed-out"};
-  const cache=ideasCacheRead();
-  for(const id of [...cache.deleted]){
-    const r=await ideasApi("/pro/ideas/delete",{method:"POST",body:{id}},fetchImpl);
-    if(r.ok||r.status===404){cache.ideas=cache.ideas.filter(i=>i.id!==id);cache.deleted=cache.deleted.filter(x=>x!==id);cache.dirty=cache.dirty.filter(x=>x!==id)}
-  }
-  for(const id of [...cache.dirty]){
-    const idea=cache.ideas.find(i=>i.id===id);if(!idea){cache.dirty=cache.dirty.filter(x=>x!==id);continue}
-    const local=id.startsWith("loc");
-    const r=local?await ideasApi("/pro/ideas",{method:"POST",body:{idea}},fetchImpl)
-                 :await ideasApi("/pro/ideas/update",{method:"POST",body:{id,idea}},fetchImpl);
-    if(r.ok&&r.data.idea){
-      const saved=sanitizeIdea(r.data.idea);
-      cache.ideas=cache.ideas.map(i=>i.id===id?saved:i);cache.dirty=cache.dirty.filter(x=>x!==id);
-    }else if(!local&&r.status===404){
-      const r2=await ideasApi("/pro/ideas",{method:"POST",body:{idea}},fetchImpl);
-      if(r2.ok&&r2.data.idea){const saved=sanitizeIdea(r2.data.idea);cache.ideas=cache.ideas.map(i=>i.id===id?saved:i);cache.dirty=cache.dirty.filter(x=>x!==id)}
+  const cache=ideasCacheRead();let conflicts=0;
+  for(const t of [...cache.deleted]){
+    const r=await ideasApi("/pro/ideas/delete",{method:"POST",body:{id:t.id,baseVersion:t.version}},fetchImpl);
+    if(r.status===401){ideasCacheWrite(cache);return {ok:false,reason:"expired"}}
+    if(r.ok||r.status===404){cache.deleted=cache.deleted.filter(x=>x.id!==t.id);cache.ideas=cache.ideas.filter(i=>i.id!==t.id);undirty(cache,t.id)}
+    else if(r.status===409){
+      // Changed on another device after this one deleted it: the idea stays.
+      cache.deleted=cache.deleted.filter(x=>x.id!==t.id);conflicts++;
+      const current=r.data&&sanitizeIdea(r.data.idea);
+      if(current)cache.ideas=[current,...cache.ideas.filter(i=>i.id!==t.id)];
     }
+  }
+  let full=false;
+  for(const id of [...cache.dirty]){
+    const out=await ideaPushOne(cache,id,fetchImpl);
+    if(out==="expired"){ideasCacheWrite(cache);return {ok:false,reason:"expired"}}
+    if(out==="conflict")conflicts++;
+    if(out==="full")full=true;
   }
   ideasCacheWrite(cache);
   const r=await ideasApi("/pro/ideas",{},fetchImpl);
   if(r.status===401)return {ok:false,reason:"expired"};
   if(!r.ok||!Array.isArray(r.data.ideas))return {ok:false,reason:"connection",pending:cache.dirty.length+cache.deleted.length};
   const server=r.data.ideas.map(sanitizeIdea).filter(Boolean);
+  const dirty=new Set(cache.dirty),tomb=new Set(cache.deleted.map(t=>t.id));
+  const local=new Map(cache.ideas.map(i=>[i.id,i]));
+  // A still-queued local edit keeps its own content (and the version it was
+  // made from) until the server confirms or refuses it.
+  const merged=server.map(i=>dirty.has(i.id)&&local.has(i.id)?local.get(i.id):i);
   const serverIds=new Set(server.map(i=>i.id));
-  const keepLocal=cache.ideas.filter(i=>cache.dirty.includes(i.id)&&!serverIds.has(i.id));
-  const merged=[...server,...keepLocal].filter(i=>!cache.deleted.includes(i.id));
-  ideasCacheWrite({ideas:merged,dirty:cache.dirty.filter(id=>merged.some(i=>i.id===id)),deleted:cache.deleted});
-  return {ok:true,count:merged.length,pending:cache.dirty.length+cache.deleted.length};
+  for(const i of cache.ideas)if(dirty.has(i.id)&&!serverIds.has(i.id))merged.push(i);
+  const next={ideas:merged.filter(i=>!tomb.has(i.id)),dirty:cache.dirty.filter(id=>merged.some(i=>i.id===id)),deleted:cache.deleted,restore:[]};
+  // Ideas from a restored backup that the server already knew: they come
+  // back only if the server has no ideas at all (a fresh or emptied store).
+  // Otherwise the server is newer, and they never overwrite an idea or bring
+  // back one that was deleted.
+  let restored=0;
+  if(cache.restore.length&&!server.length){
+    for(const i of cache.restore){const lid=ideaLocalId();next.ideas.push({...ideaBody(i),id:lid});next.dirty.push(lid);restored++}
+  }
+  ideasCacheWrite(next);
+  return {ok:true,count:next.ideas.length,pending:next.dirty.length+next.deleted.length,conflicts,full,restored,skipped:cache.restore.length-restored};
 }
 /* Save one idea: server first when signed in; the cache always ends up
    holding what the owner sees, with a dirty mark when the server has not
    confirmed yet. */
 async function ideaSave(raw,fetchImpl){
+  if(!ideasAllowed())return {ok:false,reason:"permission"};
   const clean=sanitizeIdea(raw);if(!clean)return {ok:false,reason:"invalid"};
   const cache=ideasCacheRead();
   const token=typeof proDeviceToken==="function"?proDeviceToken():"";
   const existing=clean.id?cache.ideas.find(i=>i.id===clean.id):null;
-  if(token&&existing&&!clean.id.startsWith("loc")){
-    const r=await ideasApi("/pro/ideas/update",{method:"POST",body:{id:clean.id,idea:clean}},fetchImpl);
-    if(r.ok&&r.data.idea){const saved=sanitizeIdea(r.data.idea);cache.ideas=cache.ideas.map(i=>i.id===clean.id?saved:i);ideasCacheWrite(cache);return {ok:true,idea:saved,synced:true}}
+  const server=existing&&!existing.id.startsWith("loc");
+  if(token&&server){
+    const r=await ideasApi("/pro/ideas/update",{method:"POST",body:{id:existing.id,baseVersion:existing.version||1,idea:ideaBody(clean)}},fetchImpl);
+    if(r.ok&&r.data.idea){const saved=sanitizeIdea(r.data.idea);setIdea(cache,existing.id,saved);undirty(cache,existing.id);ideasCacheWrite(cache);return {ok:true,idea:saved,synced:true}}
     if(r.status===401)return {ok:false,reason:"expired"};
+    if(r.status===409&&r.data&&r.data.idea){
+      const current=sanitizeIdea(r.data.idea);if(current)setIdea(cache,existing.id,current);undirty(cache,existing.id);
+      const copy=ideaCopyOf(clean),lid=ideaLocalId();
+      cache.ideas.unshift({...copy,id:lid});cache.dirty.push(lid);
+      await ideaPushOne(cache,lid,fetchImpl);
+      ideasCacheWrite(cache);
+      // The copy was put first; an upload replaces it in place with the server row.
+      return {ok:true,conflict:true,idea:cache.ideas[0],synced:!cache.dirty.includes(lid)};
+    }
   }
   if(token&&!existing){
-    const r=await ideasApi("/pro/ideas",{method:"POST",body:{idea:clean}},fetchImpl);
+    const r=await ideasApi("/pro/ideas",{method:"POST",body:{idea:ideaBody(clean)}},fetchImpl);
     if(r.ok&&r.data.idea){const saved=sanitizeIdea(r.data.idea);cache.ideas.unshift(saved);ideasCacheWrite(cache);return {ok:true,idea:saved,synced:true}}
     if(r.status===401)return {ok:false,reason:"expired"};
+    if(r.status===409)return {ok:false,reason:"full"};
   }
-  const localId=existing?clean.id:"loc"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-  const local={...clean,id:localId};
-  cache.ideas=existing?cache.ideas.map(i=>i.id===localId?local:i):[local,...cache.ideas];
-  if(!cache.dirty.includes(localId))cache.dirty.push(localId);
+  // Offline (or the server did not answer): queue it. An edit of a server
+  // idea keeps the version it was made from, so the Worker can still refuse
+  // it later if another device changed the idea meanwhile.
+  let local;
+  if(existing){local={...clean,id:existing.id};if(existing.version)local.version=existing.version;else delete local.version;setIdea(cache,existing.id,local)}
+  else{local={...ideaBody(clean),id:ideaLocalId()};cache.ideas.unshift(local)}
+  if(!cache.dirty.includes(local.id))cache.dirty.push(local.id);
   ideasCacheWrite(cache);
   return {ok:true,idea:local,synced:false,reason:token?"connection":"signed-out"};
 }
 async function ideaRemove(id,fetchImpl){
+  if(!ideasAllowed())return {ok:false,reason:"permission"};
   const cache=ideasCacheRead();
   const token=typeof proDeviceToken==="function"?proDeviceToken():"";
-  if(token&&typeof id==="string"&&!id.startsWith("loc")){
-    const r=await ideasApi("/pro/ideas/delete",{method:"POST",body:{id}},fetchImpl);
-    if(r.ok||r.status===404){cache.ideas=cache.ideas.filter(i=>i.id!==id);cache.dirty=cache.dirty.filter(x=>x!==id);ideasCacheWrite(cache);return {ok:true,synced:true}}
+  const existing=cache.ideas.find(i=>i.id===id);
+  if(!existing)return {ok:true,synced:true};
+  if(id.startsWith("loc")){cache.ideas=cache.ideas.filter(i=>i.id!==id);undirty(cache,id);ideasCacheWrite(cache);return {ok:true,synced:true}}
+  const version=existing.version||1;
+  if(token){
+    const r=await ideasApi("/pro/ideas/delete",{method:"POST",body:{id,baseVersion:version}},fetchImpl);
+    if(r.ok||r.status===404){cache.ideas=cache.ideas.filter(i=>i.id!==id);undirty(cache,id);ideasCacheWrite(cache);return {ok:true,synced:true}}
     if(r.status===401)return {ok:false,reason:"expired"};
+    if(r.status===409){
+      const current=r.data&&sanitizeIdea(r.data.idea);if(current)setIdea(cache,id,current);undirty(cache,id);ideasCacheWrite(cache);
+      return {ok:false,reason:"conflict"};
+    }
   }
-  cache.ideas=cache.ideas.filter(i=>i.id!==id);cache.dirty=cache.dirty.filter(x=>x!==id);
-  if(typeof id==="string"&&!id.startsWith("loc")&&!cache.deleted.includes(id))cache.deleted.push(id);
+  cache.ideas=cache.ideas.filter(i=>i.id!==id);undirty(cache,id);
+  if(!cache.deleted.some(t=>t.id===id))cache.deleted.push({id,version});
   ideasCacheWrite(cache);
   return {ok:true,synced:false};
 }
@@ -1278,19 +1371,23 @@ function collectIdeasBackup(){
   const vis=ideasVisible(ideasCacheRead());
   return vis.length?vis.map(i=>sanitizeIdea(i)):undefined;
 }
-/* Restore merges the backup's ideas into the cache as pending uploads:
-   the server stays the source of truth and confirms them on the next
-   sync; a restore never overwrites orders or any other section. */
+/* Restore never overwrites and never revives. An idea that was never
+   uploaded (no server id) is queued as a new idea. An idea the server
+   already knew is held aside; the next sync brings it back only if the
+   server has no ideas at all, and drops it otherwise, because the server's
+   copy is newer (or the idea was deleted on purpose). */
 function mergeIdeasBackup(section){
-  if(!Array.isArray(section))return 0;
+  if(!Array.isArray(section)||!ideasAllowed())return 0;
   const cache=ideasCacheRead();let added=0;
   for(const raw of section){
     const clean=sanitizeIdea(raw);if(!clean)continue;
     if(clean.id&&cache.ideas.some(i=>i.id===clean.id))continue;
-    const localId=clean.id&&!clean.id.startsWith("loc")?clean.id:"loc"+Date.now().toString(36)+Math.random().toString(36).slice(2,6)+added;
-    cache.ideas.push({...clean,id:localId});
-    if(!cache.dirty.includes(localId))cache.dirty.push(localId);
-    added++;
+    if(clean.id&&!clean.id.startsWith("loc")){
+      if(!cache.restore.some(i=>i.id===clean.id)){cache.restore.push(clean);added++}
+      continue;
+    }
+    const lid=ideaLocalId()+added;
+    cache.ideas.push({...ideaBody(clean),id:lid});cache.dirty.push(lid);added++;
   }
   if(added)ideasCacheWrite(cache);
   return added;
@@ -4077,6 +4174,7 @@ function ideaSpecsLine(i){
 }
 function renderIdeas(){
   const box=$("ideasBox");if(!box)return;
+  if(!ideasAllowed()){box.innerHTML='<section class="card"><p class="note">أفكار الطباعة للمالك بس.</p></section>';return}
   const token=proDeviceToken();
   if(!token){
     box.innerHTML=`<section class="card"><div class="ch"><h2>أفكار الطباعة</h2></div>
@@ -4115,9 +4213,9 @@ function renderIdeas(){
   box.querySelectorAll("[data-ifilter]").forEach(b=>b.onclick=()=>{ideasFilter=b.dataset.ifilter;renderIdeas()});
   $("ideaAddFile").onclick=()=>{ideaFileTarget={mode:"new"};$("ideaFile").click()};
   $("ideaAddManual").onclick=()=>ideaSheet(null);
-  $("ideaSyncNow").onclick=async()=>{const r=await ideasSync();renderIdeas();toast(r.ok?"تمت المزامنة ✓":r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"تعذرت المزامنة — الأفكار محفوظة وبتنرفع لاحقًا")};
+  $("ideaSyncNow").onclick=async()=>{const r=await ideasSync();renderIdeas();toast(r.ok?(r.conflicts?"تمت المزامنة ✓ — "+fmt(r.conflicts,0)+" تعديل انعدل من جهاز ثاني، فانحفظ تعديلك كنسخة ثانية":r.full?"تمت المزامنة، بس وصلت للحد الأقصى (500 فكرة)":"تمت المزامنة ✓"):r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"تعذرت المزامنة — الأفكار محفوظة وبتنرفع لاحقًا")};
   box.querySelectorAll("[data-iedit]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.iedit);if(i)ideaSheet(i)});
-  box.querySelectorAll("[data-idelete]").forEach(b=>b.onclick=async()=>{const i=vis.find(x=>x.id===b.dataset.idelete);if(!i)return;await ideaRemove(i.id);renderIdeas();toast("انحذفت الفكرة")});
+  box.querySelectorAll("[data-idelete]").forEach(b=>b.onclick=async()=>{const i=vis.find(x=>x.id===b.dataset.idelete);if(!i)return;const r=await ideaRemove(i.id);renderIdeas();toast(r.ok?"انحذفت الفكرة":r.reason==="conflict"?"انعدلت الفكرة من جهاز ثاني، فما انحذفت. شوف آخر نسخة":r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"ما قدرت أحذفها")});
   box.querySelectorAll("[data-icalc]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.icalc);if(i)ideaCalcSheet(i,null)});
   box.querySelectorAll("[data-iborrow]").forEach(b=>b.onclick=()=>{const i=vis.find(x=>x.id===b.dataset.iborrow);if(i)borrowIdeaToCalc(i)});
 }
@@ -4144,8 +4242,8 @@ function ideaSheet(idea){
       const raw={...(idea||{}),name:get("name"),stage:get("stage"),material:get("material"),note:get("note"),
         dimX:get("dimX"),dimY:get("dimY"),dimZ:get("dimZ"),volumeCm3:get("volumeCm3"),weightG:get("weightG"),timeHours:get("timeHours")};
       const r=await ideaSave(raw);
-      if(!r.ok){const e=body.querySelector("[data-form-err]");e.hidden=false;e.textContent=r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":"اكتب اسم الفكرة أول";return}
-      closeSheet();renderIdeas();toast(r.synced?"انحفظت الفكرة ✓":"انحفظت الفكرة وبتنرفع مع أول مزامنة");
+      if(!r.ok){const e=body.querySelector("[data-form-err]");e.hidden=false;e.textContent=r.reason==="expired"?"انتهى دخول هالجهاز، ادخل من جديد من الإعدادات":r.reason==="full"?"وصلت للحد الأقصى (500 فكرة)، احذف فكرة قديمة أول":"اكتب اسم الفكرة أول";return}
+      closeSheet();renderIdeas();toast(r.conflict?"في تعديل أحدث من جهاز ثاني، فحفظت تعديلك كنسخة ثانية":r.synced?"انحفظت الفكرة ✓":"انحفظت الفكرة وبتنرفع مع أول مزامنة");
     };
   });
 }
@@ -4183,8 +4281,8 @@ function ideaCalcSheet(idea,parsed){
         weightG:result.weightG,timeHours:result.timeHours,
         lastCalc:{cost:result.cost,price:result.price,at:today()}};
       const r=await ideaSave(merged);
-      if(!r.ok){out.textContent="تعذر الحفظ — جرّب مرة ثانية";return}
-      closeSheet();renderIdeas();toast(r.synced?"انحفظ الحساب على الفكرة ✓":"انحفظ وبينرفع مع أول مزامنة");
+      if(!r.ok){out.textContent=r.reason==="full"?"وصلت للحد الأقصى (500 فكرة)":"تعذر الحفظ — جرّب مرة ثانية";return}
+      closeSheet();renderIdeas();toast(r.conflict?"في تعديل أحدث من جهاز ثاني، فحفظت الحساب كنسخة ثانية":r.synced?"انحفظ الحساب على الفكرة ✓":"انحفظ وبينرفع مع أول مزامنة");
     };
   });
 }
@@ -4212,6 +4310,7 @@ function borrowIdeaToCalc(idea){
   toast(`استعرت «${idea.name}» للحاسبة (تجربة) — راجع الأرقام قبل حفظ أي طلب`);
 }
 $("fromIdea").onclick=()=>{
+  if(!ideasAllowed()){toast("أفكار الطباعة للمالك بس.");return}
   if(!proDeviceToken()){toast("الأفكار تحتاج دخول «أجهزتي» — من الإعدادات");location.hash="ideas";return}
   const vis=ideasVisible(ideasCacheRead());
   if(!vis.length){toast("ما عندك أفكار محفوظة. أضفها من تبويب «أفكار الطباعة»");location.hash="ideas";return}
@@ -4236,7 +4335,7 @@ function route(){
   if(v==="stock")renderStock();
   if(v==="home"){renderHome();renderInbox()}
   if(v==="settings")renderProDevices();
-  if(v==="ideas"){renderIdeas();ideasSync().then(r=>{if(r.ok)renderIdeas()}).catch(()=>{})}
+  if(v==="ideas"){renderIdeas();if(ideasAllowed())ideasSync().then(r=>{if(r.ok)renderIdeas()}).catch(()=>{})}
   if(!$("sheet").hidden)closeSheet();
   window.scrollTo(0,0);
 }

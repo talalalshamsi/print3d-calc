@@ -41,9 +41,11 @@ function fakeWorker(){
   const rows=new Map();let seq=0;
   const call=async(path,{method='GET',body}={})=>{
     if(path==='/pro/ideas'&&method==='GET')return {status:200,ok:true,data:{ok:true,ideas:[...rows.values()]}};
-    if(path==='/pro/ideas'&&method==='POST'){const id='srv'+String(++seq).padStart(13,'0');const idea={...body.idea,id,createdAt:seq,updatedAt:seq};rows.set(id,idea);return {status:200,ok:true,data:{ok:true,idea}}}
-    if(path==='/pro/ideas/update'&&method==='POST'){if(!rows.has(body.id))return {status:404,ok:false,data:{error:'not found'}};const idea={...body.idea,id:body.id,updatedAt:++seq};rows.set(body.id,idea);return {status:200,ok:true,data:{ok:true,idea}}}
-    if(path==='/pro/ideas/delete'&&method==='POST'){if(!rows.delete(body.id))return {status:404,ok:false,data:{error:'not found'}};return {status:200,ok:true,data:{ok:true,id:body.id}}}
+    // Same versioned contract as the Worker: a change or delete must name the
+    // version it was made from, or it gets 409 with the current idea.
+    if(path==='/pro/ideas'&&method==='POST'){const id='srv'+String(++seq).padStart(13,'0');const idea={...body.idea,id,createdAt:seq,updatedAt:seq,version:1};rows.set(id,idea);return {status:200,ok:true,data:{ok:true,idea}}}
+    if(path==='/pro/ideas/update'&&method==='POST'){const cur=rows.get(body.id);if(!cur)return {status:404,ok:false,data:{error:'not found'}};if(!Number.isSafeInteger(body.baseVersion))return {status:400,ok:false,data:{error:'invalid'}};if(cur.version!==body.baseVersion)return {status:409,ok:false,data:{error:'conflict',idea:cur}};const idea={...body.idea,id:body.id,createdAt:cur.createdAt,updatedAt:++seq,version:cur.version+1};rows.set(body.id,idea);return {status:200,ok:true,data:{ok:true,idea}}}
+    if(path==='/pro/ideas/delete'&&method==='POST'){const cur=rows.get(body.id);if(!cur)return {status:404,ok:false,data:{error:'not found'}};if(!Number.isSafeInteger(body.baseVersion))return {status:400,ok:false,data:{error:'invalid'}};if(cur.version!==body.baseVersion)return {status:409,ok:false,data:{error:'conflict',idea:cur}};rows.delete(body.id);return {status:200,ok:true,data:{ok:true,id:body.id}}}
     return {status:404,ok:false,data:{error:'not found'}};
   };
   return {call,rows};
@@ -57,7 +59,7 @@ test('version is 8.9.0 with service worker v57 and the ideas view wired',()=>{
   assert.match(html,/id="v-ideas"/);
   assert.match(html,/id="fromIdea"/);
   assert.match(html,/id="ideaFile"/);
-  assert.match(app,/if\(v==="ideas"\)\{renderIdeas\(\);ideasSync\(\)/);
+  assert.match(app,/if\(v==="ideas"\)\{renderIdeas\(\);if\(ideasAllowed\(\)\)ideasSync\(\)/);
 });
 
 test('sanitizeIdea mirrors the Worker contract',()=>{
@@ -251,9 +253,170 @@ test('backup carries ideas as their own section and restores them as pending upl
   assert.equal(b.api.mergeIdeasBackup(section),1);
   assert.equal(b.api.mergeIdeasBackup(section),0,'re-import does not duplicate');
   assert.equal(b.api.mergeIdeasBackup(undefined),0);
-  const vis=b.api.ideasVisible(b.api.ideasCacheRead());
-  assert.equal(vis.length,1);
-  assert.equal(b.api.ideasCacheRead().dirty.length,1,'restored ideas wait for server confirmation');
+  // A server idea from a backup is held aside, never queued as an overwrite.
+  assert.equal(b.api.ideasCacheRead().dirty.length,0);
+  assert.equal(b.api.ideasCacheRead().restore.length,1);
+  const r=await b.api.ideasSync();
+  assert.equal(r.ok,true);assert.equal(r.restored,0);assert.equal(r.skipped,1,'the server already has ideas, so the backup copy is dropped');
+  assert.equal(w.rows.size,1,'nothing duplicated on the server');
+  assert.equal(b.api.ideasVisible(b.api.ideasCacheRead()).length,1);
+  assert.equal(b.api.ideasCacheRead().restore.length,0);
+});
+
+/* ---------- review fixes (Claude, 26 Dec 2026): versions, restore, owner ---------- */
+test('A1: an offline edit from an older version never overwrites a newer one; it becomes a copy',async()=>{
+  const w=fakeWorker();
+  const phone=loadIdeas(w.call);
+  const made=(await phone.api.ideaSave({name:'مزهرية',note:'أول'})).idea;
+  // The computer has the same idea, then goes offline and edits it.
+  const pc=loadIdeas(async()=>({status:0,ok:false,data:{}}));
+  pc.api.ideasCacheWrite({ideas:[made],dirty:[],deleted:[],restore:[]});
+  const off=await pc.api.ideaSave({...made,note:'تعديل الكمبيوتر بدون نت'});
+  assert.equal(off.synced,false);
+  assert.equal(pc.api.ideasCacheRead().ideas[0].version,1,'the queued edit keeps the version it was made from');
+  // Meanwhile the phone edits the same idea online.
+  const newer=await phone.api.ideaSave({...made,note:'تعديل الآيفون'});
+  assert.equal(newer.synced,true);assert.equal(w.rows.get(made.id).version,2);
+  // The computer comes back online and syncs.
+  pc.ctx.proDeviceCall=w.call;
+  const r=await pc.api.ideasSync();
+  assert.equal(r.ok,true);assert.equal(r.conflicts,1);
+  assert.equal(w.rows.get(made.id).note,'تعديل الآيفون','the newer edit is untouched');
+  const copy=[...w.rows.values()].find(i=>i.id!==made.id);
+  assert.ok(copy,'the stale edit is kept as a separate idea');
+  assert.equal(copy.note,'تعديل الكمبيوتر بدون نت');
+  assert.match(copy.name,/نسخة من هالجهاز/);
+  assert.equal(pc.api.ideasVisible(pc.api.ideasCacheRead()).length,2);
+  assert.equal(pc.api.ideasCacheRead().dirty.length,0);
+});
+test('A1: an online save against a newer version keeps both and says so',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call),b=loadIdeas(w.call);
+  const made=(await a.api.ideaSave({name:'علبة'})).idea;
+  await b.api.ideasSync();
+  await a.api.ideaSave({...made,note:'من أ'});
+  const r=await b.api.ideaSave({...b.api.ideasCacheRead().ideas[0],note:'من ب'});
+  assert.equal(r.ok,true);assert.equal(r.conflict,true);assert.equal(r.synced,true);
+  assert.equal(w.rows.get(made.id).note,'من أ');
+  assert.equal(w.rows.size,2);
+  assert.ok([...w.rows.values()].some(i=>i.note==='من ب'&&/نسخة من هالجهاز/.test(i.name)));
+});
+test('A1: a delete from an older version is refused; the newer idea stays',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call),b=loadIdeas(w.call);
+  const made=(await a.api.ideaSave({name:'ميدالية'})).idea;
+  await b.api.ideasSync();
+  await a.api.ideaSave({...made,stage:'ready'});
+  const r=await b.api.ideaRemove(made.id);
+  assert.equal(r.ok,false);assert.equal(r.reason,'conflict');
+  assert.equal(w.rows.has(made.id),true);
+  assert.equal(b.api.ideasCacheRead().ideas[0].stage,'ready','this device now shows the newer idea');
+});
+test('A1: an offline delete that meets a newer edit keeps the idea',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call);
+  const made=(await a.api.ideaSave({name:'حامل'})).idea;
+  const b=loadIdeas(async()=>({status:0,ok:false,data:{}}));
+  b.api.ideasCacheWrite({ideas:[made],dirty:[],deleted:[],restore:[]});
+  const off=await b.api.ideaRemove(made.id);
+  assert.equal(off.synced,false);
+  await a.api.ideaSave({...made,note:'تعديل أحدث'});
+  b.ctx.proDeviceCall=w.call;
+  const r=await b.api.ideasSync();
+  assert.equal(r.ok,true);assert.equal(r.conflicts,1);
+  assert.equal(w.rows.has(made.id),true);
+  assert.equal(b.api.ideasVisible(b.api.ideasCacheRead())[0].note,'تعديل أحدث');
+});
+test('A1: an offline delete with no newer edit goes through on sync',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call);
+  const made=(await a.api.ideaSave({name:'مسطرة'})).idea;
+  a.ctx.proDeviceCall=async()=>({status:0,ok:false,data:{}});
+  await a.api.ideaRemove(made.id);
+  a.ctx.proDeviceCall=w.call;
+  const r=await a.api.ideasSync();
+  assert.equal(r.ok,true);assert.equal(w.rows.size,0);assert.equal(a.api.ideasCacheRead().deleted.length,0);
+});
+test('A1: a queued edit survives a pull until the server confirms it',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call);
+  const made=(await a.api.ideaSave({name:'مفتاح'})).idea;
+  // The update fails (server busy) but the list still answers.
+  a.ctx.proDeviceCall=async(p,o)=>p==='/pro/ideas/update'?{status:500,ok:false,data:{}}:w.call(p,o);
+  await a.api.ideaSave({...made,note:'تعديل ينتظر'});
+  const r=await a.api.ideasSync();
+  assert.equal(r.ok,true);assert.equal(r.pending,1);
+  assert.equal(a.api.ideasCacheRead().ideas[0].note,'تعديل ينتظر','the pull did not throw the edit away');
+  a.ctx.proDeviceCall=w.call;
+  await a.api.ideasSync();
+  assert.equal(w.rows.get(made.id).note,'تعديل ينتظر');
+});
+test('A1: an edit of an idea deleted on another device is kept as a new idea',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call);
+  const made=(await a.api.ideaSave({name:'قاعدة'})).idea;
+  const b=loadIdeas(async()=>({status:0,ok:false,data:{}}));
+  b.api.ideasCacheWrite({ideas:[made],dirty:[],deleted:[],restore:[]});
+  await b.api.ideaSave({...made,note:'تعديل'});
+  await a.api.ideaRemove(made.id);
+  b.ctx.proDeviceCall=w.call;
+  await b.api.ideasSync();
+  assert.equal(w.rows.size,1);assert.equal([...w.rows.values()][0].note,'تعديل');
+});
+test('A4: an old backup restored on a fresh device neither overwrites nor revives',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call);
+  const keep=(await a.api.ideaSave({name:'تبقى',note:'قديم'})).idea;
+  const gone=(await a.api.ideaSave({name:'تنحذف'})).idea;
+  const oldBackup=a.api.collectIdeasBackup();
+  await a.api.ideaSave({...a.api.ideasCacheRead().ideas.find(i=>i.id===keep.id),note:'أحدث'});
+  await a.api.ideaRemove(gone.id);
+  const fresh=loadIdeas(w.call);
+  assert.equal(fresh.api.mergeIdeasBackup(oldBackup),2);
+  const r=await fresh.api.ideasSync();
+  assert.equal(r.ok,true);assert.equal(r.restored,0);
+  assert.equal(w.rows.size,1,'the deleted idea is not brought back');
+  assert.equal(w.rows.get(keep.id).note,'أحدث','the newer edit is not overwritten');
+});
+test('A4: a backup brings ideas back when the server has none at all',async()=>{
+  const w=fakeWorker();
+  const a=loadIdeas(w.call);
+  await a.api.ideaSave({name:'واحد'});await a.api.ideaSave({name:'اثنين'});
+  const backup=a.api.collectIdeasBackup();
+  w.rows.clear();
+  const fresh=loadIdeas(w.call);
+  fresh.api.mergeIdeasBackup(backup);
+  const r=await fresh.api.ideasSync();
+  assert.equal(r.restored,2);
+  await fresh.api.ideasSync();
+  assert.deepEqual([...w.rows.values()].map(i=>i.name).sort(),['اثنين','واحد']);
+});
+test('A4: ideas never uploaded are restored as new ideas',async()=>{
+  const w=fakeWorker();
+  const fresh=loadIdeas(w.call);
+  assert.equal(fresh.api.mergeIdeasBackup([{id:'loc123',name:'محلية'},{name:'بدون معرف'}]),2);
+  await fresh.api.ideasSync();
+  assert.equal(w.rows.size,2);
+});
+test('A2: a non-owner profile neither sees nor changes ideas',async()=>{
+  const w=fakeWorker();
+  const {api,ctx}=loadIdeas(w.call);
+  const made=(await api.ideaSave({name:'سر'})).idea;
+  ctx.curRole=()=>'staff';
+  assert.equal((await api.ideasSync()).reason,'permission');
+  assert.equal((await api.ideaSave({name:'جديدة'})).reason,'permission');
+  assert.equal((await api.ideaRemove(made.id)).reason,'permission');
+  assert.equal(api.mergeIdeasBackup([{name:'x'}]),0);
+  assert.equal(w.rows.size,1);
+  assert.match(app,/if\(!ideasAllowed\(\)\)\{box\.innerHTML='<section class="card"><p class="note">أفكار الطباعة للمالك بس\.<\/p><\/section>';return\}/);
+  assert.match(app,/\$\("fromIdea"\)\.onclick=\(\)=>\{\n  if\(!ideasAllowed\(\)\)/);
+});
+test('cap: the 501st idea is refused and nothing is queued',async()=>{
+  const full=async(p,o)=>p==='/pro/ideas'&&o&&o.method==='POST'?{status:409,ok:false,data:{error:'too many ideas',max:500}}:{status:200,ok:true,data:{ok:true,ideas:[]}};
+  const {api}=loadIdeas(full);
+  const r=await api.ideaSave({name:'زيادة'});
+  assert.equal(r.ok,false);assert.equal(r.reason,'full');
+  assert.equal(api.ideasCacheRead().ideas.length,0);
 });
 
 /* ---------- the hard boundary: ideas never touch orders/stock/sales ---------- */
