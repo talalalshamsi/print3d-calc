@@ -1206,11 +1206,18 @@ function shopifyChangeKind(o){
 function shopifyChangeSig(o){return [o.cancelled?1:0,o.financialStatus,o.totalReceived,o.totalRefunded==null?"":o.totalRefunded].join("|")}
 function shopifyLatestState(){
   // Latest saved PRO state and documents (another window may have saved since this one loaded).
-  const out={pro:null,invs:typeof invs!=="undefined"&&Array.isArray(invs)?invs:[]};
+  const out={pro:null,invs:typeof invs!=="undefined"&&Array.isArray(invs)?invs:[],rawPro:null,rawInv:null,stored:false};
   if(typeof localStorage==="undefined"||typeof K==="undefined")return out;
-  try{const raw=localStorage.getItem(K.pro);if(raw){const p=JSON.parse(raw);if(p&&typeof p==="object"&&!Array.isArray(p)&&Array.isArray(p.serviceDrafts))out.pro=p}}catch(e){out.bad=true}
-  try{const raw=localStorage.getItem(K.inv);if(raw){const d=JSON.parse(raw);if(Array.isArray(d))out.invs=d}}catch(e){out.bad=true}
+  out.stored=true;
+  try{const raw=localStorage.getItem(K.pro);out.rawPro=raw;if(raw){const p=JSON.parse(raw);if(p&&typeof p==="object"&&!Array.isArray(p)&&Array.isArray(p.serviceDrafts))out.pro=p}}catch(e){out.bad=true}
+  try{const raw=localStorage.getItem(K.inv);out.rawInv=raw;if(raw){const d=JSON.parse(raw);if(Array.isArray(d))out.invs=d}}catch(e){out.bad=true}
   return out;
+}
+// Compare-and-set guard: true when the saved orders and documents are still
+// exactly what this sync planned on. Checked immediately before the write.
+function shopifyStateUnchanged(latest){
+  if(!latest.stored)return true;
+  try{return localStorage.getItem(K.pro)===latest.rawPro&&localStorage.getItem(K.inv)===latest.rawInv}catch(e){return false}
 }
 function shopifyDepositOpen(card){
   if(typeof PRO==="undefined"||!PRO||typeof PRO.securityDeposit!=="function")return !!(card&&card.securityDeposit);
@@ -1255,47 +1262,56 @@ async function syncShopifyOrders(fetchImpl){
     return {ok:false,reason};
   }
   if(pro.cur!==owner||!canSyncWebOrders()||!webSyncHasToken()||webSyncToken!==token)return {ok:false,reason:"permission"};
-  // From here on everything is synchronous: work on the latest saved state, not this window's copy.
-  const latest=shopifyLatestState();
-  if(latest.bad)return {ok:false,reason:"storage"};
-  if(latest.pro)pro=latest.pro;
-  if(pro.cur!==owner)return {ok:false,reason:"permission"};
-  const docs=latest.invs;
-  const existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
-  const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.shopifyId).filter(Boolean),...cfg.refs]);
-  const mine=new Map(existing.filter(x=>x&&x.user===owner&&x.shopifyId).map(x=>[x.shopifyId,x]));
-  const added=[],newRefs=[],changes=new Map();let invalid=0,skipped=0,maxSince=cfg.lastSince,maxSinceMs=Date.parse(cfg.lastSince)||0;
-  const changeAt=Date.now();
-  for(const row of rows){
-    let o;
-    try{o=parseShopifyOrder(row)}catch(e){invalid++;continue}
-    const ms=Date.parse(o.updatedAt);
-    if(ms>maxSinceMs){maxSinceMs=ms;maxSince=o.updatedAt}
-    const card=mine.get(o.shopifyId);
-    if(card){
-      const prior=changes.get(card.id),base=prior?{...card,...prior.patch}:card;
-      const ch=shopifyChangePlan(base,o,docs,changeAt);
-      if(ch)changes.set(card.id,prior?{...ch,patch:{...prior.patch,...ch.patch}}:ch);
-      skipped++;continue;
+  // From here on everything is synchronous (no await): plan on the latest
+  // saved state, then write only if that state is still exactly what was
+  // read. If another window saved in between, plan again on its data
+  // (up to 3 times); never write over it.
+  let latest,existing,added,newRefs,changed,cancelled,review,invalid,skipped,maxSince,changeAt,written=false;
+  for(let attempt=0;attempt<3&&!written;attempt++){
+    latest=shopifyLatestState();
+    if(latest.bad)return {ok:false,reason:"storage"};
+    if(latest.pro)pro=latest.pro;
+    if(pro.cur!==owner)return {ok:false,reason:"permission"};
+    const docs=latest.invs;
+    existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
+    const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.shopifyId).filter(Boolean),...cfg.refs]);
+    const mine=new Map(existing.filter(x=>x&&x.user===owner&&x.shopifyId).map(x=>[x.shopifyId,x]));
+    added=[];newRefs=[];invalid=0;skipped=0;maxSince=cfg.lastSince;changeAt=Date.now();
+    const changes=new Map();let maxSinceMs=Date.parse(cfg.lastSince)||0;
+    for(const row of rows){
+      let o;
+      try{o=parseShopifyOrder(row)}catch(e){invalid++;continue}
+      const ms=Date.parse(o.updatedAt);
+      if(ms>maxSinceMs){maxSinceMs=ms;maxSince=o.updatedAt}
+      const card=mine.get(o.shopifyId);
+      if(card){
+        const prior=changes.get(card.id),base=prior?{...card,...prior.patch}:card;
+        const ch=shopifyChangePlan(base,o,docs,changeAt);
+        if(ch)changes.set(card.id,prior?{...ch,patch:{...prior.patch,...ch.patch}}:ch);
+        skipped++;continue;
+      }
+      if(o.cancelled){if(!seen.has(o.shopifyId))newRefs.push(o.shopifyId);seen.add(o.shopifyId);skipped++;continue}
+      if(seen.has(o.shopifyId)){skipped++;continue}
+      seen.add(o.shopifyId);
+      added.push(shopifyOrderDraft(o,owner));
     }
-    if(o.cancelled){if(!seen.has(o.shopifyId))newRefs.push(o.shopifyId);seen.add(o.shopifyId);skipped++;continue}
-    if(seen.has(o.shopifyId)){skipped++;continue}
-    seen.add(o.shopifyId);
-    added.push(shopifyOrderDraft(o,owner));
+    changed=[...changes.values()];cancelled=changed.filter(x=>x.action==="cancelled").length;review=changed.filter(x=>x.action==="review").length;
+    if(!added.length&&!changed.length){
+      cfg.lastSyncAt=Date.now();cfg.lastSince=maxSince;
+      cfg.refs=[...new Set([...cfg.refs,...newRefs])];
+      saveShopifySyncConfig(cfg);
+      return {ok:true,added:0,changed:0,cancelled:0,review:0,skipped,invalid,total:rows.length};
+    }
+    if(!shopifyStateUnchanged(latest))continue;
+    const before=clone(pro);
+    try{
+      // Patch only the sync's own fields onto the latest card; price, paid and documents stay as saved.
+      pro.serviceDrafts=[...existing.map(x=>{const c=x&&x.user===owner?changes.get(x.id):null;return c?{...x,...c.patch}:x}),...added];
+      savePro();
+    }catch(e){pro=before;return {ok:false,reason:"storage"}}
+    written=true;
   }
-  const changed=[...changes.values()],cancelled=changed.filter(x=>x.action==="cancelled").length,review=changed.filter(x=>x.action==="review").length;
-  if(!added.length&&!changed.length){
-    cfg.lastSyncAt=Date.now();cfg.lastSince=maxSince;
-    cfg.refs=[...new Set([...cfg.refs,...newRefs])];
-    saveShopifySyncConfig(cfg);
-    return {ok:true,added:0,changed:0,cancelled:0,review:0,skipped,invalid,total:rows.length};
-  }
-  const before=clone(pro);
-  try{
-    // Patch only the sync's own fields onto the latest card; price, paid and documents stay as saved.
-    pro.serviceDrafts=[...existing.map(x=>{const c=x&&x.user===owner?changes.get(x.id):null;return c?{...x,...c.patch}:x}),...added];
-    savePro();
-  }catch(e){pro=before;return {ok:false,reason:"storage"}}
+  if(!written)return {ok:false,reason:"busy"};
   // The since mark advances only after the save, so a failed save re-reads the same changes.
   cfg.lastSyncAt=Date.now();cfg.lastSince=maxSince;
   cfg.refs=[...new Set([...cfg.refs,...newRefs,...added.map(d=>d.shopifyId)])];cfg.lastOkAt=Date.now();saveShopifySyncConfig(cfg);
@@ -1539,7 +1555,7 @@ function openWebSync(){
       let res;
       try{res=await syncShopifyOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
       shopBtn.disabled=false;
-      if(!res.ok){toast(res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
+      if(!res.ok){toast(res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="busy"?"البيانات تغيّرت من نافذة ثانية — جرّب المزامنة مرة ثانية":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
       closeSheet();refreshAll();
       toast((res.added?"تمت مزامنة "+res.added+" طلب من المتجر":"لا توجد طلبات متجر جديدة")+(res.changed?" · "+res.changed+" طلب تغيّر في Shopify"+(res.review?" ("+res.review+" يحتاج مراجعتك)":""):""));
     };
