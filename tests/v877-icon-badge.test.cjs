@@ -30,7 +30,8 @@ test('the push still sets the number; only opening the app clears it',()=>{
   assert.match(sw,/setAppBadge\(p\.count\)/);
   assert.ok(!/clearAppBadge/.test(sw));
 });
-test('version 8.7.7 with a new service worker cache',()=>{
-  assert.match(app,/const APP_VERSION="8\.7\.7";/);
-  assert.match(sw,/const VERSION = "v54";/);
+test('version 8.7.7 or later with service worker cache v54 or later',()=>{
+  const v=app.match(/const APP_VERSION="(\d+\.\d+\.\d+)";/);assert.ok(v);
+  const a=v[1].split('.').map(Number);assert.ok(a[0]>8||a[0]===8&&(a[1]>7||a[1]===7&&a[2]>=7),v[1]);
+  const c=sw.match(/const VERSION = "v(\d+)";/);assert.ok(c&&Number(c[1])>=54,c&&c[1]);
 });
