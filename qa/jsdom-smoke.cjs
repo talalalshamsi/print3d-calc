@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.8.0","version shows v8.8.0");
+ok($("ver").textContent==="v8.8.1","version shows v8.8.1");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -220,9 +220,24 @@ d.querySelector('#sheetBody [data-web-sync]').click();
 ok(!!d.querySelector('#sheetBody [data-sync-token]')&&!!d.querySelector('#sheetBody [data-sync-now]')&&!!d.querySelector('#sheetBody [data-sync-api]'),"sync sheet renders key field, endpoint field and sync button");
 ok(!w.localStorage.getItem("p3dcalc_websync_v1"),"no sync state stored or shipped by default (the key itself is memory-only)");
 d.querySelector('#sheetBody [data-sync-now]').click();
-ok(/أدخل مفتاح القراءة أولًا/.test($("toast").textContent),"sync without a session key asks for the read-only key and calls nothing");
+ok(/ادخل «أجهزتي» من الإعدادات، أو أدخل مفتاح القراءة/.test($("toast").textContent),"sync without a session key or a signed-in device asks for one and calls nothing");
 d.querySelector('#sheetBody [data-sync-manual]').click();
 ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBody [data-web-sync-open]'),"manual file import fallback preserved, with a route back to sync");
+// V8.8.1 («أجهزتي تكفي»): a device signed in through «أجهزتي» syncs with its device key, no read key.
+{
+  const DEV_SMOKE="pd1."+"S".repeat(16)+"."+"m".repeat(43),seen=[];
+  w.localStorage.setItem("p3dcalc_pro_device_v1",DEV_SMOKE);
+  w.fetch=async(url,opts)=>{seen.push({url,opts});return {ok:true,status:200,json:async()=>({ok:true,scope:"inbox:read",requests:[],nextCursor:null})}};
+  if(!$("sheet").hidden)$("sheetX").click();
+  $("startNew").click();d.querySelector('#sheetBody [data-web-sync]').click();
+  ok(/هالجهاز داخل «أجهزتي»/.test($("sheetBody").textContent),"sync sheet says a signed-in device needs no read key");
+  d.querySelector('#sheetBody [data-sync-now]').click();
+  await new Promise(r=>setTimeout(r,60));
+  ok(seen.length===1&&/\/admin\/inbox$/.test(seen[0].url)&&seen[0].opts.headers.Authorization==="Bearer "+DEV_SMOKE&&seen[0].opts.headers["X-INCIRA-SYNC"]==="1"&&(seen[0].opts.method||"GET")==="GET","device-only sync sends one read-only GET with the device key");
+  ok(/لا توجد طلبات جديدة/.test($("toast").textContent),"device-only sync completes");
+  w.localStorage.removeItem("p3dcalc_pro_device_v1");
+  if(!$("sheet").hidden)$("sheetX").click();
+}
 // V8.7: «الوارد» — website orders arrive with price, type and reference; a 3D request opens the calculator
 // linked to the same reference; #order/<ref> opens that order's card. fetch is mocked (synthetic rows only).
 {
