@@ -22,18 +22,18 @@ const API = 'https://incira-orders-api.almazaji-ad.workers.dev';
 const item = (serviceType, over = {}) => ({ title: 'بند ' + serviceType, quantity: 1, requiresShipping: serviceType === 'print3d', serviceType, ...over });
 const srow = (id, over = {}) => ({
   shopifyId: String(id), ref: 'SHOP-' + (1000 + id), name: 'عميلة متجر ' + id, phone: '0500000000', email: '',
-  serviceType: 'digital', items: [item('digital')], total: 20, totalReceived: 20, deliveryFee: 0,
+  serviceType: 'digital', items: [item('digital')], itemsComplete: true, total: 20, totalReceived: 20, totalRefunded: 0, netReceived: 20, reviewReasons: [], deliveryFee: 0,
   financialStatus: 'PAID', gateway: 'Ziina', test: false, cancelled: false,
   createdAt: '2026-12-24T10:00:00Z', updatedAt: '2026-12-24T10:0' + id + ':00Z', ...over,
 });
 const ROWS = [
   srow(1, { deliveryFee: 15 }), // worker must never send this for digital; PRO asserts 0 anyway
-  srow(2, { serviceType: 'print3d', items: [item('print3d')], total: 380, totalReceived: 175, deliveryFee: 30, financialStatus: 'PARTIALLY_PAID' }),
+  srow(2, { serviceType: 'print3d', items: [item('print3d')], total: 380, totalReceived: 175, netReceived: 175, deliveryFee: 30, financialStatus: 'PARTIALLY_PAID' }),
   srow(3, { serviceType: 'coordination', items: [item('coordination', { requiresShipping: false })], total: 350, totalReceived: 350 }),
   srow(4, { test: true }),
   srow(5, { cancelled: true }),
   srow(6, { shopifyId: 'not-a-number' }), // malformed: counted invalid, blocks nothing
-  srow(7, { total: 45, totalReceived: 20, financialStatus: 'PARTIALLY_PAID' }),
+  srow(7, { total: 45, totalReceived: 20, netReceived: 20, financialStatus: 'PARTIALLY_PAID' }),
 ];
 
 function setup({ roleBlocked = false, storageBlocked = false, store = new Map() } = {}) {
@@ -119,6 +119,78 @@ test('landing rule: digital paid-in-full confirmed; others draft; test flagged; 
   assert.ok(f.calls.every(x => (x.opts.method || 'GET') === 'GET'), 'the client only ever issues GET');
 });
 
+/* ChatGPT + Sara review of the chain (Dec 26): money and completeness.
+   A PAID label alone never confirms; paid is the money actually received. */
+test('money: PAID with nothing received, unknown amounts, refunds, review reasons and missing items never confirm', async () => {
+  const { c } = setup();
+  c.setWebSyncToken(RO);
+  const rows = [
+    srow(11, { total: 150, totalReceived: 0, netReceived: 0, reviewReasons: ['paid-mismatch'] }),
+    srow(12, { total: 150, totalReceived: 0, netReceived: 0, reviewReasons: [] }),          // even if the Worker forgot the reason
+    srow(13, { total: null, totalReceived: null, netReceived: null, reviewReasons: ['amount-unknown'] }),
+    srow(14, { total: 100, totalReceived: 100, totalRefunded: 40, netReceived: 60 }),
+    srow(15, { reviewReasons: ['currency'] }),
+    srow(16, { itemsComplete: false }),
+    srow(17, { reviewReasons: undefined }),                                                  // older Worker: no list at all
+    srow(18, { totalRefunded: null, netReceived: null, reviewReasons: ['refund-unknown'] }),
+    srow(19, { total: 80, totalReceived: 80, netReceived: 80 }),                             // the clean case
+  ].map(r => { const x = { ...r, updatedAt: '2026-12-24T11:' + r.shopifyId + ':00Z' }; for (const k of Object.keys(x)) if (x[k] === undefined) delete x[k]; return x; });
+  const res = await c.syncShopifyOrders(shopifyFetch(rows));
+  assert.equal(res.ok, true); assert.equal(res.invalid, 0, 'null amounts are not rejected: ' + JSON.stringify(res)); assert.equal(res.added, 9);
+  const d = id => byShopId(c, id);
+  for (const id of [11, 12, 13, 14, 15, 16, 17, 18]) assert.equal(d(id).status, 'web-pending', 'order ' + id + ' stays a draft for review');
+  assert.equal(d(11).paid, 0, 'PAID with 0 received is stored as 0 received, never as the price');
+  assert.equal(d(12).paid, 0);
+  assert.equal(d(13).price, 0); assert.equal(d(13).paid, 0);
+  assert.ok(d(13).fields.some(f => /غير معروف/.test(f.value)), 'unknown amount is shown as unknown');
+  assert.equal(d(14).paid, 60, 'paid is the net received after refunds');
+  assert.ok(d(14).fields.some(f => f.label === 'المسترد في Shopify' && f.value === '40'));
+  assert.deepEqual(plain(d(15).shopifyReview), ['currency']);
+  assert.deepEqual(plain(d(16).shopifyReview), ['items-incomplete']);
+  assert.deepEqual(plain(d(17).shopifyReview), ['review-missing']);
+  assert.equal(d(18).paid, 0);
+  assert.ok(d(11).fields.some(f => f.label === 'يحتاج مراجعة'), 'the reason is shown on the draft');
+  assert.equal(d(19).status, 'confirmed'); assert.equal(d(19).paid, 80); assert.equal(d(19).price, 80);
+  const inReports = c.pro.serviceDrafts.filter(r => r.status === 'confirmed').map(r => r.shopifyId);
+  assert.deepEqual(plain(inReports), ['19'], 'only the clean, fully received order is confirmed');
+});
+test('ChatGPT 2nd review on #53: a mixed order and amounts that disagree never confirm', async () => {
+  const { c } = setup();
+  c.setWebSyncToken(RO);
+  const ship = item('other', { title: 'علبة هدية', requiresShipping: true });
+  const rows = [
+    srow(31, { total: 150, totalReceived: 150, netReceived: 150, deliveryFee: 30, items: [item('digital'), ship] }),             // Worker #6 classifies it digital
+    srow(32, { total: 150, totalReceived: 0, totalRefunded: 0, netReceived: 150 }),                                              // net disagrees with received
+    srow(33, { total: 150, totalReceived: 150, totalRefunded: 50, netReceived: 150 }),                                           // refund not taken off
+    srow(34, { total: 150, totalReceived: 100, totalRefunded: 120, netReceived: 0 }),                                            // refund larger than received
+    srow(35, { total: 150, totalReceived: null, totalRefunded: 0, netReceived: 150 }),                                           // net without a received amount
+    srow(36, { total: 60, totalReceived: 60, netReceived: 60, items: [item('digital'), item('digital')] }),                     // clean, two digital items
+  ].map(r => ({ ...r, updatedAt: '2026-12-24T13:' + r.shopifyId + ':00Z' }));
+  const res = await c.syncShopifyOrders(shopifyFetch(rows));
+  assert.equal(res.invalid, 0, JSON.stringify(res)); assert.equal(res.added, 6);
+  const d = id => byShopId(c, id);
+  assert.equal(d(31).status, 'web-pending', 'digital + an item to ship is reviewed, not confirmed');
+  assert.equal(d(31).deliveryFee, 30, 'its real delivery fee is kept');
+  assert.ok(plain(d(31).shopifyReview).includes('mixed-items'));
+  for (const id of [32, 33, 34, 35]) {
+    assert.equal(d(id).status, 'web-pending', 'order ' + id + ' with amounts that disagree stays a draft');
+    assert.equal(d(id).paid, 0, 'order ' + id + ': no paid amount is taken from figures that disagree');
+  }
+  assert.ok(plain(d(32).shopifyReview).includes('amount-mismatch'));
+  assert.ok(plain(d(33).shopifyReview).includes('amount-mismatch'));
+  assert.ok(plain(d(34).shopifyReview).includes('refund-exceeds-received'));
+  assert.equal(d(36).status, 'confirmed'); assert.equal(d(36).paid, 60); assert.equal(d(36).deliveryFee, 0);
+});
+test('money: a malformed amount (not a number or null) still makes the row invalid', async () => {
+  const { c } = setup();
+  c.setWebSyncToken(RO);
+  const res = await c.syncShopifyOrders(shopifyFetch([srow(21, { total: '150' }), srow(22, { netReceived: -5 }), srow(23)].map(r => ({ ...r, updatedAt: '2026-12-24T12:' + r.shopifyId + ':00Z' }))));
+  assert.equal(res.invalid, 2); assert.equal(res.added, 1);
+});
+test('version is above 8.9.0 so it never clashes with the ideas change', () => {
+  assert.match(source, /const APP_VERSION="8\.10\.0";/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8'), /const VERSION = "v58";/);
+});
 test('dedupe, tombstones and the since high-water mark', async () => {
   const store = new Map();
   const { c } = setup({ store });

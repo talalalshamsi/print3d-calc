@@ -18,12 +18,18 @@ const source = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
 
 const RO = ['READ', 'ONLY', 'TEST', 'KEY', '4c11'].join('-');
 const item = st => ({ title: 'بند ' + st, quantity: 1, requiresShipping: st === 'print3d', serviceType: st });
-const srow = (id, over = {}) => ({
-  shopifyId: String(id), ref: 'SHOP-' + (1000 + id), name: 'عميل ' + id, phone: '0500000000', email: '',
-  serviceType: 'digital', items: [item('digital')], total: 20, totalReceived: 20, deliveryFee: 0,
-  financialStatus: 'PAID', gateway: 'Ziina', test: false, cancelled: false,
-  createdAt: '2026-12-24T10:00:00Z', updatedAt: '2026-12-24T10:' + String(id).padStart(2, '0') + ':00Z', ...over,
-});
+// Worker #6 contract (Dec 26-27): itemsComplete, totalRefunded, netReceived
+// (= received - refunded) and reviewReasons ride on every row.
+const srow = (id, over = {}) => {
+  const r = {
+    shopifyId: String(id), ref: 'SHOP-' + (1000 + id), name: 'عميل ' + id, phone: '0500000000', email: '',
+    serviceType: 'digital', items: [item('digital')], itemsComplete: true, total: 20, totalReceived: 20, totalRefunded: 0, reviewReasons: [], deliveryFee: 0,
+    financialStatus: 'PAID', gateway: 'Ziina', test: false, cancelled: false,
+    createdAt: '2026-12-24T10:00:00Z', updatedAt: '2026-12-24T10:' + String(id).padStart(2, '0') + ':00Z', ...over,
+  };
+  if (!('netReceived' in over)) r.netReceived = r.totalReceived === null || r.totalRefunded === null ? null : Math.max(0, r.totalReceived - r.totalRefunded);
+  return r;
+};
 
 function setup({ invs = [], withStorage = false } = {}) {
   const a0 = source.indexOf('function parseWebRequests'), a1 = source.indexOf('/* END WEB ORDER SYNC */', a0);
