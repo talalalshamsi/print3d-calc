@@ -51,9 +51,9 @@ function fakeWorker(){
   return {call,rows};
 }
 
-test('version is 8.9.0 with service worker v57 and the ideas view wired',()=>{
-  assert.match(app,/const APP_VERSION="8\.9\.0";/);
-  assert.match(sw,/const VERSION = "v57";/);
+test('version 8.9.0 or later with service worker v57 or later and the ideas view wired',()=>{
+  const v=app.match(/const APP_VERSION="(\d+)\.(\d+)\.(\d+)";/);assert.ok(v&&(+v[1]>8||+v[1]===8&&+v[2]>=9),v&&v[0]);
+  const c=sw.match(/const VERSION = "v(\d+)";/);assert.ok(c&&+c[1]>=57,c&&c[1]);
   assert.match(sw,/"\.\/ideas-model\.js"/);
   assert.match(html,/data-v="ideas">أفكار الطباعة</);
   assert.match(html,/id="v-ideas"/);
