@@ -1121,6 +1121,13 @@ function parseShopifyOrder(row){
   }else reviewReasons.push("review-missing");
   const itemsComplete=row.itemsComplete===true;
   if(!itemsComplete&&!reviewReasons.includes("items-incomplete"))reviewReasons.push("items-incomplete");
+  // The amounts must agree: net = received − refunded. If they don't, or a
+  // refund is larger than what came in, nothing about the money is trusted.
+  let netOk=net;
+  if(received!==null&&refunded!==null){
+    if(refunded>received+0.005){netOk=null;if(!reviewReasons.includes("refund-exceeds-received"))reviewReasons.push("refund-exceeds-received")}
+    else if(net!==null&&Math.abs(net-Math.max(0,received-refunded))>0.005){netOk=null;reviewReasons.push("amount-mismatch")}
+  }else if(net!==null){netOk=null;reviewReasons.push("amount-mismatch")}
   if(typeof row.updatedAt!=="string"||!Number.isFinite(Date.parse(row.updatedAt)))throw Error("بيانات طلب غير صالحة");
   if(!Array.isArray(row.items)||row.items.length>50)throw Error("بيانات طلب غير صالحة");
   const items=row.items.map(li=>{
@@ -1129,24 +1136,29 @@ function parseShopifyOrder(row){
     return {title:li.title,quantity:li.quantity,requiresShipping:li.requiresShipping===true,serviceType:li.serviceType};
   });
   let deliveryFee=money(row.deliveryFee);if(deliveryFee===null||deliveryFee<0)deliveryFee=0;
-  // Defence in depth: a digital-only order never carries a delivery fee.
-  if(row.serviceType==="digital")deliveryFee=0;
+  // A digital-only order never carries a delivery fee. An order with more
+  // than one kind of item, or anything to ship, keeps its real fee and goes
+  // to the owner for review (it can never be confirmed by itself).
+  const mixed=new Set(items.map(i=>i.serviceType)).size>1||items.some(i=>i.requiresShipping);
+  if(mixed&&row.serviceType==="digital"&&!reviewReasons.includes("mixed-items"))reviewReasons.push("mixed-items");
+  if(row.serviceType==="digital"&&!mixed)deliveryFee=0;
   return {
     shopifyId:row.shopifyId,ref:row.ref,
     name:str(row.name,300),phone:str(row.phone,60),email:str(row.email,200),
-    serviceType:row.serviceType,items,itemsComplete,total,totalReceived:received,totalRefunded:refunded,netReceived:net,reviewReasons,deliveryFee,
+    serviceType:row.serviceType,items,itemsComplete,total,totalReceived:received,totalRefunded:refunded,netReceived:netOk,reviewReasons,deliveryFee,
     financialStatus:str(row.financialStatus,40),gateway:str(row.gateway,200),
     test:row.test===true,cancelled:row.cancelled===true,
     createdAt:str(row.createdAt,40),updatedAt:row.updatedAt
   };
 }
-const SHOPIFY_REVIEW_LABEL={currency:"عملة غير الدرهم","amount-unknown":"مبلغ غير معروف","paid-mismatch":"Shopify يقول مدفوع والمستلم أقل من السعر","refund-unknown":"المسترد غير معروف","refund-exceeds-received":"المسترد أكثر من المستلم","items-incomplete":"بنود الطلب ما وصلت كاملة","review-missing":"الخادم ما أرسل أسباب المراجعة",unknown:"سبب غير معروف"};
+const SHOPIFY_REVIEW_LABEL={currency:"عملة غير الدرهم","amount-unknown":"مبلغ غير معروف","paid-mismatch":"Shopify يقول مدفوع والمستلم أقل من السعر","refund-unknown":"المسترد غير معروف","refund-exceeds-received":"المسترد أكثر من المستلم","items-incomplete":"بنود الطلب ما وصلت كاملة","review-missing":"الخادم ما أرسل أسباب المراجعة","mixed-items":"طلب فيه أكثر من نوع أو شي يحتاج شحن","amount-mismatch":"المبالغ ما تتطابق",unknown:"سبب غير معروف"};
 /* Confirmed only when every money fact is known and agrees: digital, PAID,
    no review reason, all items read, nothing refunded, and the money actually
    received (after refunds) covers the price. paid is always the money
    actually received, never the price. Anything else is a draft for review. */
 function shopifyCanConfirm(o){
   return o.serviceType==="digital"&&o.financialStatus==="PAID"&&!o.cancelled&&!o.test&&o.itemsComplete===true&&
+    o.items.length>0&&o.items.every(i=>i.serviceType==="digital"&&!i.requiresShipping)&&o.deliveryFee===0&&
     o.reviewReasons.length===0&&o.total!==null&&o.total>0&&o.totalReceived!==null&&o.totalRefunded===0&&
     o.netReceived!==null&&o.netReceived+0.005>=o.total;
 }

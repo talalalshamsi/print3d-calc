@@ -154,6 +154,33 @@ test('money: PAID with nothing received, unknown amounts, refunds, review reason
   const inReports = c.pro.serviceDrafts.filter(r => r.status === 'confirmed').map(r => r.shopifyId);
   assert.deepEqual(plain(inReports), ['19'], 'only the clean, fully received order is confirmed');
 });
+test('ChatGPT 2nd review on #53: a mixed order and amounts that disagree never confirm', async () => {
+  const { c } = setup();
+  c.setWebSyncToken(RO);
+  const ship = item('other', { title: 'علبة هدية', requiresShipping: true });
+  const rows = [
+    srow(31, { total: 150, totalReceived: 150, netReceived: 150, deliveryFee: 30, items: [item('digital'), ship] }),             // Worker #6 classifies it digital
+    srow(32, { total: 150, totalReceived: 0, totalRefunded: 0, netReceived: 150 }),                                              // net disagrees with received
+    srow(33, { total: 150, totalReceived: 150, totalRefunded: 50, netReceived: 150 }),                                           // refund not taken off
+    srow(34, { total: 150, totalReceived: 100, totalRefunded: 120, netReceived: 0 }),                                            // refund larger than received
+    srow(35, { total: 150, totalReceived: null, totalRefunded: 0, netReceived: 150 }),                                           // net without a received amount
+    srow(36, { total: 60, totalReceived: 60, netReceived: 60, items: [item('digital'), item('digital')] }),                     // clean, two digital items
+  ].map(r => ({ ...r, updatedAt: '2026-12-24T13:' + r.shopifyId + ':00Z' }));
+  const res = await c.syncShopifyOrders(shopifyFetch(rows));
+  assert.equal(res.invalid, 0, JSON.stringify(res)); assert.equal(res.added, 6);
+  const d = id => byShopId(c, id);
+  assert.equal(d(31).status, 'web-pending', 'digital + an item to ship is reviewed, not confirmed');
+  assert.equal(d(31).deliveryFee, 30, 'its real delivery fee is kept');
+  assert.ok(plain(d(31).shopifyReview).includes('mixed-items'));
+  for (const id of [32, 33, 34, 35]) {
+    assert.equal(d(id).status, 'web-pending', 'order ' + id + ' with amounts that disagree stays a draft');
+    assert.equal(d(id).paid, 0, 'order ' + id + ': no paid amount is taken from figures that disagree');
+  }
+  assert.ok(plain(d(32).shopifyReview).includes('amount-mismatch'));
+  assert.ok(plain(d(33).shopifyReview).includes('amount-mismatch'));
+  assert.ok(plain(d(34).shopifyReview).includes('refund-exceeds-received'));
+  assert.equal(d(36).status, 'confirmed'); assert.equal(d(36).paid, 60); assert.equal(d(36).deliveryFee, 0);
+});
 test('money: a malformed amount (not a number or null) still makes the row invalid', async () => {
   const { c } = setup();
   c.setWebSyncToken(RO);
