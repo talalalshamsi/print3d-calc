@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.8.0";
+const APP_VERSION="8.8.2";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -79,6 +79,8 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 const daysTo=s=>{if(!s)return null;const [y,m,d]=s.split("-").map(Number);const a=new Date(y,m-1,d),b=new Date();b.setHours(0,0,0,0);return Math.round((a-b)/864e5)};
 const gtxt=g=>Math.abs(g)>=1000?fmt(g/1000,2)+" kg":fmt(g,0)+" g";
 const money=v=>fmt(v,2)+" "+S.cur;
+/* A loss next to Arabic text: isolate the number so the minus sign stays on its left (V8.8.2). */
+const fmtLoss=(v,d)=>{const s=fmt(v,d);return s[0]==="-"?"\u2066"+s+"\u2069":s};
 function openUrl(u){const w=window.open(u,"_blank");if(!w)location.href=u}
 
 /* ============ state ============ */
@@ -372,10 +374,10 @@ function renderParts(){
     <div class="part-h"><span class="no num"${/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(p.color||"")?` style="background:${p.color.slice(0,7)}" title="${esc(p.color)}"`:""}>${i+1}</span><div class="in"><input data-k="name" type="text" value="${esc(p.name)}" placeholder="اسم القطعة (اختياري)" aria-label="اسم القطعة ${i+1}"></div>${many?`<button type="button" class="ib del" data-act="rmPart" aria-label="حذف القطعة"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button>`:""}</div>
     <div class="grid">
       <div><label>المادة <small data-o="mp"></small></label><div class="in"><select data-k="mat" aria-label="مادة القطعة ${i+1}"></select></div></div>
-      <div><label>الكمية</label><div class="in"><input data-k="qty" type="number" inputmode="numeric" min="1" step="1" value="${esc(p.qty)}"><span>قطعة</span></div></div>
-      <div><label>الوزن للقطعة</label><div class="in"><input data-k="w" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.w)}" placeholder="0"><span>غرام</span></div></div>
-      <div><label>الوقت للقطعة</label><div class="in"><input data-k="h" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.h)}" placeholder="0"><span>ساعة</span></div></div>
-      ${so?`<div class="full"><label>البكرة <button type="button" class="lnk sm" data-act="scanSpool">مسح QR</button></label><div class="in"><select data-k="spool">${so}</select></div></div>`:""}
+      <div><label for="part-qty-${esc(p.id)}">الكمية</label><div class="in"><input id="part-qty-${esc(p.id)}" data-k="qty" type="number" inputmode="numeric" min="1" step="1" value="${esc(p.qty)}"><span>قطعة</span></div></div>
+      <div><label for="part-w-${esc(p.id)}">الوزن للقطعة</label><div class="in"><input id="part-w-${esc(p.id)}" data-k="w" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.w)}" placeholder="0"><span>غرام</span></div></div>
+      <div><label for="part-h-${esc(p.id)}">الوقت للقطعة</label><div class="in"><input id="part-h-${esc(p.id)}" data-k="h" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.h)}" placeholder="0"><span>ساعة</span></div></div>
+      ${so?`<div class="full"><label>البكرة <button type="button" class="lnk sm" data-act="scanSpool">مسح QR</button></label><div class="in"><select data-k="spool" aria-label="البكرة">${so}</select></div></div>`:""}
     </div>
     <div class="filerow">
       <button type="button" class="filebtn" data-act="file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>ارفع ملف المجسم <small>STL · 3MF · G-code</small></button>
@@ -384,10 +386,10 @@ function renderParts(){
     <div class="part-f">
       <details${openEst===p.id?" open":""}><summary>ما عندك أرقام السلايسر؟ قدّرها</summary><div class="estbox">
         <div class="grid">
-          <div><label>حجم الموديل</label><div class="in"><input data-e="vol" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.est.vol)}" placeholder="0"><span>سم³</span></div></div>
-          <div><label>الحشوة</label><div class="in"><input data-e="infill" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(p.est.infill)}"><span>%</span></div></div>
-          <div><label>الجدران والقشرة</label><div class="in"><input data-e="shell" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(p.est.shell)}"><span>%</span></div></div>
-          <div><label>الدعامات</label><div class="in"><input data-e="supp" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.est.supp)}"><span>%</span></div></div>
+          <div><label for="part-vol-${esc(p.id)}">حجم الموديل</label><div class="in"><input id="part-vol-${esc(p.id)}" data-e="vol" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.est.vol)}" placeholder="0"><span>سم³</span></div></div>
+          <div><label for="part-infill-${esc(p.id)}">الحشوة</label><div class="in"><input id="part-infill-${esc(p.id)}" data-e="infill" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(p.est.infill)}"><span>%</span></div></div>
+          <div><label for="part-shell-${esc(p.id)}">الجدران والقشرة</label><div class="in"><input id="part-shell-${esc(p.id)}" data-e="shell" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(p.est.shell)}"><span>%</span></div></div>
+          <div><label for="part-supp-${esc(p.id)}">الدعامات</label><div class="in"><input id="part-supp-${esc(p.id)}" data-e="supp" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.est.supp)}"><span>%</span></div></div>
         </div>
         <p class="estp" data-o="est"></p>
         <button type="button" class="use" data-act="useEst">استخدم التقدير</button>
@@ -1737,7 +1739,7 @@ function renderCosts(){
     <h3>وين راحت التكلفة</h3>
     ${rows.map(k=>`<div class="mu cr"><span>${esc(k)}</span><div class="tr"><i style="width:${sum[k]/mx*100}%;background:${COLS[order.indexOf(k)]}"></i></div><span class="num">${esc(fmt(sum[k],1))}</span></div>`).join("")}
     <h3>الطابعات</h3>
-    ${printers.map(p=>{const u=pr[p.id]||{h:0,kwh:0,e:0,m:0}, all=jobs.filter(j=>j.R.pid===p.id).reduce((a,j)=>a+num(j.R.h),0), life=num(p.life)||1;return `<div class="prc"><div class="bp-h"><b>${esc(p.name)}</b><span class="num">${esc(fmt(u.h,1))} ساعة</span></div><small>كهرباء <span class="num">${esc(fmt(u.kwh,1))} kWh · ${esc(fmt(u.e,1))} ${esc(S.cur)}</span> · استهلاك وصيانة <span class="num">${esc(fmt(u.m,1))} ${esc(S.cur)}</span></small><div class="tr"><i style="width:${Math.min(100,all/life*100)}%"></i></div><small>استخدمت <span class="num">${esc(fmt(all,0))}</span> من <span class="num">${esc(fmt(life,0))}</span> ساعة من عمرها (${esc(fmt(all/life*100,1))}%)</small></div>`}).join("")}
+    ${printers.map(p=>{const u=pr[p.id]||{h:0,kwh:0,e:0,m:0}, all=jobs.filter(j=>j.R.pid===p.id).reduce((a,j)=>a+num(j.R.h),0), life=num(p.life)||1;return `<div class="prc"><div class="bp-h"><b>${esc(p.name)}</b><span class="num">${esc(fmt(u.h,1))} ساعة</span></div><small>كهرباء <span class="num">${esc(fmt(u.kwh,1))} kWh</span> · <span class="num">${esc(fmt(u.e,1))} ${esc(S.cur)}</span> · استهلاك وصيانة <span class="num">${esc(fmt(u.m,1))} ${esc(S.cur)}</span></small><div class="tr"><i style="width:${Math.min(100,all/life*100)}%"></i></div><small>استخدمت <span class="num">${esc(fmt(all,0))}</span> من <span class="num">${esc(fmt(life,0))}</span> ساعة من عمرها (${esc(fmt(all/life*100,1))}%)</small></div>`}).join("")}
     ${buys||fails?`<h3>من المخزون</h3>${buys?`<p class="note">صرفت على شراء فلامنت: <b class="num">${esc(fmt(buys,0))} ${esc(S.cur)}</b></p>`:""}${fails?`<p class="note">قيمة الفلامنت اللي راح في طبعات فاشلة: <b class="num">${esc(fmt(fails,1))} ${esc(S.cur)}</b></p>`:""}`:""}
     ${est?`<p class="note">الطلبات القديمة (قبل هالتحديث) انحسبت تكاليفها تقديرياً بأسعارك الحالية.</p>`:""}`;
 }
@@ -1759,7 +1761,7 @@ function renderBest(mine){
   const rows=bestRows(mine);
   const tgt=num(S.targetPH), mx=Math.max(1,...rows.map(r=>r.pph));
   $("bestSum").textContent=rows.length?`الأفضل: ${rows[0].n}`:"";
-  $("bestList").innerHTML=rows.length?rows.slice(0,12).map(r=>`<div class="bp${tgt&&r.pph<tgt?" low":""}"><div class="bp-h"><b>${esc(r.n)}</b><span class="num">${esc(fmt(r.pph,1))} ${esc(S.cur)}/ساعة</span></div><div class="tr"><i style="width:${Math.max(2,r.pph/mx*100)}%"></i></div><small>${r.o.size} طلب · ${fmt(r.q,0)} قطعة · ربح <span class="num">${esc(fmt(r.p,0))}</span>${tgt&&r.pph<tgt?" · أقل من هدفك، ارفع سعره أو قلل وقته":""}</small></div>`).join(""):`<p class="note">احفظ طلبات فيها أسماء القطع ووقت الطباعة، ويطلع لك هنا أي منتج يربحك أكثر.</p>`;
+  $("bestList").innerHTML=rows.length?rows.slice(0,12).map(r=>`<div class="bp${tgt&&r.pph<tgt?" low":""}"><div class="bp-h"><b>${esc(r.n)}</b><span class="num">${esc(fmtLoss(r.pph,1))} ${esc(S.cur)}/ساعة</span></div><div class="tr"><i style="width:${Math.max(2,r.pph/mx*100)}%"></i></div><small>${r.o.size} طلب · ${fmt(r.q,0)} قطعة · ربح <span class="num">${esc(fmt(r.p,0))}</span>${tgt&&r.pph<tgt?" · أقل من هدفك، ارفع سعره أو قلل وقته":""}</small></div>`).join(""):`<p class="note">احفظ طلبات فيها أسماء القطع ووقت الطباعة، ويطلع لك هنا أي منتج يربحك أكثر.</p>`;
 }
 /* ---------- customers ---------- */
 let cFilter="all";
@@ -2445,7 +2447,7 @@ function renderIdle(){
   const show=jobs.length>=3&&util<0.5&&rows.length;
   $("idleCard").hidden=!show;if(!show)return;
   $("idleBody").innerHTML=`<p class="note">طابعاتك اشتغلت <b class="num">${fmt(util*100,0)}%</b> من وقتها هالأسبوع (<span class="num">${fmt(hrs,1)}</span> من <span class="num">${fmt(cap,0)}</span> ساعة). الوقت الفاضي دخل ضايع، اطبع منتجات جاهزة تبيعها:</p>
-    ${rows.map(r=>`<div class="hrow"><b>${esc(r.n)}</b><span class="num">${esc(fmt(r.pph,1))}/ساعة</span><button type="button" class="btn2 sm" data-p="${esc(r.n)}">اطبع ٥ للمخزون</button></div>`).join("")}`;
+    ${rows.map(r=>`<div class="hrow"><b>${esc(r.n)}</b><span class="num">${esc(fmtLoss(r.pph,1))}/ساعة</span><button type="button" class="btn2 sm" data-p="${esc(r.n)}">اطبع ٥ للمخزون</button></div>`).join("")}`;
 }
 $("idleBody").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const pr=prods.find(p=>p.name===b.dataset.p);if(!pr)return;
   startNewOrder();const mi=Math.max(0,mats.findIndex(m=>m.n===pr.mat));draft.name=`مخزون جاهز · ${pr.name}`;draft.parts=[{...newPart(mi),name:pr.name,w:String(pr.w),h:String(pr.h),qty:5}];draft.margin="0";draft.extra="0";saveDraft();fillTop();renderParts();recalc();toast("طلب مخزون بدون ربح ولا إضافات، يحسب لك التكلفة بس")});
@@ -2783,11 +2785,11 @@ $("prodList").addEventListener("click",e=>{const b=e.target.closest("button[data
 function renderPrinters(){
   $("printers").innerHTML=printers.map(p=>`<div class="pr" data-prid="${esc(p.id)}">
     <div class="grid">
-      <div class="full"><label>الاسم</label><div class="in"><input data-k="name" type="text" value="${esc(p.name)}"></div></div>
-      <div><label>الاستهلاك</label><div class="in"><input data-k="watt" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.watt)}"><span>واط</span></div></div>
-      <div><label>سعر الطابعة</label><div class="in"><input data-k="price" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.price)}"><span>${esc(S.cur)}</span></div></div>
-      <div><label>العمر المتوقع</label><div class="in"><input data-k="life" type="number" inputmode="decimal" min="1" step="any" value="${esc(p.life)}"><span>ساعة</span></div></div>
-      <div><label>الصيانة</label><div class="in"><input data-k="maint" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.maint)}"><span>${esc(S.cur)}/ساعة</span></div></div>
+      <div class="full"><label for="prn-name-${esc(p.id)}">الاسم</label><div class="in"><input id="prn-name-${esc(p.id)}" data-k="name" type="text" value="${esc(p.name)}"></div></div>
+      <div><label for="prn-watt-${esc(p.id)}">الاستهلاك</label><div class="in"><input id="prn-watt-${esc(p.id)}" data-k="watt" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.watt)}"><span>واط</span></div></div>
+      <div><label for="prn-price-${esc(p.id)}">سعر الطابعة</label><div class="in"><input id="prn-price-${esc(p.id)}" data-k="price" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.price)}"><span>${esc(S.cur)}</span></div></div>
+      <div><label for="prn-life-${esc(p.id)}">العمر المتوقع</label><div class="in"><input id="prn-life-${esc(p.id)}" data-k="life" type="number" inputmode="decimal" min="1" step="any" value="${esc(p.life)}"><span>ساعة</span></div></div>
+      <div><label for="prn-maint-${esc(p.id)}">الصيانة</label><div class="in"><input id="prn-maint-${esc(p.id)}" data-k="maint" type="number" inputmode="decimal" min="0" step="any" value="${esc(p.maint)}"><span>${esc(S.cur)}/ساعة</span></div></div>
     </div>
     ${printers.length>1?`<button type="button" class="delx" data-act="rmPrinter">حذف الطابعة</button>`:""}
   </div>`).join("");
@@ -3692,7 +3694,7 @@ function renderRep(){
     <div><small>تكلفة الطلبات + المصاريف</small><b class="num">${esc(fmt(R.cost+R.expenses,0))}</b></div>
     <div><small>غير محصّل</small><b class="num">${esc(fmt(R.receivable,0))}</b></div>`;
   const estNote=R.costComplete?"":`<p class="note bad">تنبيه: ${esc(fmt(R.unknownCost,0))} طلب بدون تكلفة معروفة — أرباحه محسوبة بدون تكلفة، فالربح المعروض تقديري لين تكتمل تكاليفه.</p>`;
-  const bd=estNote+(R.services&&(R.services.orders||R.print.orders)?`<h3 class="h3">حسب النوع</h3><ul class="legend2l"><li><span>طباعة ثلاثية الأبعاد</span><b class="num">${esc(fmt(R.print.revenue,0))}</b><em class="num">الربح${R.print.costComplete?"":" (تقديري)"} ${esc(fmt(R.print.grossProfit,0))}</em></li><li><span>الخدمات</span><b class="num">${esc(fmt(R.services.revenue,0))}</b><em class="num">الربح${R.services.costComplete?"":" (تقديري)"} ${esc(fmt(R.services.grossProfit,0))}</em></li></ul>`:"");
+  const bd=estNote+(R.services&&(R.services.orders||R.print.orders)?`<h3 class="h3">حسب النوع</h3><ul class="legend2l"><li><span>طباعة ثلاثية الأبعاد</span><b class="num">${esc(fmt(R.print.revenue,0))}</b><em class="num">الربح${R.print.costComplete?"":" (تقديري)"} ${esc(fmtLoss(R.print.grossProfit,0))}</em></li><li><span>الخدمات</span><b class="num">${esc(fmt(R.services.revenue,0))}</b><em class="num">الربح${R.services.costComplete?"":" (تقديري)"} ${esc(fmtLoss(R.services.grossProfit,0))}</em></li></ul>`:"");
   $("repBest").innerHTML=bd+(R.best.length?`<h3 class="h3">الأكثر ربحاً</h3><ul class="legend2l">${R.best.map(b=>`<li><span>${esc(b.name)}</span><b class="num">${esc(fmt(b.profit,0))}</b><em class="num">× ${esc(fmt(b.q,0))}</em></li>`).join("")}</ul>`:R.services&&R.services.orders?"":`<p class="note">ما فيه طلبات في هالفترة.</p>`);
   document.querySelectorAll("#repSeg button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.r===repKind)));
 }
