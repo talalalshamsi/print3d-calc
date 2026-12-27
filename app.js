@@ -1120,16 +1120,16 @@ async function renderProDevices(msg){
    nothing is deleted from the device. Invoices, receipts, expenses and the
    audit log stay on the device until stage 3. Turning it off leaves the
    device working on its own data exactly as before. */
-const LEDGER_KEY="p3dcalc_ledger_v1",LEDGER_ON_KEY="p3dcalc_ledger_on_v1";
+const LEDGER_LS="p3dcalc_ledger_v1",LEDGER_ON_LS="p3dcalc_ledger_on_v1";
 const LG=typeof IncLedger!=="undefined"?IncLedger:null;
 let ledger=null,ledgerSecondary=false,ledgerBusy=false,ledgerAgain=false,ledgerTimer=0,ledgerApplying=false,ledgerMsg="",ledgerBlockedAt=0;
 function ledgerLoad(){
-  let raw=null;try{raw=JSON.parse(localStorage.getItem(LEDGER_KEY)||"null")}catch(e){raw=null}
+  let raw=null;try{raw=JSON.parse(localStorage.getItem(LEDGER_LS)||"null")}catch(e){raw=null}
   ledger=LG?LG.loadState(raw):null;
 }
 function ledgerSave(){
   if(!ledger)return;
-  try{localStorage.setItem(LEDGER_KEY,JSON.stringify(ledger));if(ledger.on)localStorage.setItem(LEDGER_ON_KEY,"1");else localStorage.removeItem(LEDGER_ON_KEY)}catch(e){/* the next sync compares again; a stale copy only causes a conflict, never an overwrite */}
+  try{localStorage.setItem(LEDGER_LS,JSON.stringify(ledger));if(ledger.on)localStorage.setItem(LEDGER_ON_LS,"1");else localStorage.removeItem(LEDGER_ON_LS)}catch(e){/* the next sync compares again; a stale copy only causes a conflict, never an overwrite */}
 }
 const ledgerCols={get(kind){
   if(kind==="job")return jobs;
@@ -1189,7 +1189,7 @@ function ledgerDedupeWebDrafts(){
 // written over a newer one (the two-window problem).
 function ledgerWriteBlocked(){
   if(!ledgerSecondary)return false;
-  try{return localStorage.getItem(LEDGER_ON_KEY)==="1"}catch(e){return false}
+  try{return localStorage.getItem(LEDGER_ON_LS)==="1"}catch(e){return false}
 }
 function ledgerBlockedNotice(){
   const now=Date.now();if(now-ledgerBlockedAt<4000)return;ledgerBlockedAt=now;
