@@ -513,3 +513,46 @@ input.field-err,select.field-err,textarea.field-err{outline:2px solid var(--red)
 /* V8.7 inbox */
 #inboxCard .badge{display:inline-block;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--acc);color:#fff;font-size:12px;font-style:normal;line-height:20px;text-align:center;vertical-align:middle}
 #inboxList .linkrow{display:block;width:100%;text-align:start;background:none;border:0;padding:8px 0;font:inherit;color:inherit;cursor:pointer}
+
+/* TALAL PRO HIG batch 2: touch targets, text growth and bounded overlays. */
+.toast button,.delx,.lnk.sm,.btn2.sm,.part .use,.part summary,.spn,.next,.ck,.ck.sm,.rep summary,.brk summary,#inboxList .linkrow{min-height:44px}
+.toast button,.delx,.ib,.sbox .ib,.clist.docs .ib{min-width:44px}
+.part-h .in input,.pprice input{min-height:44px}
+.range input{height:44px}
+summary:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc-ink);outline-offset:2px}
+.in input:focus-visible,.in textarea:focus-visible{outline-offset:-3px}
+body{font-size:1rem}
+.in input,.in select,.in textarea,textarea[data-pay-text],input,select,textarea{font-size:1rem}
+.card h2{font-size:1.1875rem}
+.hello h1{font-size:clamp(1.5rem,6vw,2rem)}
+label,.note,.note0,.lnk.sm,.btn2.sm,.delx,.part summary,.toast{font-size:.875rem}
+.btn,.btn2,.seg button,.chips button,.next,.ck,.rep summary{font-size:.9375rem}
+.btn{font-size:.875rem!important}
+.tabbar a{font-size:.75rem;min-height:44px;height:auto;min-width:44px;overflow-wrap:anywhere;padding:6px 2px}
+.tabbar{grid-template-columns:repeat(5,minmax(44px,1fr))}
+@media(max-width:219px){.tabbar{overflow-x:auto}}
+body{--tb:max(64px,4.5rem)}
+.bar-in{flex-wrap:wrap}
+.bar-t b,.bigbtn{font-size:1.125rem}
+.bar-t small,.res small,.nrow small{font-size:.8125rem}
+.res .big{font-size:clamp(2.5rem,10vw,3.5rem);white-space:normal;overflow-wrap:anywhere}
+.res-top,.ch,.o-n,.toast,.btnrow,.spr-a{flex-wrap:wrap}
+.res-top>*,.ch>*,.toast>*{min-width:0;max-width:100%}
+.res .num,.stats .num,.bp-h .num,.o-h .num{white-space:normal;overflow-wrap:anywhere}
+.in span{white-space:normal;overflow-wrap:anywhere}
+.grid,.kpis,.kgrid,.tiers,.stats.s2{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(9rem,calc((100% - 12px)/2))),1fr))}
+.stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(8.5rem,calc((100% - 30px)/4))),1fr))}
+.mbox,.sbox{min-height:0;max-width:100%;overscroll-behavior:contain;overflow-wrap:anywhere}
+.mbox{max-width:440px}
+.sbox{max-width:560px;max-height:88vh;max-height:88dvh}
+.modal{grid-template-rows:minmax(0,1fr);overflow:auto;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+#sheet{padding-bottom:0}
+.toast{border-radius:16px;max-width:calc(100% - 24px);max-height:calc(100dvh - var(--tb) - 32px);overflow:auto}
+@media(max-width:24rem){
+  .tabbar a.fab span{margin-top:0}
+  .acts,.btnrow.wide,.btnrow.wide3,.startRow:has(.resume:not([hidden])){grid-template-columns:minmax(0,1fr)}
+  .nrow,.legend2l li{grid-template-columns:minmax(0,1fr)}
+  .nrow .nchip{grid-column:1}
+  .pill,.due{white-space:normal;overflow-wrap:anywhere}
+  .bar-in{gap:8px}
+}
