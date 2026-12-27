@@ -1176,7 +1176,7 @@ async function renderProDevices(msg){
    nothing is deleted from the device. Invoices, receipts, expenses and the
    audit log stay on the device until stage 3. Turning it off leaves the
    device working on its own data exactly as before. */
-const LEDGER_LS="p3dcalc_ledger_v1",LEDGER_ON_LS="p3dcalc_ledger_on_v1";
+const LEDGER_LS="p3dcalc_ledger_v1",LEDGER_ON_LS="p3dcalc_ledger_on_v1",LEDGER_JOURNAL_LS="p3dcalc_ledger_journal_v1";
 const LG=typeof IncLedger!=="undefined"?IncLedger:null;
 let ledger=null,ledgerSecondary=false,ledgerBusy=false,ledgerAgain=false,ledgerTimer=0,ledgerApplying=false,ledgerMsg="",ledgerBlockedAt=0;
 // The last ledger state that is really on the device (F14): after any
@@ -1185,6 +1185,14 @@ let ledger=null,ledgerSecondary=false,ledgerBusy=false,ledgerAgain=false,ledgerT
 let ledgerDurable=null;
 function ledgerLoad(){
   let raw=null;try{raw=JSON.parse(localStorage.getItem(LEDGER_LS)||"null")}catch(e){raw=null}
+  let journal=null;try{journal=JSON.parse(localStorage.getItem(LEDGER_JOURNAL_LS)||"null")}catch(e){journal=null}
+  if(LG&&journal){
+    // A save stopped half way last time: keep only the sync marks the saved
+    // records back up (F14), save that, then drop the journal.
+    const fixed=LG.recover(raw,journal,ledgerCols);
+    try{localStorage.setItem(LEDGER_LS,JSON.stringify(fixed));localStorage.removeItem(LEDGER_JOURNAL_LS);raw=JSON.parse(JSON.stringify(fixed))}
+    catch(e){ledger=fixed;ledgerDurable=raw;ledgerStoreFailed=true;return}
+  }
   ledger=LG?LG.loadState(raw):null;
   ledgerDurable=raw;
 }
@@ -1224,6 +1232,31 @@ const ledgerCols={get(kind){
   return null;
 }};
 const LEDGER_SAVE_KEYS={job:()=>[K.jobs,jobs],svc:()=>[K.pro,pro],cust:()=>[K.pro,pro],acc:()=>[K.pro,pro],spool:()=>[K.spl,spools],stock:()=>[K.log,log],shop:()=>[K.shop,shop]};
+/* The ledger's records and the state that says they are synced go to the
+   device together (F14): the target state is written to a journal first,
+   then the records and the state in one save that is undone as a whole if
+   any part fails, then the journal is removed. If the app stops half way,
+   ledgerLoad() uses the journal to keep only marks the saved records back
+   up. Returns true only when both are on the device. */
+function ledgerCommit(kinds){
+  if(!ledger)return false;
+  if(typeof storageBlocked!=="undefined"&&storageBlocked){ledgerStoreFailed=true;return false}
+  if(typeof ledgerWriteBlocked==="function"&&ledgerWriteBlocked())return false;
+  const seen=new Set(),entries=[];
+  for(const k of kinds){const e=LEDGER_SAVE_KEYS[k]&&LEDGER_SAVE_KEYS[k]();if(e&&!seen.has(e[0])){seen.add(e[0]);entries.push(e)}}
+  if(!entries.length)return ledgerSave();
+  const text=JSON.stringify(ledger);
+  // The journal: the state being saved and the hash of each record copy
+  // being saved whose marks change, so a half save can be told apart.
+  try{localStorage.setItem(LEDGER_JOURNAL_LS,JSON.stringify(LG.journal(ledgerDurable,ledger,ledgerCols)))}catch(e){ledgerStoreFailed=true;return false}
+  ledgerApplying=true;
+  try{persistEntries([...entries,[LEDGER_LS,ledger]])}
+  catch(e){ledgerStoreFailed=true;if(!storageBlocked)try{localStorage.removeItem(LEDGER_JOURNAL_LS)}catch(e2){}return false} // undone as a whole; a journal left after a failed undo is used on the next open
+  finally{ledgerApplying=false}
+  try{localStorage.removeItem(LEDGER_JOURNAL_LS)}catch(e){}
+  try{if(ledger.on)localStorage.setItem(LEDGER_ON_LS,"1");else localStorage.removeItem(LEDGER_ON_LS)}catch(e){}
+  ledgerDurable=JSON.parse(text);ledgerStoreFailed=false;return true;
+}
 function ledgerPersist(kinds){
   const seen=new Set(),entries=[];
   for(const k of kinds){const e=LEDGER_SAVE_KEYS[k]&&LEDGER_SAVE_KEYS[k]();if(e&&!seen.has(e[0])){seen.add(e[0]);entries.push(e)}}
@@ -1326,8 +1359,8 @@ async function ledgerSyncOnce(fetchImpl){
   const storeStop=()=>{failed=true;changed.clear();ledgerRevert();ledgerReloadData();ledgerStoreFailed=true;ledgerMsg=LEDGER_MSG.storage;return {ok:false,reason:"storage"}};
   const finish=()=>{
     if(failed){ledgerStoreFailed=true;ledgerMsg=LEDGER_MSG.storage;return}
-    if(changed.size){try{ledgerPersist(changed)}catch(e){storeStop();return}if(typeof refreshAll==="function")refreshAll()}
-    if(!ledgerSave())storeStop();
+    if(changed.size){if(!ledgerCommit(changed)){storeStop();return}if(typeof refreshAll==="function")refreshAll()}
+    else if(!ledgerSave())storeStop();
   };
   try{
     for(let page=0;page<100;page++){
@@ -1342,9 +1375,8 @@ async function ledgerSyncOnce(fetchImpl){
       if(!r.data.more)break;
     }
     if(changed.has("svc")&&ledgerDedupeWebDrafts())changed.add("svc");
-    if(changed.size){try{ledgerPersist(changed)}catch(e){return storeStop()}} // the pulled data first, then the state that says it is synced
     LG.ensureClient(ledger);
-    if(!ledgerSave())return storeStop();
+    if(!(changed.size?ledgerCommit(changed):ledgerSave()))return storeStop(); // the pulled records and the state that says they are synced, together
     const {ops,held,stopped,tooBig}=LG.diff(ledger,ledgerCols);
     let queued=0;
     if(stopped)queued=1;
@@ -1363,8 +1395,7 @@ async function ledgerSyncOnce(fetchImpl){
           else if(res&&res.status==="unauthorized"){queued++;unauthorized=true}
           else if(res&&(res.status==="full"||res.status==="invalid"))refused++;
         });
-        if(changed.size){try{ledgerPersist(changed)}catch(e){return storeStop()}}
-        if(!ledgerSave())return storeStop();
+        if(!(changed.size?ledgerCommit(changed):ledgerSave()))return storeStop();
         if(ledger.paused||unauthorized||LG.openConflicts(ledger)>=LG.CONFLICT_STOP)break;
       }
     }else if(!stopped)queued=ops.length;

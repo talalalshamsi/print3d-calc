@@ -401,6 +401,47 @@ function applyPull(s,cols,records){
   }
   return {changed,touched,conflicts,skipped};
 }
+/* Recovery after a save that may have stopped half way (F14). Before it
+   saves, the app writes a journal: the state it is about to save, and for
+   every record whose sync marks change, the hash of the copy it is saving
+   (null when the record is being removed). Then it saves the records and
+   the state together and removes the journal. If the journal is still there
+   when the app opens, some records may be saved and some not. For each such
+   record, the new marks are taken only when the copy on the device is the
+   copy that was being saved; otherwise the last durable marks stay, which
+   match the copy the device still has. If any record is left behind, the
+   older cursor and lists stay too, so the next pull brings it again. A
+   pulled or merged amount is therefore never counted twice. */
+const MARKS=["ver","sh","base","refused","pending"];
+const localHash=(cols,kind,id)=>{const r=find(cols,kind,id);return r?hashOf(r):null};
+function journal(durableRaw,target,cols){
+  const d=loadState(durableRaw),saved={};
+  for(const kind of KINDS){
+    const ids=new Set();
+    for(const k of MARKS){for(const id of Object.keys(bucket(d,k,kind)))ids.add(id);for(const id of Object.keys(bucket(target,k,kind)))ids.add(id)}
+    for(const id of ids){
+      if(MARKS.every(k=>textOf(bucket(d,k,kind)[id])===textOf(bucket(target,k,kind)[id])))continue;
+      (saved[kind]||(saved[kind]={}))[id]=localHash(cols,kind,id);
+    }
+  }
+  return {state:JSON.parse(textOf(target)),saved};
+}
+function recover(durableRaw,j,cols){
+  const d=loadState(durableRaw);
+  if(!isRec(j)||!isRec(j.state)||!isRec(j.saved))return d;
+  const t=loadState(j.state);
+  let all=true;
+  for(const kind of KINDS){
+    const saved=isRec(j.saved[kind])?j.saved[kind]:{};
+    for(const id of Object.keys(saved)){
+      if(localHash(cols,kind,id)!==saved[id]){all=false;continue} // this record's save did not land
+      for(const k of MARKS){const v=bucket(t,k,kind)[id];if(v===undefined)delete bucket(d,k,kind)[id];else bucket(d,k,kind)[id]=v}
+    }
+  }
+  if(all){for(const k of ["cursor","conflicts","quarantine","quarantined","held","heldOk","initial","last","lastOk","paused","usage"])d[k]=t[k]}
+  d.on=t.on;if(t.client)d.client=t.client;
+  return d;
+}
 /* A conflict the user wants undone: put their own copy back on top of the
    current record (it is sent as a normal change). */
 function restoreMine(s,cols,conflictId){
@@ -418,7 +459,7 @@ function allowHeld(s){s.heldOk=[...(s.heldOk||[]),...s.held];s.held=[];}
 // The user wants the held records back: forget them so the next full pull
 // brings them back from the ledger.
 function restoreHeld(s){for(const h of s.held)forget(s,h.kind,h.id);s.held=[];s.cursor=0;}
-const api={ensureClient,KINDS,HOLD_DELETES,STOCK_CAP,CONFLICT_CAP,CONFLICT_STOP,MAX_OPS,MAX_BATCH_BYTES,MAX_RECORD_BYTES,utf8Len,hashText,hashOf,emptyState,loadState,diff,markSent,batches,wire,applyResult,applyPull,restoreMine,dismissConflict,dismissAll,allowHeld,restoreHeld,mergeAmount,recTime,validFor,openConflicts};
+const api={journal,recover,ensureClient,KINDS,HOLD_DELETES,STOCK_CAP,CONFLICT_CAP,CONFLICT_STOP,MAX_OPS,MAX_BATCH_BYTES,MAX_RECORD_BYTES,utf8Len,hashText,hashOf,emptyState,loadState,diff,markSent,batches,wire,applyResult,applyPull,restoreMine,dismissConflict,dismissAll,allowHeld,restoreHeld,mergeAmount,recTime,validFor,openConflicts};
 if(typeof module==="object"&&module.exports)module.exports=api;
 root.IncLedger=api;
 })(typeof self!=="undefined"?self:globalThis);

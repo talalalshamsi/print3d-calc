@@ -48,6 +48,7 @@ function device(srv,data={}){
     // hooks.afterSend(batch) runs after the request left (the user keeps working);
     // hooks.lose makes the answer get lost after the server wrote.
     sync(hooks={}){
+      const s=dev.s; // the state may be replaced (recover after a half save)
       const p=srv.pull(s.cursor);const r=L.applyPull(s,cols,p.records);s.cursor=p.cursor;
       const {ops,held,stopped}=L.diff(s,cols);
       for(const b of L.batches(ops)){
@@ -285,8 +286,7 @@ test("app: a second window cannot save over the first while the ledger is on",()
 });
 test("app: pulled data is saved before the state that says it is synced",()=>{
   const once=block.slice(block.indexOf("async function ledgerSyncOnce("),block.indexOf("async function ledgerSync("));
-  const a=once.indexOf("try{ledgerPersist(changed)}catch(e){return storeStop()}} // the pulled data first"),b=once.indexOf("if(!ledgerSave())return storeStop();");
-  assert.ok(a>0&&a<b,"data first, then the state, and a failed data save stops before any state is saved");
+  assert.match(once,/if\(!\(changed\.size\?ledgerCommit\(changed\):ledgerSave\(\)\)\)return storeStop\(\); \/\/ the pulled records and the state/,"records and state together; a failed save stops the round");
   assert.match(once,/const storeStop=\(\)=>\{failed=true;changed\.clear\(\);ledgerRevert\(\);ledgerReloadData\(\)/,"F14: back to the last saved state and data");
   assert.match(once,/if\(failed\)\{ledgerStoreFailed=true;ledgerMsg=LEDGER_MSG\.storage;return\}/,"F14: nothing is saved after a failed save");
 });
@@ -534,4 +534,82 @@ test("F16: the install's client key is made once and kept with the state",()=>{
   assert.match(c,/^[A-Za-z0-9_-]{24}$/);assert.equal(L.ensureClient(s),c);
   assert.equal(L.loadState(JSON.parse(JSON.stringify(s))).client,c);
   assert.equal(L.loadState({client:"bad"}).client,"");
+});
+
+// ---- ChatGPT's fifth review (F14, the save stopped half way) ----
+// What the app's journal holds when the records may or may not be saved:
+// durable = the state on the device, target = the state it was saving.
+function halfSaved(dev,act){
+  const durable=clone(dev.s);const dataBefore=clone(dev.d);
+  act();                                   // pull or push changes records and state in memory
+  const target=L.journal(durable,dev.s,dev.cols); // what the app writes before saving
+  return {durable,target,dataBefore};
+}
+test("F14: records saved, state not (quota or a stop): the pulled 90 is not taken again, stays 90",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}]}),pc=device(srv);
+  phone.sync();pc.sync();
+  pc.d.spools[0].left=90;pc.sync();                        // the server now has 90
+  const {durable,target}=halfSaved(phone,()=>phone.sync()); // phone pulls 90 into memory
+  assert.equal(phone.d.spools[0].left,90);
+  // The records were saved (90 on the device), the state was not: open again.
+  phone.s=L.recover(durable,target,phone.cols);
+  phone.sync();phone.sync();pc.sync();
+  assert.equal(srv.rows.get("spool\u0000s1").data.left,90,"expected 90, not 80");
+  assert.equal(phone.d.spools[0].left,90);assert.equal(pc.d.spools[0].left,90);
+});
+test("F14: state saved, records not: the record is pulled again and nothing is lost",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}]}),pc=device(srv);
+  phone.sync();pc.sync();
+  pc.d.spools[0].left=90;pc.sync();
+  const {durable,target,dataBefore}=halfSaved(phone,()=>phone.sync());
+  phone.d.spools.splice(0,1,...clone(dataBefore.spools)); // the device still has 100 on disk
+  phone.s=L.recover(durable,target,phone.cols);
+  assert.equal(phone.s.cursor,durable.cursor,"the older cursor stays so the record comes again");
+  assert.equal(phone.s.ver.spool.s1,durable.ver.spool.s1,"and the older marks, which match the 100 still on the device");
+  phone.sync();phone.sync();
+  assert.equal(phone.d.spools[0].left,90);assert.equal(srv.rows.get("spool\u0000s1").data.left,90);
+});
+test("F14: after a push conflict that merged amounts, a half-saved device still ends right",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}]}),pc=device(srv);
+  phone.sync();pc.sync();
+  pc.d.spools[0].left=90;pc.sync();                         // pc used 10
+  phone.d.spools[0].left=95;                                // phone used 5, not sent yet
+  // The phone's push meets the conflict and merges to 85 in memory.
+  const durable=clone(phone.s);
+  const {ops}=L.diff(phone.s,phone.cols);L.markSent(phone.s,ops);
+  const afterSend=clone(phone.s);                           // saved before the request left
+  const res=srv.push(ops.map(o=>L.wire(o)),phone.s.client);
+  ops.forEach((op,i)=>L.applyResult(phone.s,phone.cols,op,res[i]));
+  assert.equal(phone.d.spools[0].left,85);
+  const target=L.journal(afterSend,phone.s,phone.cols);
+  // Records saved (85), state not: open again from the journal.
+  phone.s=L.recover(afterSend,target,phone.cols);
+  phone.sync();phone.sync();pc.sync();
+  assert.equal(srv.rows.get("spool\u0000s1").data.left,85,"100-10-5");
+  assert.equal(pc.d.spools[0].left,85);
+  void durable;
+});
+test("F14: a record being removed is dropped from the marks only if it is gone from the device",()=>{
+  const srv=server(),phone=device(srv,{jobs:[job("a1")]});phone.sync();
+  const durable=clone(phone.s),keep=clone(phone.d.jobs);
+  const target=clone(phone.s);delete target.ver.job.a1;delete target.sh.job.a1;
+  phone.d.jobs.length=0;const j=L.journal(durable,target,phone.cols); // saving with a1 removed
+  assert.equal(j.saved.job.a1,null);
+  assert.equal(L.recover(durable,j,phone.cols).ver.job.a1,undefined,"removal landed");
+  phone.d.jobs.push(...keep);
+  assert.equal(L.recover(durable,j,phone.cols).ver.job.a1,1,"removal did not land: the durable mark stays");
+});
+test("F14: without the journal (the old way), the same half save counts the 10 twice",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}]}),pc=device(srv);
+  phone.sync();pc.sync();pc.d.spools[0].left=90;pc.sync();
+  const durable=clone(phone.s);phone.sync();                 // 90 saved, state lost
+  phone.s=L.loadState(durable);phone.sync();phone.sync();
+  assert.equal(srv.rows.get("spool\u0000s1").data.left,80,"this is the bug the journal prevents");
+});
+test("app: records and the state are saved together, with a journal (F14)",()=>{
+  assert.match(block,/function ledgerCommit\(kinds\)/);
+  assert.match(block,/localStorage\.setItem\(LEDGER_JOURNAL_LS,JSON\.stringify\(LG\.journal\(ledgerDurable,ledger,ledgerCols\)\)\)[\s\S]*persistEntries\(\[\.\.\.entries,\[LEDGER_LS,ledger\]\]\)[\s\S]*localStorage\.removeItem\(LEDGER_JOURNAL_LS\)/);
+  assert.match(block,/LG\.recover\(raw,journal,ledgerCols\)/);
+  const once=block.slice(block.indexOf("async function ledgerSyncOnce("),block.indexOf("async function ledgerSync("));
+  assert.doesNotMatch(once,/ledgerPersist\(/,"no separate save of records then state in the sync");
 });

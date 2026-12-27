@@ -187,6 +187,47 @@ const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link r
     ok(await until(()=>LS(phone2,"p3dcalc_jobs_v1").find(j=>j.id==="j2").paid===50&&LS(phone2,"p3dcalc_ledger_v1").ver.job.j2===cur.version+1),"storage back: the payment is saved, then the state");
   }
 
+  // F14 (reverse order): the records save but the ledger state does not.
+  // Records and state are saved together, so neither lands; the pulled
+  // amount is never counted again as a use on this device.
+  const spool=()=>rows().find(r=>r.kind==="spool"&&r.id==="s1");
+  const pcUse=async(g,opId)=>{const c=spool();const d=JSON.parse(c.data);const r=await (await toWorker(API+"/pro/ledger/push",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+pcTok},body:JSON.stringify({ops:[{op:"put",kind:"spool",id:"s1",baseVersion:c.version,opId,data:{...d,left:d.left-g}}]})})).json();return r.results[0].status==="ok"?d.left-g:null};
+  let phone3=phone2;
+  {
+    const want=await pcUse(100,"ope2e0000021");
+    ok(want!==null,"pc (direct): used 100 g of spool s1");
+    const proto=phone3.Storage.prototype,real=proto.setItem;let refused=0;
+    proto.setItem=function(k,v){if(k==="p3dcalc_ledger_v1"&&!refused){refused++;throw new phone3.DOMException("full","QuotaExceededError")}return real.call(this,k,v)};
+    phone3.document.getElementById("ledgerNow").click();await sleep(700);
+    proto.setItem=real;
+    ok(refused===1,"state save refused once while the spool was being saved");
+    ok(LS(phone3,"p3dcalc_spools_v1").find(x=>x.id==="s1").left!==want,"state refused: the spool is not saved either (undone together)");
+    ok(phone3.localStorage.getItem("p3dcalc_ledger_journal_v1")===null,"state refused: no journal left behind");
+    phone3.document.getElementById("ledgerNow").click();
+    ok(await until(()=>LS(phone3,"p3dcalc_spools_v1").find(x=>x.id==="s1").left===want),"storage back: the spool shows the pulled amount");
+    await sleep(2700);phone3.document.getElementById("ledgerNow").click();await sleep(700);
+    ok(JSON.parse(spool().data).left===want,"server: the pulled amount is not taken again ("+want+", not "+(want-100)+")");
+  }
+  // F14 (stopped half way): the spool is on disk, the state is not, and the
+  // journal is left (as when the app is closed mid-save). On the next open
+  // the journal keeps only the marks the saved records back up.
+  {
+    const want=await pcUse(100,"ope2e0000022");
+    const proto=phone3.Storage.prototype,real=proto.setItem;
+    // The state write fails and so does putting the spool back: what a stop
+    // in the middle leaves on disk.
+    proto.setItem=function(k,v){if(k==="p3dcalc_ledger_v1"||(k==="p3dcalc_spools_v1"&&JSON.parse(v).find(x=>x.id==="s1").left!==want))throw new phone3.DOMException("full","QuotaExceededError");return real.call(this,k,v)};
+    phone3.document.getElementById("ledgerNow").click();await sleep(700);
+    proto.setItem=real;
+    ok(LS(phone3,"p3dcalc_spools_v1").find(x=>x.id==="s1").left===want&&phone3.localStorage.getItem("p3dcalc_ledger_journal_v1")!==null,"half way: the spool is on disk, the state is old, the journal is there");
+    const store=dump(phone3);phone3.close();
+    phone3=open("phone3",store);await sleep(400);
+    ok(phone3.localStorage.getItem("p3dcalc_ledger_journal_v1")===null,"reopened: the journal was used and removed");
+    phone3.document.getElementById("ledgerNow").click();await sleep(800);
+    await sleep(2700);phone3.document.getElementById("ledgerNow").click();await sleep(700);
+    ok(JSON.parse(spool().data).left===want&&LS(phone3,"p3dcalc_spools_v1").find(x=>x.id==="s1").left===want,"reopened: the spool stays at "+want+" on the server and the device");
+  }
+
   // Turning it off on the pc keeps all its data.
   const before=LS(pc,"p3dcalc_jobs_v1").length;
   pc.document.getElementById("ledgerOff").click();
