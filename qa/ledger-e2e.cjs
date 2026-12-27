@@ -151,6 +151,23 @@ const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link r
   pc.document.getElementById("ledgerNow").click();
   ok(await until(()=>rows().some(r=>r.kind==="shop"&&JSON.parse(r.data).text==="غراء")),"after the pause: the item goes up");
 
+  // F11: when the device cannot save the ledger state, nothing goes up.
+  {
+    const proto=phone2.Storage.prototype,real=proto.setItem;
+    proto.setItem=function(k,v){if(k==="p3dcalc_ledger_v1")throw new phone2.DOMException("full","QuotaExceededError");return real.call(this,k,v)};
+    const pushesBefore=urls.filter(u=>u.includes("/pro/ledger/push")).length;
+    phone2.document.getElementById("shopInput").value="شريط";
+    phone2.document.getElementById("shopForm").dispatchEvent(new phone2.Event("submit",{bubbles:true,cancelable:true}));
+    await sleep(2600);phone2.document.getElementById("ledgerNow").click();await sleep(500);
+    ok(urls.filter(u=>u.includes("/pro/ledger/push")).length===pushesBefore,"storage refused: no push is sent");
+    ok(!rows().some(r=>r.kind==="shop"&&JSON.parse(r.data).text==="شريط"),"storage refused: nothing reached the ledger");
+    ok((LS(phone2,"p3dcalc_shop_v1")||[]).some(x=>x.text==="شريط"),"storage refused: the item is safe on the device");
+    ok(/ما قدرت أحفظ على هالجهاز/.test(phone2.document.getElementById("ledgerBox").textContent),"storage refused: the settings card says so");
+    proto.setItem=real;
+    phone2.document.getElementById("ledgerNow").click();
+    ok(await until(()=>rows().some(r=>r.kind==="shop"&&JSON.parse(r.data).text==="شريط")),"storage back: the item goes up");
+  }
+
   // Turning it off on the pc keeps all its data.
   const before=LS(pc,"p3dcalc_jobs_v1").length;
   pc.document.getElementById("ledgerOff").click();

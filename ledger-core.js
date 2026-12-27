@@ -14,9 +14,15 @@
      each naming the version it was made from.
    - What is sent is frozen when it is sent (a copy, never the live record),
      and each attempt has its own operation id. An attempt whose answer
-     never came stays "pending"; the next attempt names it, and on a
-     conflict the server says whether it was written, so a lost answer is
-     never mistaken for another device's change.
+     never came stays "pending", and a record has at most one: until it is
+     settled, the same attempt (same op id, same frozen copy) is sent again
+     instead of a new one. The server answers a repeat as it would have
+     answered the first send (ok if it is still the stored copy; a conflict
+     that says it was written if another device wrote after it), so a lost
+     answer is never mistaken for another device's change, and no unsettled
+     attempt is ever dropped. Changes made meanwhile, and a record put back
+     as it was or deleted on this device meanwhile, wait for that answer and
+     then go up as a new attempt, so the latest wish of this device wins.
    - A stale write comes back as a conflict. The server copy goes on screen
      and this device's copy is kept in the conflicts list; an unresolved
      conflict is never dropped, and uploads stop while too many wait.
@@ -42,7 +48,7 @@ const STOCK_CAP=1500;
 const CONFLICT_CAP=200;      // resolved conflicts kept; unresolved ones are never dropped
 const CONFLICT_STOP=200;     // uploads stop while this many conflicts wait for the owner
 const QUARANTINE_CAP=500;
-const PENDING_CAP=5;         // earlier unanswered attempts sent along (the Worker takes 5)
+const PRIOR_CAP=5;           // older unanswered attempts sent along (state saved by an earlier build; the Worker takes 5)
 const MAX_OPS=25;
 const MAX_BATCH_BYTES=400000;
 const MAX_RECORD_BYTES=65536;
@@ -190,12 +196,32 @@ function mergeAmount(field,baseText,mine,theirs){
    {ops, held, stopped}. Each op carries a frozen copy of what it sends, its
    own op id and the ids of earlier unanswered attempts (prior); the attempt
    is recorded as pending in the state, which the app saves before sending. */
+// The attempt still waiting for its answer, sent again exactly as it was.
+function resendOf(kind,id,list){
+  const p=list[list.length-1];
+  const isPut=p.op==="put"||p.op===undefined&&typeof p.text==="string";
+  const op={op:isPut?"put":"del",kind,id,baseVersion:Number(p.base)||0,opId:p.opId,resend:true,
+    prior:list.slice(0,-1).map(x=>x.opId).filter(Boolean).slice(-PRIOR_CAP)};
+  if(isPut){op.text=p.text;op.data=JSON.parse(p.text);op.h=hashText(p.text);op.size=utf8Len(p.text)}
+  else op.size=120;
+  return op;
+}
 function diff(s,cols,{allowDeletes=false}={}){
   if(openConflicts(s)>=CONFLICT_STOP)return {ops:[],held:s.held,stopped:"conflicts",tooBig:[]};
-  const ops=[],dels=[],tooBig=[];
+  const ops=[],dels=[],tooBig=[],resends=[];
   for(const kind of KINDS){
     const ver=bucket(s,"ver",kind),sh=bucket(s,"sh",kind),seen=new Set();
+    const pend=bucket(s,"pending",kind);
+    // A record with an unsettled attempt: that attempt goes again, whatever
+    // the record looks like now on this device (changed back, deleted, ...).
+    for(const id of Object.keys(pend)){
+      const list=pend[id];
+      if(!Array.isArray(list)||!list.length){delete pend[id];continue}
+      try{resends.push(resendOf(kind,id,list))}catch(e){delete pend[id]} // unreadable entry from storage
+      seen.add(id);
+    }
     for(const [id,rec] of entries(cols,kind)){
+      if(seen.has(id))continue;
       seen.add(id);
       const text=textOf(rec),h=hashText(text);
       if(sh[id]===h)continue;
@@ -216,19 +242,17 @@ function diff(s,cols,{allowDeletes=false}={}){
   let out;
   if(rest.length>HOLD_DELETES){s.held=rest.map(d=>({kind:d.kind,id:d.id}));out=[...ops,...sure]}
   else{s.held=[];out=[...ops,...sure,...rest]}
-  for(const op of out){
-    const pend=bucket(s,"pending",op.kind)[op.id]||[];
-    op.prior=pend.map(p=>p.opId).slice(-PENDING_CAP);
-    op.opId=newOpId();
-  }
-  return {ops:out,held:s.held,stopped:"",tooBig};
+  for(const op of out){op.prior=[];op.opId=newOpId()}
+  return {ops:[...resends,...out],held:s.held,stopped:"",tooBig};
 }
-// Record the attempts as pending right before they are sent.
+// Record the attempts as pending right before they are sent. A repeat of
+// the waiting attempt is already on record and adds nothing.
 function markSent(s,ops){
   for(const op of ops){
+    if(op.resend)continue;
     const b=bucket(s,"pending",op.kind),list=b[op.id]||[];
-    list.push({opId:op.opId,text:op.op==="put"?op.text:null,base:op.baseVersion});
-    b[op.id]=list.slice(-PENDING_CAP);
+    list.push({op:op.op,opId:op.opId,text:op.op==="put"?op.text:null,base:op.baseVersion});
+    b[op.id]=list;
   }
 }
 // Split ops into requests the server accepts (by UTF-8 bytes).
@@ -293,6 +317,7 @@ function applyResult(s,cols,op,res){
   const {kind,id}=op;
   const pend=bucket(s,"pending",kind)[id]||[];
   if(res.status==="ok"&&isRec(res.record)){
+    if(op.op==="del"&&res.record.deleted===true){forget(s,kind,id);s.heldOk=(s.heldOk||[]).filter(h=>!(h.kind===kind&&h.id===id));return out} // gone on the server: nothing left to do
     const want=op.op==="put"&&op.baseVersion===0?1:op.baseVersion+1;
     if(res.record.opId!==op.opId||res.record.version!==want)return out; // not this write's answer: stays pending
     if(op.op==="put"){bucket(s,"ver",kind)[id]=want;bucket(s,"sh",kind)[id]=op.h;if(AMOUNT_FIELD[kind])bucket(s,"base",kind)[id]=op.text;delete bucket(s,"pending",kind)[id]}
@@ -328,7 +353,10 @@ function applyPull(s,cols,records){
     if(known!==undefined&&version<=known)continue; // nothing new
     const pend=bucket(s,"pending",kind)[id];
     const dirty=local?sh[id]!==hashOf(local):known!==undefined;
-    if(dirty&&pend&&pend.length)continue; // the push will settle it
+    // An attempt still waiting for its answer: the push settles it first,
+    // even when this device has since put the record back as it was or
+    // deleted it, so its latest wish is not lost to a pulled copy.
+    if(pend&&pend.length)continue;
     if(rec.deleted){
       if(!local){forget(s,kind,id);continue}
       if(!dirty){remove(cols,kind,id);forget(s,kind,id);touch(kind,id);continue}

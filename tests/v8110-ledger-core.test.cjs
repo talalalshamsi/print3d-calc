@@ -12,26 +12,32 @@ function server(){
   const rows=new Map();let seq=0;const history=[];let paused=false;
   const key=(k,i)=>k+"\u0000"+i;
   const view=x=>({kind:x.kind,id:x.id,version:x.version,deleted:x.deleted,seq:x.seq,opId:x.opId,...(x.deleted?{}:{data:clone(x.data)})});
-  const applied=(op,r)=>{const ids=op.prior||[];if(!ids.length)return null;const all=[...history.filter(h=>h.kind===op.kind&&h.id===op.id),r].filter(Boolean);const hit=all.filter(x=>ids.includes(x.opId)).sort((a,b)=>b.version-a.version)[0];return hit?{opId:hit.opId,version:hit.version}:null};
+  // Like the Worker: this op (sent again) or an earlier attempt, by THIS device only.
+  const applied=(op,r,dev)=>{const ids=[op.opId,...(op.prior||[])];const all=[...history.filter(h=>h.kind===op.kind&&h.id===op.id),r].filter(Boolean);const hit=all.filter(x=>ids.includes(x.opId)&&x.dev===dev).sort((a,b)=>b.version-a.version)[0];return hit?{opId:hit.opId,version:hit.version}:null};
   const srv={
     rows,history,setPaused(v){paused=v},
     pull(since){const out=[...rows.values()].filter(r=>r.seq>since).sort((a,b)=>a.seq-b.seq).map(view);return {records:out,cursor:out.length?out[out.length-1].seq:since,more:false,paused}},
-    push(ops){return ops.map(op=>{
+    pushes:0,
+    push(ops,dev="dev"){srv.pushes++;return ops.map(op=>{
       if(paused)return {status:"paused"};
       assert.ok(typeof op.opId==="string"&&op.opId.length>=8,"every op has an op id");
       const k=key(op.kind,op.id),r=rows.get(k);
-      if(op.op==="put"&&op.baseVersion===0){if(r)return {status:"conflict",record:view(r),applied:applied(op,r)};const n={kind:op.kind,id:op.id,data:clone(op.data),version:1,deleted:false,seq:++seq,opId:op.opId};rows.set(k,n);return {status:"ok",record:{kind:n.kind,id:n.id,version:1,deleted:false,opId:op.opId}}}
+      const want=op.op==="put"&&op.baseVersion===0?1:op.baseVersion+1;
+      if(r&&r.opId===op.opId&&r.dev===dev&&r.version===want)return {status:"ok",record:{kind:r.kind,id:r.id,version:r.version,deleted:r.deleted,opId:op.opId},replay:true};
+      if(op.op==="put"&&op.baseVersion===0){if(r)return {status:"conflict",record:view(r),applied:applied(op,r,dev)};const n={kind:op.kind,id:op.id,data:clone(op.data),version:1,deleted:false,seq:++seq,opId:op.opId,dev};rows.set(k,n);return {status:"ok",record:{kind:n.kind,id:n.id,version:1,deleted:false,opId:op.opId}}}
       if(!r)return {status:"missing"};
-      if(r.version!==op.baseVersion)return {status:"conflict",record:view(r),applied:applied(op,r)};
+      if(r.version!==op.baseVersion)return {status:"conflict",record:view(r),applied:applied(op,r,dev)};
       if(op.op==="del"&&r.deleted)return {status:"ok",record:{kind:r.kind,id:r.id,version:r.version,deleted:true,opId:r.opId}};
       history.push(clone(r));
       if(op.op==="put"){r.data=clone(op.data);r.deleted=false}else{r.data={};r.deleted=true}
-      r.version++;r.seq=++seq;r.opId=op.opId;return {status:"ok",record:{kind:r.kind,id:r.id,version:r.version,deleted:r.deleted,opId:op.opId}};
+      r.version++;r.seq=++seq;r.opId=op.opId;r.dev=dev;return {status:"ok",record:{kind:r.kind,id:r.id,version:r.version,deleted:r.deleted,opId:op.opId}};
     })},
   };
   return srv;
 }
+let devN=0;
 function device(srv,data={}){
+  const name="dev"+(++devN);
   const d={jobs:[],svc:[],spools:[],acc:[],log:[],shop:[],cust:{},...clone(data)};
   const cols={get:k=>({job:d.jobs,svc:d.svc,spool:d.spools,acc:d.acc,stock:d.log,shop:d.shop,cust:d.cust})[k]};
   const s=L.emptyState();s.on=true;
@@ -43,7 +49,7 @@ function device(srv,data={}){
       const {ops,held,stopped}=L.diff(s,cols);
       for(const b of L.batches(ops)){
         L.markSent(s,b);
-        const res=srv.push(b.map(o=>L.wire(o)));
+        const res=srv.push(b.map(o=>L.wire(o)),name);
         if(hooks.afterSend)hooks.afterSend(b);
         if(hooks.lose)continue;
         b.forEach((op,i)=>L.applyResult(s,cols,op,res[i]));
@@ -413,9 +419,79 @@ test("F05: trimming keeps every unresolved conflict",()=>{
 });
 test("app: each attempt is saved as pending before it leaves the device",()=>{
   const once=block.slice(block.indexOf("async function ledgerSyncOnce("),block.indexOf("async function ledgerSync("));
-  const i=once.indexOf("LG.markSent(ledger,batch);ledgerSave();"),j=once.indexOf('proDeviceCall("/pro/ledger/push"');
-  assert.ok(i>0&&i<j);
+  const i=once.indexOf("LG.markSent(ledger,batch);"),k=once.indexOf("if(!ledgerSave())return storeStop();",i),j=once.indexOf('proDeviceCall("/pro/ledger/push"');
+  assert.ok(i>0&&i<k&&k<j,"saved, or it does not leave (F11)");
+  assert.match(block,/catch\(e\)\{ledgerStoreFailed=true;return false\}/,"a failed save is reported, not swallowed");
   assert.match(once,/res\.status==="unauthorized"/);
   assert.match(block,/conflicts:"فيه تعارضات كثيرة تنتظرك تحت، فوقفت الرفع لين تراجعها/);
   assert.match(block,/id="ledgerOkAll"/);
+});
+
+// ---- ChatGPT's third review (F09, F10) ----
+test("F09: a paid amount put back to 0 while the 25 answer was lost ends at 0",()=>{
+  const srv=server(),phone=device(srv,{jobs:[job("a1",{paid:0})]}),pc=device(srv);
+  phone.sync();pc.sync();
+  phone.d.jobs[0].paid=25;phone.sync({lose:true}); // written, answer lost
+  phone.d.jobs[0].paid=0;                          // the owner corrects it meanwhile
+  phone.sync();phone.sync();
+  assert.equal(srv.rows.get("job\u0000a1").data.paid,0,"the correction reached the ledger");
+  assert.equal(phone.d.jobs[0].paid,0,"the pulled 25 did not overwrite the correction");
+  pc.sync();assert.equal(pc.d.jobs[0].paid,0);
+  assert.equal(Object.keys(phone.s.pending.job||{}).length,0,"nothing left waiting");
+  assert.equal(phone.sync().ops.length,0);
+});
+test("F09: an order created, its answer lost, then deleted here, stays deleted",()=>{
+  const srv=server(),phone=device(srv),pc=device(srv);
+  phone.d.jobs.unshift(job("a1"));phone.sync({lose:true}); // created on the server, answer lost
+  phone.d.jobs.length=0;                                    // deleted on this device
+  phone.sync();phone.sync();
+  assert.equal(srv.rows.get("job\u0000a1").deleted,true,"the delete went up");
+  assert.equal(phone.d.jobs.length,0,"it did not come back");
+  pc.sync();assert.equal(pc.d.jobs.length,0);
+  assert.equal(phone.s.conflicts.length,0);
+});
+test("F09: an edit made while an attempt waits goes up after it, not instead of it",()=>{
+  const srv=server(),phone=device(srv,{jobs:[job("a1")]});
+  phone.sync();
+  phone.d.jobs[0].st="printing";phone.sync({lose:true});
+  phone.d.jobs[0].st="done";
+  const r=phone.sync();
+  assert.equal(r.ops.length,1);assert.equal(r.ops[0].resend,true,"the waiting attempt goes again first");
+  assert.equal(srv.rows.get("job\u0000a1").data.st,"printing");
+  phone.sync();assert.equal(srv.rows.get("job\u0000a1").data.st,"done");
+  assert.equal(srv.rows.get("job\u0000a1").version,3);
+});
+test("F10: five more lost answers never drop the attempt that was written: 100-25-20-5 = 50",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}]}),pc=device(srv);
+  phone.sync();pc.sync();
+  phone.d.spools[0].left=75;phone.sync({lose:true});      // written as v2, answer lost
+  const firstOp=phone.s.pending.spool.s1[0].opId;
+  pc.sync();pc.d.spools[0].left=55;pc.sync();             // pc uses 20 on top
+  phone.d.spools[0].left=70;                              // phone uses 5 more
+  for(let i=0;i<6;i++){
+    const r=phone.sync({lose:true});
+    assert.equal(r.ops.length,1);assert.equal(r.ops[0].opId,firstOp,"the same attempt is sent again");
+    assert.equal(phone.s.pending.spool.s1.length,1,"never more than one waiting attempt");
+  }
+  phone.sync();phone.sync();
+  assert.equal(srv.rows.get("spool\u0000s1").data.left,50);
+  pc.sync();assert.equal(pc.d.spools[0].left,50);assert.equal(phone.d.spools[0].left,50);
+});
+test("F10: an earlier build's state with several waiting attempts settles by the last one, naming the rest",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}]});
+  phone.sync();
+  phone.d.spools[0].left=90;phone.sync({lose:true});
+  const p=phone.s.pending.spool.s1;
+  p.unshift({opId:"opold0000001",text:p[0].text,base:1});   // as an earlier build stored them (no op field)
+  const {ops}=L.diff(phone.s,phone.cols);
+  assert.equal(ops.length,1);assert.deepEqual(ops[0].prior,["opold0000001"]);assert.equal(ops[0].op,"put");
+});
+test("F09: a delete whose answer was lost is sent again and settles",()=>{
+  const srv=server(),phone=device(srv,{jobs:[job("a1")]});
+  phone.sync();
+  phone.d.jobs.length=0;phone.sync({lose:true});
+  assert.equal(srv.rows.get("job\u0000a1").deleted,true);
+  const r=phone.sync();assert.equal(r.ops[0].op,"del");assert.equal(r.ops[0].resend,true);
+  assert.equal(phone.s.ver.job.a1,undefined,"forgotten once the server says it is deleted");
+  assert.equal(phone.sync().ops.length,0);
 });

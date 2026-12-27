@@ -1183,9 +1183,16 @@ function ledgerLoad(){
   let raw=null;try{raw=JSON.parse(localStorage.getItem(LEDGER_LS)||"null")}catch(e){raw=null}
   ledger=LG?LG.loadState(raw):null;
 }
+// Returns true only when the ledger state is really on the device. Nothing
+// goes up, and no state is saved over device data that failed to save,
+// unless this holds (F11).
+let ledgerStoreFailed=false;
 function ledgerSave(){
-  if(!ledger)return;
-  try{localStorage.setItem(LEDGER_LS,JSON.stringify(ledger));if(ledger.on)localStorage.setItem(LEDGER_ON_LS,"1");else localStorage.removeItem(LEDGER_ON_LS)}catch(e){/* the next sync compares again; a stale copy only causes a conflict, never an overwrite */}
+  if(!ledger)return false;
+  if(typeof storageBlocked!=="undefined"&&storageBlocked){ledgerStoreFailed=true;return false}
+  try{localStorage.setItem(LEDGER_LS,JSON.stringify(ledger));if(ledger.on)localStorage.setItem(LEDGER_ON_LS,"1");else localStorage.removeItem(LEDGER_ON_LS)}
+  catch(e){ledgerStoreFailed=true;return false}
+  ledgerStoreFailed=false;return true;
 }
 const ledgerCols={get(kind){
   if(kind==="job")return jobs;
@@ -1273,7 +1280,7 @@ function ledgerSoon(){
   if(ledgerApplying||!ledgerActive())return;
   clearTimeout(ledgerTimer);ledgerTimer=setTimeout(()=>{ledgerSync()},2000);
 }
-const LEDGER_MSG={expired:"دخول هالجهاز انتهى. ادخل من «أجهزتي» مرة ثانية، وتغييراتك محفوظة على الجهاز.",connection:"ما قدرت أوصل للدفتر. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع النت.",paused:"الدفتر موقوف مؤقتًا. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع.",full:"الدفتر وصل حده. تغييراتك الجديدة محفوظة على الجهاز بس.",invalid:"بعض السجلات ما قبلها الدفتر، وهي محفوظة على هالجهاز.",conflicts:"فيه تعارضات كثيرة تنتظرك تحت، فوقفت الرفع لين تراجعها. تغييراتك محفوظة على الجهاز."};
+const LEDGER_MSG={storage:"ما قدرت أحفظ على هالجهاز، فوقفت الرفع للدفتر عشان ما يضيع شي. بيانات الجهاز ما تغيّرت؛ صدّر نسخة احتياطية وفضّي مساحة، وبعدين جرّب «زامن الحين».",expired:"دخول هالجهاز انتهى. ادخل من «أجهزتي» مرة ثانية، وتغييراتك محفوظة على الجهاز.",connection:"ما قدرت أوصل للدفتر. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع النت.",paused:"الدفتر موقوف مؤقتًا. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع.",full:"الدفتر وصل حده. تغييراتك الجديدة محفوظة على الجهاز بس.",invalid:"بعض السجلات ما قبلها الدفتر، وهي محفوظة على هالجهاز.",conflicts:"فيه تعارضات كثيرة تنتظرك تحت، فوقفت الرفع لين تراجعها. تغييراتك محفوظة على الجهاز."};
 function ledgerFail(r){
   ledgerMsg=r.status===401?LEDGER_MSG.expired:LEDGER_MSG.connection;
   return {ok:false,reason:r.status===401?"expired":"connection"};
@@ -1292,7 +1299,10 @@ function ledgerMarkStaleDraft(touched){
 async function ledgerSyncOnce(fetchImpl){
   const token=proDeviceToken();
   const changed=new Set();let conflicts=0,refused=0,unauthorized=false;
-  const finish=()=>{if(changed.size){ledgerPersist(changed);if(typeof refreshAll==="function")refreshAll()}ledgerSave()};
+  // The pulled data is saved before the state that says it is synced; if
+  // the data could not be saved, the state is not saved either.
+  const finish=()=>{let dataOk=true;if(changed.size){try{ledgerPersist(changed)}catch(e){dataOk=false}if(typeof refreshAll==="function")refreshAll()}if(dataOk)ledgerSave();else ledgerStoreFailed=true;if(ledgerStoreFailed)ledgerMsg=LEDGER_MSG.storage};
+  const storeStop=()=>{ledgerStoreFailed=true;ledgerMsg=LEDGER_MSG.storage;return {ok:false,reason:"storage"}};
   try{
     for(let page=0;page<100;page++){
       const r=await proDeviceCall("/pro/ledger?since="+ledger.cursor,{token},fetchImpl);
@@ -1306,14 +1316,15 @@ async function ledgerSyncOnce(fetchImpl){
       if(!r.data.more)break;
     }
     if(changed.has("svc")&&ledgerDedupeWebDrafts())changed.add("svc");
-    if(changed.size)ledgerPersist(changed); // the pulled data first, then the state that says it is synced
-    ledgerSave();
+    if(changed.size){try{ledgerPersist(changed)}catch(e){changed.clear();return storeStop()}} // the pulled data first, then the state that says it is synced
+    if(!ledgerSave())return storeStop();
     const {ops,held,stopped,tooBig}=LG.diff(ledger,ledgerCols);
     let queued=0;
     if(stopped)queued=1;
     if(!ledger.paused&&!stopped){
       for(const batch of LG.batches(ops)){
-        LG.markSent(ledger,batch);ledgerSave(); // the attempt is on record before it leaves the device
+        LG.markSent(ledger,batch);
+        if(!ledgerSave())return storeStop(); // the attempt is on record before it leaves the device, or it does not leave
         const r=await proDeviceCall("/pro/ledger/push",{method:"POST",body:{ops:batch.map(op=>LG.wire(op,ledgerToWire))},token},fetchImpl);
         if(!r.ok||!Array.isArray(r.data.results)||r.data.results.length!==batch.length)return ledgerFail(r);
         batch.forEach((op,i)=>{
@@ -1325,8 +1336,8 @@ async function ledgerSyncOnce(fetchImpl){
           else if(res&&res.status==="unauthorized"){queued++;unauthorized=true}
           else if(res&&(res.status==="full"||res.status==="invalid"))refused++;
         });
-        if(changed.size)ledgerPersist(changed);
-        ledgerSave();
+        if(changed.size){try{ledgerPersist(changed)}catch(e){changed.clear();return storeStop()}}
+        if(!ledgerSave())return storeStop();
         if(ledger.paused||unauthorized||LG.openConflicts(ledger)>=LG.CONFLICT_STOP)break;
       }
     }else if(!stopped)queued=ops.length;
