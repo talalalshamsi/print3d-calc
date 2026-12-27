@@ -1,0 +1,476 @@
+/* INCIRA PRO «الدفتر الواحد» — المرحلة 2 (V8.11.0, Talal 27 Dec 2026:
+   «خلاص قم انت بالعمل اللازم»). Pure sync logic, no DOM and no network, so
+   it runs the same in the browser and in the node tests.
+
+   What syncs: print orders (job), service orders (svc), spools (spool),
+   accessories stock (acc), the stock log (stock), the shopping list (shop)
+   and customer notes (cust). What stays on the device until stage 3:
+   invoices, receipts, expenses and the audit log.
+
+   How it stays safe:
+   - The app keeps working on its own arrays and localStorage exactly as
+     before. This module compares them with what the server last confirmed
+     (a hash per record) and turns the differences into puts and deletes,
+     each naming the version it was made from.
+   - What is sent is frozen when it is sent (a copy, never the live record),
+     and each attempt has its own operation id. An attempt whose answer
+     never came stays "pending", and a record has at most one: until it is
+     settled, the same attempt (same op id, same frozen copy) is sent again
+     instead of a new one. The server answers a repeat as it would have
+     answered the first send (ok if it is still the stored copy; a conflict
+     that says it was written if another device wrote after it), so a lost
+     answer is never mistaken for another device's change, and no unsettled
+     attempt is ever dropped. Changes made meanwhile, and a record put back
+     as it was or deleted on this device meanwhile, wait for that answer and
+     then go up as a new attempt, so the latest wish of this device wins.
+   - A stale write comes back as a conflict. The server copy goes on screen
+     and this device's copy is kept in the conflicts list; an unresolved
+     conflict is never dropped, and uploads stop while too many wait.
+   - A spool (or an accessory) whose only change on this device is the amount
+     left gets the same amount added or taken on top of the server copy,
+     always, even when both copies happen to show the same amount, because
+     two devices using the same spool both happened.
+   - A record deleted on another device but changed here comes back with the
+     change (an edit is never lost to a delete).
+   - Many deletes at once (more than HOLD_DELETES) are held for the owner.
+   - The stock log is cut to 1500 rows on the device; cutting is never sent
+     as a delete.
+   - A record from the server that the app could not load is never stored:
+     it waits in quarantine (the server keeps it too). */
+(function(root){
+"use strict";
+const KINDS=["job","svc","spool","acc","stock","shop","cust"];
+// Stock records where two devices taking from the same item both count:
+// the field that holds the amount left.
+const AMOUNT_FIELD={spool:"left",acc:"qty"};
+const HOLD_DELETES=5;
+const STOCK_CAP=1500;
+const CONFLICT_CAP=200;      // resolved conflicts kept; unresolved ones are never dropped
+const CONFLICT_STOP=200;     // uploads stop while this many conflicts wait for the owner
+const QUARANTINE_CAP=500;
+const PRIOR_CAP=5;           // older unanswered attempts sent along (state saved by an earlier build; the Worker takes 5)
+const MAX_OPS=25;
+const MAX_BATCH_BYTES=400000;
+const MAX_RECORD_BYTES=65536;
+const isRec=x=>!!x&&typeof x==="object"&&!Array.isArray(x);
+const fin=x=>typeof x==="number"&&Number.isFinite(x);
+const finOrNum=x=>fin(x)||typeof x==="string"&&x.trim()!==""&&Number.isFinite(Number(x));
+const str=x=>typeof x==="string";
+// UTF-8 bytes of a string (what the Worker counts).
+function utf8Len(s){let n=0;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);if(c<0x80)n++;else if(c<0x800)n+=2;else if(c>=0xd800&&c<=0xdbff&&i+1<s.length){n+=4;i++}else n+=3}return n}
+// 53-bit string hash (cyrb53); only compares a record with its own last copy.
+function hashText(s){
+  let h1=0xdeadbeef,h2=0x41c6ce57;
+  for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677)}
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+  h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return (4294967296*(2097151&h2)+(h1>>>0)).toString(36);
+}
+const textOf=rec=>JSON.stringify(rec);
+const hashOf=rec=>hashText(textOf(rec));
+const copy=rec=>JSON.parse(textOf(rec));
+function newOpId(){
+  const c=typeof crypto!=="undefined"&&crypto.getRandomValues?crypto.getRandomValues(new Uint8Array(12)):null;
+  let s="";for(let i=0;i<12;i++){const b=c?c[i]:Math.floor(Math.random()*256);s+=(b%36).toString(36)}
+  return "op"+Date.now().toString(36)+s;
+}
+// The app install's own secret key, sent with every push: the server ties
+// each write to it (as a hash), so a lost answer is still recognised after
+// signing in again with a new device key. It lives with the pending attempts.
+const CLIENT_RE=/^[A-Za-z0-9_-]{16,64}$/;
+function newClient(){
+  const c=typeof crypto!=="undefined"&&crypto.getRandomValues?crypto.getRandomValues(new Uint8Array(24)):null;
+  const a="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";let s="";
+  for(let i=0;i<24;i++)s+=a[(c?c[i]:Math.floor(Math.random()*256))&63];
+  return s;
+}
+function ensureClient(s){if(!CLIENT_RE.test(s.client||""))s.client=newClient();return s.client}
+function emptyState(){return {v:2,client:"",on:false,initial:true,cursor:0,ver:{},sh:{},base:{},pending:{},refused:{},conflicts:[],quarantine:[],quarantined:0,held:[],heldOk:[],last:0,lastOk:0,paused:false,usage:null}}
+function loadState(raw){
+  const s=emptyState();
+  if(!isRec(raw))return s;
+  s.on=raw.on===true;
+  s.client=typeof raw.client==="string"&&CLIENT_RE.test(raw.client)?raw.client:"";
+  s.initial=raw.initial!==false;
+  s.cursor=Number.isSafeInteger(raw.cursor)&&raw.cursor>=0?raw.cursor:0;
+  for(const k of ["ver","sh","base","pending","refused"])if(isRec(raw[k]))for(const kind of KINDS)if(isRec(raw[k][kind]))s[k][kind]={...raw[k][kind]};
+  for(const kind of Object.keys(s.pending))for(const id of Object.keys(s.pending[kind]))if(!Array.isArray(s.pending[kind][id]))delete s.pending[kind][id];
+  s.conflicts=Array.isArray(raw.conflicts)?raw.conflicts.filter(isRec):[];
+  s.quarantine=Array.isArray(raw.quarantine)?raw.quarantine.filter(isRec).slice(0,QUARANTINE_CAP):[];
+  s.quarantined=Number(raw.quarantined)||s.quarantine.length;
+  const pairs=a=>Array.isArray(a)?a.filter(h=>isRec(h)&&KINDS.includes(h.kind)&&typeof h.id==="string").map(h=>({kind:h.kind,id:h.id})):[];
+  s.held=pairs(raw.held);s.heldOk=pairs(raw.heldOk);
+  s.last=Number(raw.last)||0;s.lastOk=Number(raw.lastOk)||0;s.paused=raw.paused===true;
+  s.usage=isRec(raw.usage)?raw.usage:null;
+  return s;
+}
+const bucket=(s,k,kind)=>(s[k][kind]||(s[k][kind]={}));
+/* Collections adapter: cols.get(kind) returns the live array (or, for cust,
+   the live object) the app uses; changes are made in place. */
+function entries(cols,kind){
+  const c=cols.get(kind);
+  if(kind==="cust")return isRec(c)?Object.keys(c).filter(k=>isRec(c[k])).map(k=>[k,c[k]]):[];
+  return Array.isArray(c)?c.filter(r=>isRec(r)&&typeof r.id==="string"&&r.id).map(r=>[r.id,r]):[];
+}
+function find(cols,kind,id){
+  const c=cols.get(kind);
+  if(kind==="cust")return isRec(c)&&isRec(c[id])?c[id]:null;
+  return Array.isArray(c)?c.find(r=>isRec(r)&&r.id===id)||null:null;
+}
+function put(cols,kind,id,data){
+  const c=cols.get(kind);
+  if(kind==="cust"){c[id]=data;return}
+  const i=c.findIndex(r=>isRec(r)&&r.id===id);
+  if(i>=0)c[i]=data;
+  else if(kind==="job"||kind==="stock")c.unshift(data);
+  else c.push(data);
+}
+function remove(cols,kind,id){
+  const c=cols.get(kind);
+  if(kind==="cust"){delete c[id];return}
+  const i=c.findIndex(r=>isRec(r)&&r.id===id);
+  if(i>=0)c.splice(i,1);
+}
+/* A record from the server is stored on the device only if it has the shape
+   the app needs to load and show it; otherwise the app could refuse to start
+   on the next open. Returns the record or null. */
+const optStr=x=>x===undefined||x===null||str(x);
+const optArr=x=>x===undefined||x===null||Array.isArray(x);
+const optNum=x=>x===undefined||x===null||x===""||finOrNum(x);
+function validJob(d){
+  const R=d.R;
+  if(!isRec(R)||!fin(R.total)||!fin(R.totalCost)||!Array.isArray(R.items)||!R.items.every(isRec))return false;
+  for(const k of ["q","w","h"])if(!fin(R[k]))return false;
+  if(!R.items.every(i=>fin(i.q)&&optStr(i.name)&&optStr(i.mat)))return false;
+  if(!optStr(R.cur)||!optStr(R.mat)||!optArr(R.adj)||!optArr(R.bd))return false;
+  if(d.d!==undefined&&d.d!==null&&(!isRec(d.d)||!Array.isArray(d.d.parts)||!d.d.parts.every(isRec)))return false;
+  if(!optStr(d.name)||!optStr(d.phone)||!optStr(d.date)||!optStr(d.due)||!optStr(d.st))return false;
+  if(!optNum(d.paid)||!optArr(d.hist)||!optArr(d.ded))return false;
+  return true;
+}
+const VALID={
+  job:validJob,
+  svc:d=>str(d.status)&&optStr(d.name)&&optStr(d.type)&&optStr(d.user)&&optNum(d.price)&&optNum(d.paid)&&optNum(d.cost)&&optArr(d.fields)&&(!Array.isArray(d.fields)||d.fields.every(isRec)),
+  spool:d=>str(d.mat)&&d.mat.trim()!==""&&optNum(d.left)&&optNum(d.size)&&optNum(d.empty)&&optNum(d.price)&&optStr(d.color),
+  acc:d=>str(d.name)&&finOrNum(d.qty)&&optNum(d.price),
+  stock:d=>optStr(d.type)&&optNum(d.g)&&optNum(d.ts)&&optStr(d.mat)&&optStr(d.note),
+  shop:d=>str(d.text)&&(d.done===undefined||typeof d.done==="boolean"),
+  cust:d=>optStr(d.notes)&&optStr(d.prefs)&&optNum(d.t),
+};
+function validFor(kind,id,data){
+  if(!isRec(data))return null;
+  if(kind!=="cust"&&data.id!==id)return null;
+  try{return VALID[kind]&&VALID[kind](data)?data:null}catch(e){return null}
+}
+function quarantine(s,kind,id,version,data){
+  const had=s.quarantine.some(q=>q.kind===kind&&q.id===id);
+  if(!had)s.quarantined=(s.quarantined||0)+1; // records, not attempts
+  s.quarantine=s.quarantine.filter(q=>!(q.kind===kind&&q.id===id));
+  if(s.quarantine.length<QUARANTINE_CAP)s.quarantine.push({kind,id,version,at:Date.now(),data:data===undefined?null:data});
+}
+// Latest time a record says it was touched; used only on the first upload
+// of a device that already has data, to keep the newer of two copies.
+function recTime(rec){
+  if(!isRec(rec))return 0;
+  let t=0;
+  for(const k of ["ts","t","upd","updated","updatedAt","created","createdAt"]){const n=Number(rec[k]);if(Number.isFinite(n)&&n>t)t=n}
+  for(const k of ["hist","pays","log"])if(Array.isArray(rec[k]))for(const e of rec[k]){const n=isRec(e)?Number(e.t||e.ts):NaN;if(Number.isFinite(n)&&n>t)t=n}
+  return t;
+}
+const openConflicts=s=>s.conflicts.filter(c=>!c.resolved).length;
+function addConflict(s,c){
+  s.conflicts.unshift({id:"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:Date.now(),...c});
+  // Only resolved entries are ever trimmed; an unresolved conflict stays.
+  let resolved=0;
+  s.conflicts=s.conflicts.filter(x=>!x.resolved||++resolved<=CONFLICT_CAP);
+}
+function markSynced(s,kind,id,version,data){
+  delete bucket(s,"refused",kind)[id];
+  bucket(s,"ver",kind)[id]=version;
+  bucket(s,"sh",kind)[id]=hashOf(data);
+  if(AMOUNT_FIELD[kind])bucket(s,"base",kind)[id]=textOf(data);
+}
+function forget(s,kind,id){
+  delete bucket(s,"ver",kind)[id];delete bucket(s,"sh",kind)[id];delete bucket(s,"base",kind)[id];delete bucket(s,"pending",kind)[id];delete bucket(s,"refused",kind)[id];
+}
+// Spool or accessory: if this device changed only the amount left since
+// the copy it started from (baseText), apply the same change on top of the
+// newer copy. Returns the merged record, or null when other fields changed.
+function mergeAmount(field,baseText,mine,theirs){
+  let base;try{base=JSON.parse(baseText)}catch(e){return null}
+  if(!isRec(base)||!isRec(mine)||!isRec(theirs))return null;
+  const keys=new Set([...Object.keys(base),...Object.keys(mine)]);
+  for(const k of keys)if(k!==field&&textOf(base[k])!==textOf(mine[k]))return null;
+  const dm=Number(mine[field])-Number(base[field]),tl=Number(theirs[field]);
+  if(!Number.isFinite(dm)||!Number.isFinite(tl))return null;
+  return {...theirs,[field]:Math.max(0,+(tl+dm).toFixed(1))};
+}
+/* The changes this device has that the server has not confirmed. Returns
+   {ops, held, stopped}. Each op carries a frozen copy of what it sends, its
+   own op id and the ids of earlier unanswered attempts (prior); the attempt
+   is recorded as pending in the state, which the app saves before sending. */
+// The attempt still waiting for its answer, sent again exactly as it was.
+function resendOf(kind,id,list){
+  const p=list[list.length-1];
+  const isPut=p.op==="put"||p.op===undefined&&typeof p.text==="string";
+  const op={op:isPut?"put":"del",kind,id,baseVersion:Number(p.base)||0,opId:p.opId,resend:true,
+    prior:list.slice(0,-1).map(x=>x.opId).filter(Boolean).slice(-PRIOR_CAP)};
+  if(isPut){op.text=p.text;op.data=JSON.parse(p.text);op.h=hashText(p.text);op.size=utf8Len(p.text)}
+  else op.size=120;
+  return op;
+}
+function diff(s,cols,{allowDeletes=false}={}){
+  if(openConflicts(s)>=CONFLICT_STOP)return {ops:[],held:s.held,stopped:"conflicts",tooBig:[]};
+  const ops=[],dels=[],tooBig=[],resends=[];
+  for(const kind of KINDS){
+    const ver=bucket(s,"ver",kind),sh=bucket(s,"sh",kind),seen=new Set();
+    const pend=bucket(s,"pending",kind);
+    // A record with an unsettled attempt: that attempt goes again, whatever
+    // the record looks like now on this device (changed back, deleted, ...).
+    for(const id of Object.keys(pend)){
+      const list=pend[id];
+      if(!Array.isArray(list)||!list.length){delete pend[id];continue}
+      try{resends.push(resendOf(kind,id,list))}catch(e){delete pend[id]} // unreadable entry from storage
+      seen.add(id);
+    }
+    for(const [id,rec] of entries(cols,kind)){
+      if(seen.has(id))continue;
+      seen.add(id);
+      const text=textOf(rec),h=hashText(text);
+      if(sh[id]===h)continue;
+      if(bucket(s,"refused",kind)[id]===h)continue; // the server refused exactly this copy; it goes again once it changes
+      const size=utf8Len(text);
+      if(size>MAX_RECORD_BYTES){tooBig.push({kind,id});continue} // stays on this device
+      ops.push({op:"put",kind,id,baseVersion:ver[id]||0,data:JSON.parse(text),text,h,size});
+    }
+    for(const id of Object.keys(ver)){
+      if(seen.has(id))continue;
+      if(kind==="stock"){forget(s,kind,id);continue}
+      dels.push({op:"del",kind,id,baseVersion:ver[id],size:120});
+    }
+  }
+  s.heldOk=(s.heldOk||[]).filter(h=>bucket(s,"ver",h.kind)[h.id]!==undefined);
+  const allowed=new Set(s.heldOk.map(h=>h.kind+"\u0000"+h.id));
+  const sure=dels.filter(d=>allowDeletes||allowed.has(d.kind+"\u0000"+d.id));
+  const rest=dels.filter(d=>!sure.includes(d));
+  let out;
+  if(rest.length>HOLD_DELETES){s.held=rest.map(d=>({kind:d.kind,id:d.id}));out=[...ops,...sure]}
+  else{s.held=[];out=[...ops,...sure,...rest]}
+  for(const op of out){op.prior=[];op.opId=newOpId()}
+  return {ops:[...resends,...out],held:s.held,stopped:"",tooBig};
+}
+// Record the attempts as pending right before they are sent. A repeat of
+// the waiting attempt is already on record and adds nothing.
+function markSent(s,ops){
+  for(const op of ops){
+    if(op.resend)continue;
+    const b=bucket(s,"pending",op.kind),list=b[op.id]||[];
+    list.push({op:op.op,opId:op.opId,text:op.op==="put"?op.text:null,base:op.baseVersion});
+    b[op.id]=list;
+  }
+}
+// Split ops into requests the server accepts (by UTF-8 bytes).
+function batches(ops){
+  const out=[];let cur=[],size=0;
+  for(const op of ops){
+    if(cur.length&&(cur.length>=MAX_OPS||size+op.size>MAX_BATCH_BYTES)){out.push(cur);cur=[];size=0}
+    cur.push(op);size+=op.size;
+  }
+  if(cur.length)out.push(cur);
+  return out;
+}
+// toWire lets the app change how a record is sent (it never changes the copy on the device).
+function wire(op,toWire){
+  const base={op:op.op,kind:op.kind,id:op.id,baseVersion:op.baseVersion,opId:op.opId,...(op.prior&&op.prior.length?{prior:op.prior}:{})};
+  if(op.op!=="put")return base;
+  return {...base,data:typeof toWire==="function"?toWire(op.kind,op.data):op.data};
+}
+/* Resolve this device's copy against a newer server copy. startText is the
+   copy this device's current local changes were made on top of. */
+function resolve(s,cols,kind,id,srv,startText,out){
+  const local=find(cols,kind,id);
+  if(srv.deleted){
+    if(!local){forget(s,kind,id);return}
+    // Deleted elsewhere, changed here: the change wins and goes back up.
+    bucket(s,"ver",kind)[id]=srv.version;delete bucket(s,"sh",kind)[id];
+    addConflict(s,{kind,rid:id,note:"deleted-elsewhere",mine:copy(local),theirs:null,resolved:true});
+    out.conflict=true;return;
+  }
+  const theirs=validFor(kind,id,srv.data);
+  if(!theirs){quarantine(s,kind,id,srv.version,srv.data);out.quarantined=true;return}
+  if(!local){
+    // Deleted here, changed elsewhere: the change comes back to this device.
+    put(cols,kind,id,copy(theirs));markSynced(s,kind,id,srv.version,theirs);
+    addConflict(s,{kind,rid:id,note:"changed-elsewhere-after-delete",mine:null,theirs,resolved:true});
+    out.changed=out.conflict=true;return;
+  }
+  // Amounts first: two uses of the same spool both count, even when the
+  // two copies happen to show the same amount.
+  if(AMOUNT_FIELD[kind]&&startText&&textOf(local)!==startText){
+    const merged=mergeAmount(AMOUNT_FIELD[kind],startText,local,theirs);
+    if(merged){put(cols,kind,id,merged);markSynced(s,kind,id,srv.version,theirs);out.changed=true;return}
+  }
+  if(hashOf(local)===hashOf(theirs)){markSynced(s,kind,id,srv.version,theirs);return}
+  if(startText&&textOf(local)===startText){put(cols,kind,id,copy(theirs));markSynced(s,kind,id,srv.version,theirs);out.changed=true;return}
+  if(s.initial&&recTime(local)>recTime(theirs)){
+    // First upload of this device: its copy is newer, so it stays and goes up;
+    // the server copy is kept in the conflicts list.
+    bucket(s,"ver",kind)[id]=srv.version;
+    if(AMOUNT_FIELD[kind])bucket(s,"base",kind)[id]=textOf(theirs);
+    addConflict(s,{kind,rid:id,note:"kept-mine",mine:copy(local),theirs});
+    out.conflict=true;return;
+  }
+  addConflict(s,{kind,rid:id,note:"kept-theirs",mine:copy(local),theirs});
+  put(cols,kind,id,copy(theirs));markSynced(s,kind,id,srv.version,theirs);
+  out.changed=out.conflict=true;
+}
+/* Apply one push result. Returns {changed, conflict, quarantined}. */
+function applyResult(s,cols,op,res){
+  const out={changed:false,conflict:false,quarantined:false};
+  if(!isRec(res))return out;
+  const {kind,id}=op;
+  const pend=bucket(s,"pending",kind)[id]||[];
+  if(res.status==="ok"&&isRec(res.record)){
+    if(op.op==="del"&&res.record.deleted===true){forget(s,kind,id);s.heldOk=(s.heldOk||[]).filter(h=>!(h.kind===kind&&h.id===id));return out} // gone on the server: nothing left to do
+    const want=op.op==="put"&&op.baseVersion===0?1:op.baseVersion+1;
+    if(res.record.opId!==op.opId||res.record.version!==want)return out; // not this write's answer: stays pending
+    if(op.op==="put"){delete bucket(s,"refused",kind)[id];bucket(s,"ver",kind)[id]=want;bucket(s,"sh",kind)[id]=op.h;if(AMOUNT_FIELD[kind])bucket(s,"base",kind)[id]=op.text;delete bucket(s,"pending",kind)[id]}
+    else forget(s,kind,id);
+    s.heldOk=(s.heldOk||[]).filter(h=>!(h.kind===kind&&h.id===id));
+    return out;
+  }
+  if(res.status==="missing"){forget(s,kind,id);return out} // a put is sent again as a create; a delete has nothing left to do
+  // Refused for good (bad shape or size): the server wrote nothing, so the
+  // attempt is settled and the record stays as it is on this device, not
+  // marked synced; a later change to it goes up as a new attempt.
+  if(res.status==="invalid"){delete bucket(s,"pending",kind)[id];if(op.op==="put")bucket(s,"refused",kind)[id]=op.h;out.refused=true;return out}
+  if(res.status!=="conflict"||!isRec(res.record))return out; // paused, full, invalid, unauthorized: stays queued on this device
+  // Which copy were this device's current changes made on? If one of its
+  // earlier unanswered attempts was written, that attempt; otherwise the
+  // last copy the server confirmed.
+  let start=s.base[kind]&&s.base[kind][id]||null;
+  const applied=isRec(res.applied)?pend.find(p=>p.opId===res.applied.opId):null;
+  if(applied)start=applied.text;
+  delete bucket(s,"pending",kind)[id];
+  if(op.op==="del"&&res.record.deleted){forget(s,kind,id);return out}
+  resolve(s,cols,kind,id,res.record,start,out);
+  return out;
+}
+/* Apply records pulled from the server. Returns {changed:Set(kind),
+   touched:[{kind,id}] (records whose copy on this device was replaced or
+   removed), conflicts:n, skipped:n}. A record with an attempt still waiting
+   for its answer is left for that attempt's conflict, which says whether it
+   was written. */
+function applyPull(s,cols,records){
+  const changed=new Set(),touched=[];let conflicts=0,skipped=0;
+  const touch=(kind,id)=>{changed.add(kind);touched.push({kind,id})};
+  for(const rec of records){
+    if(!isRec(rec)||!KINDS.includes(rec.kind)||typeof rec.id!=="string"||!Number.isSafeInteger(rec.version))continue;
+    const {kind,id,version}=rec,ver=bucket(s,"ver",kind),sh=bucket(s,"sh",kind);
+    const local=find(cols,kind,id),known=ver[id];
+    if(known!==undefined&&version<=known)continue; // nothing new
+    const pend=bucket(s,"pending",kind)[id];
+    const dirty=local?sh[id]!==hashOf(local):known!==undefined;
+    // An attempt still waiting for its answer: the push settles it first,
+    // even when this device has since put the record back as it was or
+    // deleted it, so its latest wish is not lost to a pulled copy.
+    if(pend&&pend.length)continue;
+    if(rec.deleted){
+      if(!local){forget(s,kind,id);continue}
+      if(!dirty){remove(cols,kind,id);forget(s,kind,id);touch(kind,id);continue}
+      const out={};resolve(s,cols,kind,id,rec,null,out);if(out.conflict)conflicts++;
+      continue;
+    }
+    if(!validFor(kind,id,rec.data)){quarantine(s,kind,id,version,rec.data);skipped++;continue}
+    if(!local){
+      if(known!==undefined){
+        // Deleted here (delete not sent yet), changed elsewhere: it comes back.
+        addConflict(s,{kind,rid:id,note:"changed-elsewhere-after-delete",mine:null,theirs:rec.data,resolved:true});conflicts++;
+      }
+      put(cols,kind,id,copy(rec.data));markSynced(s,kind,id,version,rec.data);touch(kind,id);continue;
+    }
+    if(!dirty){put(cols,kind,id,copy(rec.data));markSynced(s,kind,id,version,rec.data);touch(kind,id);continue}
+    const out={changed:false,conflict:false};
+    resolve(s,cols,kind,id,rec,s.base[kind]&&s.base[kind][id]||null,out);
+    if(out.changed)touch(kind,id);
+    if(out.conflict)conflicts++;
+  }
+  if(changed.has("stock")){
+    const c=cols.get("stock");
+    if(Array.isArray(c)){c.sort((a,b)=>(Number(b&&b.ts)||0)-(Number(a&&a.ts)||0));if(c.length>STOCK_CAP)c.length=STOCK_CAP}
+  }
+  return {changed,touched,conflicts,skipped};
+}
+/* Recovery after a save that may have stopped half way (F14). Before it
+   saves, the app writes a journal: the state it is about to save, and for
+   every record whose sync marks change, the hash of the copy it is saving
+   (null when the record is being removed). Then it saves the records and
+   the state together and removes the journal. If the journal is still there
+   when the app opens, some records may be saved and some not. For each such
+   record, the new marks are taken only when the copy on the device is the
+   copy that was being saved; otherwise the last durable marks stay, which
+   match the copy the device still has. If any record is left behind, the
+   older cursor and lists stay too, so the next pull brings it again. A
+   pulled or merged amount is therefore never counted twice. */
+const MARKS=["ver","sh","base","refused","pending"];
+const localHash=(cols,kind,id)=>{const r=find(cols,kind,id);return r?hashOf(r):null};
+function journal(durableRaw,target,cols){
+  const d=loadState(durableRaw),saved={};
+  for(const kind of KINDS){
+    const ids=new Set();
+    for(const k of MARKS){for(const id of Object.keys(bucket(d,k,kind)))ids.add(id);for(const id of Object.keys(bucket(target,k,kind)))ids.add(id)}
+    for(const id of ids){
+      if(MARKS.every(k=>textOf(bucket(d,k,kind)[id])===textOf(bucket(target,k,kind)[id])))continue;
+      (saved[kind]||(saved[kind]={}))[id]=localHash(cols,kind,id);
+    }
+  }
+  return {state:JSON.parse(textOf(target)),saved};
+}
+function recover(durableRaw,j,cols){
+  const d=loadState(durableRaw);
+  if(!isRec(j)||!isRec(j.state)||!isRec(j.saved))return d;
+  const t=loadState(j.state);
+  let all=true;const missed=new Set();
+  for(const kind of KINDS){
+    const saved=isRec(j.saved[kind])?j.saved[kind]:{};
+    for(const id of Object.keys(saved)){
+      if(localHash(cols,kind,id)!==saved[id]){all=false;missed.add(kind+"\u0000"+id);continue} // this record's save did not land
+      for(const k of MARKS){const v=bucket(t,k,kind)[id];if(v===undefined)delete bucket(d,k,kind)[id];else bucket(d,k,kind)[id]=v}
+    }
+  }
+  if(all){for(const k of ["cursor","conflicts","quarantine","quarantined","held","heldOk","initial","last","lastOk","paused","usage"])d[k]=t[k]}
+  else{
+    // Conflicts are kept for every record whose new copy landed, even when
+    // other records did not: a landed record is marked synced, so its pull
+    // will not raise the conflict again. A record that did not land comes
+    // again with the older cursor and raises its own conflict then, so the
+    // target's entry for it is left out. One entry per conflict id.
+    const byId=new Map();
+    for(const c of d.conflicts)if(c&&c.id)byId.set(c.id,c);
+    for(const c of t.conflicts){if(!c||!c.id)continue;if(missed.has(c.kind+"\u0000"+c.rid)&&!byId.has(c.id))continue;byId.set(c.id,c)}
+    d.conflicts=[...byId.values()].sort((a,b)=>(Number(b.at)||0)-(Number(a.at)||0));
+  }
+  d.on=t.on;if(t.client)d.client=t.client;
+  return d;
+}
+/* A conflict the user wants undone: put their own copy back on top of the
+   current record (it is sent as a normal change). */
+function restoreMine(s,cols,conflictId){
+  const c=s.conflicts.find(x=>x.id===conflictId);
+  if(!c||!isRec(c.mine))return false;
+  const data=validFor(c.kind,c.rid,c.mine);if(!data)return false;
+  put(cols,c.kind,c.rid,copy(data));
+  c.resolved=true;c.restored=Date.now();
+  return true;
+}
+function dismissConflict(s,conflictId){const c=s.conflicts.find(x=>x.id===conflictId);if(!c)return false;c.resolved=true;return true}
+function dismissAll(s){let n=0;for(const c of s.conflicts)if(!c.resolved){c.resolved=true;n++}return n}
+// The user said yes to the held deletes.
+function allowHeld(s){s.heldOk=[...(s.heldOk||[]),...s.held];s.held=[];}
+// The user wants the held records back: forget them so the next full pull
+// brings them back from the ledger.
+function restoreHeld(s){for(const h of s.held)forget(s,h.kind,h.id);s.held=[];s.cursor=0;}
+const api={journal,recover,ensureClient,KINDS,HOLD_DELETES,STOCK_CAP,CONFLICT_CAP,CONFLICT_STOP,MAX_OPS,MAX_BATCH_BYTES,MAX_RECORD_BYTES,utf8Len,hashText,hashOf,emptyState,loadState,diff,markSent,batches,wire,applyResult,applyPull,restoreMine,dismissConflict,dismissAll,allowHeld,restoreHeld,mergeAmount,recTime,validFor,openConflicts};
+if(typeof module==="object"&&module.exports)module.exports=api;
+root.IncLedger=api;
+})(typeof self!=="undefined"?self:globalThis);

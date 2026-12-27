@@ -4,3 +4,5 @@
 acb147871ba35dbf1cfdd6da26a4cc0b95c360ca:firebase-config.mjs:gcp-api-key:3
 # MKEY is a localStorage key name ("p3dcalc_mats_v1"), not a credential.
 53e98125c173aa23358b3d1b1b3ce5ca085bb13a:app.js:generic-api-key:9
+# LEDGER_KEY is a localStorage key name ("p3dcalc_ledger_v1"), not a credential (renamed to LEDGER_LS in the next commit).
+251858a075592458740d518fde9dc0cfc7552e5d:app.js:generic-api-key:1123

@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.9.1";
+const APP_VERSION="8.11.0";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -46,8 +46,10 @@ function readLS(k,f){
 }
 function writeLS(k,v){
   if(storageBlocked)throw new Error("الحفظ متوقف لحماية البيانات");
+  if(typeof ledgerWriteBlocked==="function"&&ledgerWriteBlocked()){ledgerBlockedNotice();return}
   try{localStorage.setItem(k,JSON.stringify(v))}
   catch(e){blockStorage("تعذر حفظ التغيير. لا تعتمد على التغييرات الأخيرة؛ احتفظ ببيانات جهازك قبل إعادة المحاولة.");throw e}
+  if(typeof ledgerSoon==="function")ledgerSoon();
 }
 function blockStorage(message){
   storageBlocked=true;
@@ -1164,6 +1166,338 @@ async function renderProDevices(msg){
   $("devLogout").onclick=async()=>{const r=await proDeviceLogout();if(r.stuck){toast("ما قدرت أمسح الدخول من هالجهاز، جرّب مرة ثانية");return}renderProDevices(r.offline?"طلعت من هالجهاز. ما وصلنا للخادم، فشيله من جهاز ثاني لو لزم":"")};
 }
 /* END PRO DEVICES */
+/* BEGIN LEDGER */
+/* «الدفتر الواحد» — stage 2 (V8.11.0). Print orders, service orders, spools,
+   the stock log, the shopping list and customer notes sync through the
+   Worker's /pro/ledger with this device's «أجهزتي» key. The app keeps
+   working on its own data and localStorage as before; ledger-core.js turns
+   the differences into versioned writes. Off by default on every device:
+   the owner turns it on in Settings, a full backup file is made first, and
+   nothing is deleted from the device. Invoices, receipts, expenses and the
+   audit log stay on the device until stage 3. Turning it off leaves the
+   device working on its own data exactly as before. */
+const LEDGER_LS="p3dcalc_ledger_v1",LEDGER_ON_LS="p3dcalc_ledger_on_v1",LEDGER_JOURNAL_LS="p3dcalc_ledger_journal_v1";
+const LG=typeof IncLedger!=="undefined"?IncLedger:null;
+let ledger=null,ledgerSecondary=false,ledgerBusy=false,ledgerAgain=false,ledgerTimer=0,ledgerApplying=false,ledgerMsg="",ledgerBlockedAt=0;
+// The last ledger state that is really on the device (F14): after any
+// failed save the sync goes back to it, so no cursor or version moves ahead
+// of the data that was saved.
+let ledgerDurable=null;
+function ledgerLoad(){
+  let raw=null;try{raw=JSON.parse(localStorage.getItem(LEDGER_LS)||"null")}catch(e){raw=null}
+  let journal=null;try{journal=JSON.parse(localStorage.getItem(LEDGER_JOURNAL_LS)||"null")}catch(e){journal=null}
+  if(LG&&journal){
+    // A save stopped half way last time: keep only the sync marks the saved
+    // records back up (F14), save that, then drop the journal.
+    const fixed=LG.recover(raw,journal,ledgerCols);
+    try{localStorage.setItem(LEDGER_LS,JSON.stringify(fixed));localStorage.removeItem(LEDGER_JOURNAL_LS);raw=JSON.parse(JSON.stringify(fixed))}
+    catch(e){ledger=fixed;ledgerDurable=raw;ledgerStoreFailed=true;return}
+  }
+  ledger=LG?LG.loadState(raw):null;
+  ledgerDurable=raw;
+}
+function ledgerRevert(){if(LG)ledger=LG.loadState(ledgerDurable?JSON.parse(JSON.stringify(ledgerDurable)):null)}
+// The ledger's records on screen go back to what is saved on the device, so
+// memory never holds pulled or merged copies the saved state knows nothing of.
+function ledgerReloadData(){
+  try{
+    const sp=readLS(K.spl,[]);spools=Array.isArray(sp)?sp:[];spools.forEach(x=>{if(x.empty==null)x.empty=num(S.emptyG,250);x.left=num(x.left);x.size=num(x.size,1000)||1000});
+    const jb=readLS(K.jobs,[]);jobs=Array.isArray(jb)?jb:[];jobs.forEach(migrateJob);
+    const lg=readLS(K.log,[]);log=Array.isArray(lg)?lg:[];
+    const sh=readLS(K.shop,[]);shop=Array.isArray(sh)?sh:[];
+    pro={users:[],cur:"",tasks:[],acc:[],...readLS(K.pro,{})};if(!Array.isArray(pro.users))pro.users=[];if(!Array.isArray(pro.tasks))pro.tasks=[];if(!Array.isArray(pro.acc))pro.acc=[];if(!isRecord(pro.cust))pro.cust={};if(!Array.isArray(pro.plan))pro.plan=[];
+  }catch(e){}
+  if(typeof refreshAll==="function")try{refreshAll()}catch(e){}
+}
+// Returns true only when the ledger state is really on the device. Nothing
+// goes up, and no state is saved over device data that failed to save,
+// unless this holds (F11).
+let ledgerStoreFailed=false;
+function ledgerSave(){
+  if(!ledger)return false;
+  if(typeof storageBlocked!=="undefined"&&storageBlocked){ledgerStoreFailed=true;return false}
+  const text=JSON.stringify(ledger);
+  try{localStorage.setItem(LEDGER_LS,text);if(ledger.on)localStorage.setItem(LEDGER_ON_LS,"1");else localStorage.removeItem(LEDGER_ON_LS)}
+  catch(e){ledgerStoreFailed=true;return false}
+  ledgerDurable=JSON.parse(text);ledgerStoreFailed=false;return true;
+}
+const ledgerCols={get(kind){
+  if(kind==="job")return jobs;
+  if(kind==="spool")return spools;
+  if(kind==="stock")return log;
+  if(kind==="shop")return shop;
+  if(kind==="acc"){if(!Array.isArray(pro.acc))pro.acc=[];return pro.acc}
+  if(kind==="svc"){if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];return pro.serviceDrafts}
+  if(kind==="cust"){if(!isRecord(pro.cust))pro.cust={};return pro.cust}
+  return null;
+}};
+const LEDGER_SAVE_KEYS={job:()=>[K.jobs,jobs],svc:()=>[K.pro,pro],cust:()=>[K.pro,pro],acc:()=>[K.pro,pro],spool:()=>[K.spl,spools],stock:()=>[K.log,log],shop:()=>[K.shop,shop]};
+/* The ledger's records and the state that says they are synced go to the
+   device together (F14): the target state is written to a journal first,
+   then the records and the state in one save that is undone as a whole if
+   any part fails, then the journal is removed. If the app stops half way,
+   ledgerLoad() uses the journal to keep only marks the saved records back
+   up. Returns true only when both are on the device. */
+function ledgerCommit(kinds){
+  if(!ledger)return false;
+  if(typeof storageBlocked!=="undefined"&&storageBlocked){ledgerStoreFailed=true;return false}
+  if(typeof ledgerWriteBlocked==="function"&&ledgerWriteBlocked())return false;
+  const seen=new Set(),entries=[];
+  for(const k of kinds){const e=LEDGER_SAVE_KEYS[k]&&LEDGER_SAVE_KEYS[k]();if(e&&!seen.has(e[0])){seen.add(e[0]);entries.push(e)}}
+  if(!entries.length)return ledgerSave();
+  const text=JSON.stringify(ledger);
+  // The journal: the state being saved and the hash of each record copy
+  // being saved whose marks change, so a half save can be told apart.
+  try{localStorage.setItem(LEDGER_JOURNAL_LS,JSON.stringify(LG.journal(ledgerDurable,ledger,ledgerCols)))}catch(e){ledgerStoreFailed=true;return false}
+  ledgerApplying=true;
+  try{persistEntries([...entries,[LEDGER_LS,ledger]])}
+  catch(e){ledgerStoreFailed=true;if(!storageBlocked)try{localStorage.removeItem(LEDGER_JOURNAL_LS)}catch(e2){}return false} // undone as a whole; a journal left after a failed undo is used on the next open
+  finally{ledgerApplying=false}
+  try{localStorage.removeItem(LEDGER_JOURNAL_LS)}catch(e){}
+  try{if(ledger.on)localStorage.setItem(LEDGER_ON_LS,"1");else localStorage.removeItem(LEDGER_ON_LS)}catch(e){}
+  ledgerDurable=JSON.parse(text);ledgerStoreFailed=false;return true;
+}
+function ledgerPersist(kinds){
+  const seen=new Set(),entries=[];
+  for(const k of kinds){const e=LEDGER_SAVE_KEYS[k]&&LEDGER_SAVE_KEYS[k]();if(e&&!seen.has(e[0])){seen.add(e[0]);entries.push(e)}}
+  if(!entries.length)return;
+  ledgerApplying=true;
+  try{persistEntries(entries)}finally{ledgerApplying=false}
+}
+/* Service orders carry the profile that made them (x.user), and profile ids
+   are made on each device. On the way to the ledger the owner's profile is
+   sent as "@owner" and on the way back it becomes this device's owner
+   profile, so the owner sees service orders made on any of their devices.
+   Other profiles are sent as they are. The copy on the device never changes. */
+const LEDGER_OWNER="@owner";
+function ledgerOwnerIds(){const ids=new Set([""]);for(const u of pro.users||[])if(u&&u.role==="owner")ids.add(u.id);return ids}
+function ledgerLocalOwner(){const me=(pro.users||[]).find(u=>u.id===pro.cur);if(!me||me.role==="owner")return pro.cur||"";return ((pro.users||[]).find(u=>u.role==="owner")||{}).id||""}
+function ledgerToWire(kind,rec){
+  if(kind!=="svc"||!rec||typeof rec!=="object"||!ledgerOwnerIds().has(rec.user??""))return rec;
+  return {...rec,user:LEDGER_OWNER};
+}
+function ledgerFromWire(kind,data){
+  if(kind!=="svc"||!data||typeof data!=="object"||data.user!==LEDGER_OWNER)return data;
+  return {...data,user:ledgerLocalOwner()};
+}
+const ledgerIn=r=>r&&typeof r==="object"&&r.data&&typeof r.data==="object"?{...r,data:ledgerFromWire(r.kind,r.data)}:r;
+// Two devices that fetched the same website order before they synced each
+// made a draft for it. Keep the one with the smaller id on every device (so
+// all devices agree) when both are still untouched website drafts.
+function ledgerDedupeWebDrafts(){
+  const list=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
+  const byWeb=new Map(),drop=[];
+  for(const x of list){
+    if(!x||x.status!=="web-pending"||!x.webId||Number(x.price)||Number(x.paid))continue;
+    const k=x.user+"\u0000"+x.webId,keep=byWeb.get(k);
+    if(!keep){byWeb.set(k,x);continue}
+    const [stay,go]=String(keep.id)<String(x.id)?[keep,x]:[x,keep];
+    byWeb.set(k,stay);drop.push(go);
+  }
+  if(!drop.length)return false;
+  for(const d of drop){const i=list.indexOf(d);if(i>=0)list.splice(i,1)}
+  ledger.heldOk=[...(ledger.heldOk||[]),...drop.map(d=>({kind:"svc",id:d.id}))];
+  return true;
+}
+// Another window of the app on this device: with the ledger on, only the
+// first window may save, so an older copy in a second window can never be
+// written over a newer one (the two-window problem).
+function ledgerWriteBlocked(){
+  if(!ledgerSecondary)return false;
+  try{return localStorage.getItem(LEDGER_ON_LS)==="1"}catch(e){return false}
+}
+function ledgerBlockedNotice(){
+  const now=Date.now();if(now-ledgerBlockedAt<4000)return;ledgerBlockedAt=now;
+  if(typeof toast==="function")toast("ما انحفظ: التطبيق مفتوح في نافذة ثانية على هالجهاز. كمّل هناك.");
+}
+function ledgerShowSecondary(){
+  if(!ledgerWriteBlocked()||document.getElementById("ledgerSecondaryBar"))return;
+  const bar=document.createElement("div");bar.id="ledgerSecondaryBar";bar.setAttribute("role","alert");bar.dir="rtl";
+  bar.style.cssText="position:sticky;top:0;z-index:9000;background:#7A1322;color:#fff;padding:10px 14px;font:15px system-ui;line-height:1.6";
+  bar.textContent="التطبيق مفتوح في نافذة ثانية على هالجهاز، فهالنافذة للعرض بس وأي تغيير هنا ما ينحفظ. سكّرها وكمّل في الثانية، أو سكّر الثانية وحدّث هنا. ";
+  const b=document.createElement("button");b.type="button";b.className="btn2";b.textContent="تحديث";b.onclick=()=>location.reload();
+  bar.append(b);document.body.prepend(bar);
+}
+function ledgerTakeLock(){
+  try{
+    if(typeof navigator==="undefined"||!navigator.locks||typeof navigator.locks.request!=="function")return;
+    navigator.locks.request("incira-pro-ledger",{ifAvailable:true},lock=>{
+      if(!lock){ledgerSecondary=true;ledgerShowSecondary();renderLedger();return}
+      return new Promise(()=>{}); // held while this window is open
+    }).catch(()=>{});
+  }catch(e){}
+}
+const ledgerActive=()=>!!(LG&&ledger&&ledger.on&&!ledgerSecondary&&proDeviceToken());
+function ledgerSoon(){
+  if(ledgerApplying||!ledgerActive())return;
+  clearTimeout(ledgerTimer);ledgerTimer=setTimeout(()=>{ledgerSync()},2000);
+}
+const LEDGER_MSG={storage:"ما قدرت أحفظ على هالجهاز، فوقفت الرفع للدفتر عشان ما يضيع شي. بيانات الجهاز ما تغيّرت؛ صدّر نسخة احتياطية وفضّي مساحة، وبعدين جرّب «زامن الحين».",expired:"دخول هالجهاز انتهى. ادخل من «أجهزتي» مرة ثانية، وتغييراتك محفوظة على الجهاز.",connection:"ما قدرت أوصل للدفتر. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع النت.",paused:"الدفتر موقوف مؤقتًا. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع.",full:"الدفتر وصل حده. تغييراتك الجديدة محفوظة على الجهاز بس.",invalid:"بعض السجلات ما قبلها الدفتر، وهي محفوظة على هالجهاز.",conflicts:"فيه تعارضات كثيرة تنتظرك تحت، فوقفت الرفع لين تراجعها. تغييراتك محفوظة على الجهاز."};
+function ledgerFail(r){
+  ledgerMsg=r.status===401?LEDGER_MSG.expired:LEDGER_MSG.connection;
+  return {ok:false,reason:r.status===401?"expired":"connection"};
+}
+// The order open in the calculator changed on another device: saving the
+// open copy would put old values (the amount paid among them) back over the
+// newer ones, so the save is stopped until the order is opened again.
+function ledgerMarkStaleDraft(touched){
+  if(!draft||!draft.editId||!Array.isArray(touched))return;
+  if(!touched.some(t=>t.kind==="job"&&t.id===draft.editId))return;
+  if(draft.ledgerStale)return;
+  draft.ledgerStale=true;
+  try{writeLS(K.draft,draft)}catch(e){}
+  if(typeof toast==="function")toast("الطلب اللي تعدّله تغيّر من جهاز ثاني. افتحه من الطلبات من جديد قبل ما تحفظ.");
+}
+async function ledgerSyncOnce(fetchImpl){
+  const token=proDeviceToken();
+  const changed=new Set();let conflicts=0,refused=0,unauthorized=false;
+  // The pulled data is saved before the state that says it is synced; if
+  // the data could not be saved, the state is not saved either.
+  // After a failed save nothing more is saved this round, and the state goes
+  // back to the last one on the device (F14).
+  let failed=false;
+  const storeStop=()=>{failed=true;changed.clear();ledgerRevert();ledgerReloadData();ledgerStoreFailed=true;ledgerMsg=LEDGER_MSG.storage;return {ok:false,reason:"storage"}};
+  const finish=()=>{
+    if(failed){ledgerStoreFailed=true;ledgerMsg=LEDGER_MSG.storage;return}
+    if(changed.size){if(!ledgerCommit(changed)){storeStop();return}if(typeof refreshAll==="function")refreshAll()}
+    else if(!ledgerSave())storeStop();
+  };
+  try{
+    for(let page=0;page<100;page++){
+      const r=await proDeviceCall("/pro/ledger?since="+ledger.cursor,{token},fetchImpl);
+      if(!r.ok||!Array.isArray(r.data.records))return ledgerFail(r);
+      const res=LG.applyPull(ledger,ledgerCols,r.data.records.map(ledgerIn));
+      res.changed.forEach(k=>changed.add(k));conflicts+=res.conflicts;refused+=res.skipped;
+      ledgerMarkStaleDraft(res.touched);
+      if(Number.isSafeInteger(r.data.cursor)&&r.data.cursor>=ledger.cursor)ledger.cursor=r.data.cursor;
+      ledger.paused=r.data.paused===true;
+      if(r.data.usage&&typeof r.data.usage==="object")ledger.usage=r.data.usage;
+      if(!r.data.more)break;
+    }
+    if(changed.has("svc")&&ledgerDedupeWebDrafts())changed.add("svc");
+    LG.ensureClient(ledger);
+    if(!(changed.size?ledgerCommit(changed):ledgerSave()))return storeStop(); // the pulled records and the state that says they are synced, together
+    const {ops,held,stopped,tooBig}=LG.diff(ledger,ledgerCols);
+    let queued=0;
+    if(stopped)queued=1;
+    if(!ledger.paused&&!stopped){
+      for(const batch of LG.batches(ops)){
+        LG.markSent(ledger,batch);
+        if(!ledgerSave())return storeStop(); // the attempt is on record before it leaves the device, or it does not leave
+        const r=await proDeviceCall("/pro/ledger/push",{method:"POST",body:{client:ledger.client,ops:batch.map(op=>LG.wire(op,ledgerToWire))},token},fetchImpl);
+        if(!r.ok||!Array.isArray(r.data.results)||r.data.results.length!==batch.length)return ledgerFail(r);
+        batch.forEach((op,i)=>{
+          const res=r.data.results[i]&&r.data.results[i].record?{...r.data.results[i],record:ledgerIn({kind:op.kind,...r.data.results[i].record})}:r.data.results[i];
+          const x=LG.applyResult(ledger,ledgerCols,op,res);
+          if(x.changed){changed.add(op.kind);ledgerMarkStaleDraft([{kind:op.kind,id:op.id}])}
+          if(x.conflict)conflicts++;
+          if(res&&res.status==="paused"){ledger.paused=true;queued++}
+          else if(res&&res.status==="unauthorized"){queued++;unauthorized=true}
+          else if(res&&(res.status==="full"||res.status==="invalid"))refused++;
+        });
+        if(!(changed.size?ledgerCommit(changed):ledgerSave()))return storeStop();
+        if(ledger.paused||unauthorized||LG.openConflicts(ledger)>=LG.CONFLICT_STOP)break;
+      }
+    }else if(!stopped)queued=ops.length;
+    if(!held.length&&!queued&&!ledger.paused)ledger.initial=false;
+    ledger.last=Date.now();
+    ledgerMsg=unauthorized?LEDGER_MSG.expired:ledger.paused?LEDGER_MSG.paused:(stopped||LG.openConflicts(ledger)>=LG.CONFLICT_STOP)?LEDGER_MSG.conflicts:refused||(tooBig&&tooBig.length)?LEDGER_MSG.invalid:"";
+    if(!ledger.paused)ledger.lastOk=ledger.last;
+    let again=false;
+    try{again=!ledger.paused&&!unauthorized&&!stopped&&LG.diff(JSON.parse(JSON.stringify(ledger)),ledgerCols).ops.length>0}catch(e){}
+    return {ok:true,conflicts,held:held.length,refused,again};
+  }finally{finish()}
+}
+async function ledgerSync(fetchImpl){
+  if(!ledgerActive())return {ok:false,reason:"off"};
+  if(ledgerBusy){ledgerAgain=true;return {ok:false,reason:"busy"}}
+  ledgerBusy=true;let r={ok:true};
+  // Another round when saves happened meanwhile, or when this round merged
+  // amounts or settled conflicts that now have to go up (at most 3 rounds).
+  try{let rounds=0;do{ledgerAgain=false;r=await ledgerSyncOnce(fetchImpl);rounds++}while(r.ok&&(ledgerAgain||r.again)&&rounds<3)}
+  catch(e){ledgerMsg=LEDGER_MSG.connection;r={ok:false,reason:"error"}}
+  finally{ledgerBusy=false;renderLedger()}
+  return r;
+}
+function ledgerName(kind,rec){
+  if(!rec||typeof rec!=="object")return "";
+  const n=kind==="spool"?[rec.mat,rec.color].filter(Boolean).join(" "):kind==="acc"?rec.name:kind==="shop"?rec.text:kind==="stock"?rec.note||rec.mat:rec.name||rec.title||rec.customer||rec.text;
+  return String(n||"").slice(0,60);
+}
+const LEDGER_KIND_AR={job:"طلب",svc:"طلب خدمة",spool:"بكرة",acc:"صنف في مخزون الإكسسوارات",stock:"حركة مخزون",shop:"غرض في قائمة المشتريات",cust:"ملاحظة عميل"};
+function ledgerConflictText(c){
+  const what=LEDGER_KIND_AR[c.kind]||"سجل",name=ledgerName(c.kind,c.mine||c.theirs)||(c.kind==="cust"?String(c.rid).replace(/^n:/,""):"");
+  const label=what+(name?" «"+name+"»":"");
+  if(c.note==="kept-theirs")return label+" تغيّر من جهاز ثاني، فخليت النسخة الأحدث وحفظت نسخة هالجهاز هنا.";
+  if(c.note==="kept-mine")return label+" كان على هالجهاز أحدث، فرفعته وحفظت النسخة الثانية هنا.";
+  if(c.note==="deleted-elsewhere")return label+" انحذف من جهاز ثاني، وخليته لأنك عدّلته هنا.";
+  if(c.note==="changed-elsewhere-after-delete")return label+" حذفته هنا بس تعدّل من جهاز ثاني، فرجّعته.";
+  return label+" فيه تعارض.";
+}
+function renderLedger(){
+  const box=typeof document!=="undefined"&&document.getElementById("ledgerBox");if(!box)return;
+  if(!LG||!ledger){box.innerHTML='<p class="note">الدفتر الواحد مو متاح في هالنسخة.</p>';return}
+  const owner=typeof curRole!=="function"||curRole()==="owner";
+  if(ledgerSecondary){box.innerHTML='<p class="note bad">التطبيق مفتوح في نافذة ثانية على هالجهاز. كمّل هناك.</p>';return}
+  if(!proDeviceToken()){box.innerHTML='<p class="note">ادخل هالجهاز من «أجهزتي» فوق أول.</p>'+(ledger.on?'<p class="note">الدفتر الواحد شغّال على هالجهاز، وبيكمل أول ما تدخل.</p>':'');return}
+  if(!ledger.on){
+    box.innerHTML=owner?'<p class="note">قبل التشغيل بنزّل لك نسخة احتياطية كاملة، وبعدها أرفع بيانات هالجهاز للدفتر مرة وحدة. ما ينمسح شي من هالجهاز.</p><div class="btnrow"><button type="button" class="btn" id="ledgerOn">شغّل الدفتر الواحد على هالجهاز</button></div>':'<p class="note">تشغيل الدفتر الواحد للمالك بس.</p>';
+    const b=document.getElementById("ledgerOn");if(b)b.onclick=()=>ledgerEnable();
+    return;
+  }
+  let pending=0;try{pending=LG.diff(JSON.parse(JSON.stringify(ledger)),ledgerCols).ops.length}catch(e){}
+  const when=ledger.lastOk?new Date(ledger.lastOk):null;
+  const at=when?String(when.getHours()).padStart(2,"0")+":"+String(when.getMinutes()).padStart(2,"0"):"";
+  let html='<p class="note">'+(ledgerBusy?"جاري المزامنة…":at?"شغّال · آخر مزامنة "+esc(at):"شغّال")+(pending?" · "+pending+" تغيير بيرتفع":"")+'</p>';
+  if(ledgerMsg)html+='<p class="note bad">'+esc(ledgerMsg)+'</p>';
+  if(ledger.held.length)html+='<div class="card"><p class="note bad">انحذف من هالجهاز '+ledger.held.length+' سجل مرة وحدة، وما حذفتهم من الدفتر للحين.</p><div class="btnrow"><button type="button" class="btn2" id="ledgerHeldBack">رجّعهم لهالجهاز</button><button type="button" class="btn2" id="ledgerHeldOk">احذفهم من الدفتر بعد</button></div></div>';
+  const open=ledger.conflicts.filter(c=>!c.resolved),info=ledger.conflicts.filter(c=>c.resolved&&!c.seen);
+  if(open.length||info.length){
+    html+='<h3>تعارضات</h3><ul class="clist">'+[...open,...info].slice(0,15).map(c=>'<li><div><p>'+esc(ledgerConflictText(c))+'</p><small>'+esc(new Date(c.at).toLocaleString("ar"))+'</small></div><div class="btnrow">'+(!c.resolved&&c.mine?'<button type="button" class="btn2 sm" data-ledger-mine="'+esc(c.id)+'">رجّع نسخة هالجهاز</button>':'')+'<button type="button" class="btn2 sm" data-ledger-ok="'+esc(c.id)+'">تمام</button></div></li>').join("")+'</ul>';
+  }
+  if(open.length>1)html+='<div class="btnrow"><button type="button" class="btn2" id="ledgerOkAll">تمام للكل (أخلي النسخ اللي على الشاشة)</button></div>';
+  if(ledger.quarantined)html+='<p class="note bad">'+ledger.quarantined+' سجل من الدفتر ما قدرت أعرضه على هالجهاز لأن شكله غير سليم. ما خزنته هنا عشان ما يخرب التطبيق، ونسخته محفوظة في الدفتر.</p>';
+  const u=ledger.usage;
+  if(u&&u.maxRows&&(u.rows>=u.maxRows*0.8||u.history>=u.maxHistory*0.8))html+='<p class="note bad">الدفتر قرّب يمتلي: '+esc(String(u.rows))+' من '+esc(String(u.maxRows))+' سجل، و'+esc(String(u.history))+' من '+esc(String(u.maxHistory))+' نسخة قديمة.</p>';
+  html+='<div class="btnrow"><button type="button" class="btn2" id="ledgerNow">زامن الحين</button>'+(owner?'<button type="button" class="btn2" id="ledgerOff">طفّه على هالجهاز</button>':'')+'</div>';
+  box.innerHTML=html;
+  const q=id=>document.getElementById(id);
+  if(q("ledgerNow"))q("ledgerNow").onclick=()=>{ledgerSync();renderLedger()};
+  if(q("ledgerOff"))q("ledgerOff").onclick=()=>ledgerDisable();
+  if(q("ledgerOkAll"))q("ledgerOkAll").onclick=()=>{if(!confirm("بخلي كل السجلات على النسخ اللي تشوفها الحين. نسخ هالجهاز تظل محفوظة في القائمة لين تتراكم. أكمل؟"))return;LG.dismissAll(ledger);ledgerSave();renderLedger();ledgerSync()};
+  if(q("ledgerHeldBack"))q("ledgerHeldBack").onclick=()=>{LG.restoreHeld(ledger);ledgerSave();ledgerSync()};
+  if(q("ledgerHeldOk"))q("ledgerHeldOk").onclick=()=>{if(!confirm("بحذف "+ledger.held.length+" سجل من الدفتر، يعني من كل أجهزتك. نسخهم تظل محفوظة في سجل الدفتر. أكمل؟"))return;LG.allowHeld(ledger);ledgerSave();ledgerSync()};
+  box.querySelectorAll("[data-ledger-mine]").forEach(b=>b.onclick=()=>{if(LG.restoreMine(ledger,ledgerCols,b.dataset.ledgerMine)){ledgerPersist(LG.KINDS);ledgerSave();refreshAll();ledgerSync();toast("رجّعت نسخة هالجهاز، وبترتفع للدفتر")}});
+  box.querySelectorAll("[data-ledger-ok]").forEach(b=>b.onclick=()=>{const c=ledger.conflicts.find(x=>x.id===b.dataset.ledgerOk);if(c){c.resolved=true;c.seen=true;ledgerSave();renderLedger()}});
+}
+async function ledgerEnable(fetchImpl){
+  if(!LG||!ledger||ledger.on)return {ok:false};
+  if(typeof curRole==="function"&&curRole()!=="owner"){toast("تشغيل الدفتر الواحد للمالك بس");return {ok:false}}
+  if(!proDeviceToken()){toast("ادخل هالجهاز من «أجهزتي» أول");return {ok:false}}
+  if(!confirm("بشغّل الدفتر الواحد على هالجهاز.\n\n1. أول شي بنزّل لك نسخة احتياطية كاملة، احفظها.\n2. بعدها أرفع طلبات هالجهاز ومخزونه وملاحظات العملاء للدفتر مرة وحدة.\n\nما ينمسح شي من هالجهاز، وتقدر تطفيه من هنا متى ما بغيت.\nالفواتير والسندات والمصاريف تظل على هالجهاز لين المرحلة الجاية، فأصدرها من جهاز واحد بس."))return {ok:false};
+  const backed=await $("expJson").onclick();
+  if(!backed){toast("ما شغّلته: النسخة الاحتياطية ما اكتملت");return {ok:false,reason:"backup"}}
+  const keep=ledger.conflicts;
+  ledger=LG.emptyState();ledger.conflicts=keep;ledger.on=true;ledger.initial=true;
+  ledgerSave();renderLedger();
+  const r=await ledgerSync(fetchImpl);
+  toast(r.ok?"شغّلت الدفتر الواحد على هالجهاز ✓":"شغّلته، بس ما قدرت أوصل للدفتر للحين. بيكمل بروحه.");
+  return {ok:true,synced:r.ok};
+}
+function ledgerDisable(){
+  if(!ledger||!ledger.on)return;
+  if(!confirm("بطفّي الدفتر الواحد على هالجهاز.\n\nبياناتك تظل هنا مثل ما هي، بس ما تتزامن مع أجهزتك الثانية. أي تغيير ما ارتفع للحين يظل على هالجهاز."))return;
+  ledger.on=false;ledgerSave();renderLedger();toast("طفّيت الدفتر الواحد على هالجهاز");
+}
+function ledgerStart(){
+  ledgerLoad();ledgerTakeLock();renderLedger();
+  if(!LG)return;
+  setTimeout(()=>{ledgerSync()},2500);
+  setInterval(()=>{if(document.visibilityState==="visible")ledgerSync()},60000);
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")ledgerSync()});
+  window.addEventListener("online",()=>ledgerSync());
+}
+/* END LEDGER */
 /* BEGIN IDEAS CORE */
 /* INCIRA PRO ideas (V8.9.0, shared-ledger plan): «أفكار الطباعة» moved into
    the app from the standalone print centre. An idea is NOT an order: idea
@@ -2029,6 +2363,7 @@ function clearJobErr(){
 function commitJob(q){
   if(storageBlocked)return;
   const {R,existing:ex,preserved}=q;
+  if(ex&&draft.ledgerStale){toast("الطلب تغيّر من جهاز ثاني وأنت تعدّله، فما حفظت عشان ما يروح التغيير. افتحه من الطلبات من جديد.");return}
   // Recorded receipts are a minimum: an older draft cannot erase a confirmed collection.
   const received=ex?rcpSum(ex):0;
   if(received>0&&(num(draft.paid)+0.005<received||R.total+0.005<received)){
@@ -2412,7 +2747,7 @@ function jobAction(j,act){
     const prev=num(j.paid),target=j.R.total;
     if(setJobPaid(j,target))toast("تمام، الطلب مدفوع بالكامل","تراجع",()=>{const live=jobs.find(x=>x.id===j.id);if(live&&live.paid===target)setJobPaid(live,prev)});
   }
-  if(act==="open"){draft=clone(j.d);delete draft.reprice;draft.editId=j.id;draft.paid=String(num(j.paid)||"");if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;saveDraft();fillTop();renderParts();recalc();location.hash="calc";toast("انفتح الطلب للتعديل")}
+  if(act==="open"){draft=clone(j.d);delete draft.reprice;delete draft.ledgerStale;draft.editId=j.id;draft.paid=String(num(j.paid)||"");if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;saveDraft();fillTop();renderParts();recalc();location.hash="calc";toast("انفتح الطلب للتعديل")}
   if(act==="wa")openWA(j);
   if(act==="stagewa")openStageWA(j);
   if(act==="img")shareImage(j);
@@ -3693,6 +4028,7 @@ async function deliver(name,type,text){
 $("expJson").onclick=async()=>{
   const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined,ideas:typeof collectIdeasBackup==="function"?collectIdeasBackup():undefined}));
   if(ok){S.lastBackup=Date.now();writeLS(K.set,S);renderLastBk();renderHome();toast("تمام، أخذت نسخة احتياطية ✓")}
+  return ok;
 };
 function renderLastBk(){const lb=num(S.lastBackup);$("lastBk").textContent=lb?`آخر نسخة: ${ymd(new Date(lb))}.`:"ما خذت نسخة للحين."}
 $("expCsv").onclick=()=>{
@@ -3830,8 +4166,12 @@ function commitBackupStorage(storage,entries){
 }
 function persistEntries(entries){
   if(storageBlocked)throw new Error("الحفظ متوقف لحماية البيانات");
-  try{return commitBackupStorage(localStorage,entries)}
+  if(typeof ledgerWriteBlocked==="function"&&ledgerWriteBlocked()){ledgerBlockedNotice();return null}
+  let out;
+  try{out=commitBackupStorage(localStorage,entries)}
   catch(e){if(e.rollbackFailed)blockStorage("تعذر الحفظ واستعادة بعض القيم السابقة. احتفظ بنسخة إنقاذ الآن.");throw e}
+  if(typeof ledgerSoon==="function")ledgerSoon();
+  return out;
 }
 /* END BACKUP SAFETY HELPERS */
 function captureBackupState(){return {S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit}}
@@ -4500,7 +4840,7 @@ function route(){
   if(v==="orders")renderJobs();
   if(v==="stock")renderStock();
   if(v==="home"){renderHome();renderInbox()}
-  if(v==="settings")renderProDevices();
+  if(v==="settings"){renderProDevices();renderLedger()}
   if(v==="ideas"){renderIdeas();if(ideasAllowed())ideasSync().then(r=>{if(r.ok){renderIdeas();if(r.restorable)askIdeasRestore(r.restorable)}}).catch(()=>{})}
   if(!$("sheet").hidden)closeSheet();
   window.scrollTo(0,0);
@@ -4527,6 +4867,7 @@ try{
   if("serviceWorker" in navigator)navigator.serviceWorker.addEventListener("message",e=>{const d=e.data;if(d&&d.type==="open-order"&&typeof d.ref==="string"&&/^[A-Za-z0-9-]{1,64}$/.test(d.ref))location.hash="order/"+d.ref});
   // New website orders arrive by themselves while the app is open (owner, key in memory or remembered).
   setTimeout(()=>autoSyncInbox(false),1500);
+  ledgerStart();
   setInterval(()=>{if(document.visibilityState==="visible")autoSyncInbox(false)},180000);
   clearIconBadge();
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){clearIconBadge();autoSyncInbox(false)}});
