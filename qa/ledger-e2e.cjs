@@ -118,7 +118,7 @@ const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link r
   ok(LS(pc,"p3dcalc_draft_v1").editId==="j1","pc: j1 is open in the calculator");
   const cur=rows().find(r=>r.kind==="job"&&r.id==="j1");
   const paidData={...JSON.parse(cur.data),paid:15};
-  const pr=await (await toWorker(API+"/pro/ledger/push",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+phoneTok},body:JSON.stringify({ops:[{op:"put",kind:"job",id:"j1",baseVersion:cur.version,data:paidData}]})})).json();
+  const pr=await (await toWorker(API+"/pro/ledger/push",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+phoneTok},body:JSON.stringify({ops:[{op:"put",kind:"job",id:"j1",baseVersion:cur.version,opId:"ope2e0000001",data:paidData}]})})).json();
   ok(pr.results[0].status==="ok","phone (direct): payment of 15 recorded on j1");
   pc.document.getElementById("ledgerNow").click();
   ok(await until(()=>LS(pc,"p3dcalc_jobs_v1").find(j=>j.id==="j1").paid===15),"pc: gets the payment");

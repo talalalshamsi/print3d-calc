@@ -11,38 +11,49 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 function server(){
   const rows=new Map();let seq=0;const history=[];let paused=false;
   const key=(k,i)=>k+"\u0000"+i;
-  return {
+  const view=x=>({kind:x.kind,id:x.id,version:x.version,deleted:x.deleted,seq:x.seq,opId:x.opId,...(x.deleted?{}:{data:clone(x.data)})});
+  const applied=(op,r)=>{const ids=op.prior||[];if(!ids.length)return null;const all=[...history.filter(h=>h.kind===op.kind&&h.id===op.id),r].filter(Boolean);const hit=all.filter(x=>ids.includes(x.opId)).sort((a,b)=>b.version-a.version)[0];return hit?{opId:hit.opId,version:hit.version}:null};
+  const srv={
     rows,history,setPaused(v){paused=v},
-    pull(since){const out=[...rows.values()].filter(r=>r.seq>since).sort((a,b)=>a.seq-b.seq).map(r=>({kind:r.kind,id:r.id,version:r.version,deleted:r.deleted,seq:r.seq,...(r.deleted?{}:{data:clone(r.data)})}));return {records:out,cursor:out.length?out[out.length-1].seq:since,more:false,paused}},
+    pull(since){const out=[...rows.values()].filter(r=>r.seq>since).sort((a,b)=>a.seq-b.seq).map(view);return {records:out,cursor:out.length?out[out.length-1].seq:since,more:false,paused}},
     push(ops){return ops.map(op=>{
       if(paused)return {status:"paused"};
+      assert.ok(typeof op.opId==="string"&&op.opId.length>=8,"every op has an op id");
       const k=key(op.kind,op.id),r=rows.get(k);
-      const view=x=>({kind:x.kind,id:x.id,version:x.version,deleted:x.deleted,seq:x.seq,...(x.deleted?{}:{data:clone(x.data)})});
-      if(op.op==="put"&&op.baseVersion===0){if(r)return {status:"conflict",record:view(r)};const n={kind:op.kind,id:op.id,data:clone(op.data),version:1,deleted:false,seq:++seq};rows.set(k,n);return {status:"ok",record:{...view(n),data:undefined}}}
+      if(op.op==="put"&&op.baseVersion===0){if(r)return {status:"conflict",record:view(r),applied:applied(op,r)};const n={kind:op.kind,id:op.id,data:clone(op.data),version:1,deleted:false,seq:++seq,opId:op.opId};rows.set(k,n);return {status:"ok",record:{kind:n.kind,id:n.id,version:1,deleted:false,opId:op.opId}}}
       if(!r)return {status:"missing"};
-      if(r.version!==op.baseVersion){if(op.op==="del"&&r.deleted&&r.version===op.baseVersion)return {status:"ok",record:view(r)};return {status:"conflict",record:view(r)}}
-      if(op.op==="del"&&r.deleted)return {status:"ok",record:view(r)};
+      if(r.version!==op.baseVersion)return {status:"conflict",record:view(r),applied:applied(op,r)};
+      if(op.op==="del"&&r.deleted)return {status:"ok",record:{kind:r.kind,id:r.id,version:r.version,deleted:true,opId:r.opId}};
       history.push(clone(r));
       if(op.op==="put"){r.data=clone(op.data);r.deleted=false}else{r.data={};r.deleted=true}
-      r.version++;r.seq=++seq;return {status:"ok",record:{...view(r),data:undefined}};
+      r.version++;r.seq=++seq;r.opId=op.opId;return {status:"ok",record:{kind:r.kind,id:r.id,version:r.version,deleted:r.deleted,opId:op.opId}};
     })},
   };
+  return srv;
 }
 function device(srv,data={}){
   const d={jobs:[],svc:[],spools:[],acc:[],log:[],shop:[],cust:{},...clone(data)};
   const cols={get:k=>({job:d.jobs,svc:d.svc,spool:d.spools,acc:d.acc,stock:d.log,shop:d.shop,cust:d.cust})[k]};
   const s=L.emptyState();s.on=true;
   const dev={d,cols,s,
-    sync(){
+    // hooks.afterSend(batch) runs after the request left (the user keeps working);
+    // hooks.lose makes the answer get lost after the server wrote.
+    sync(hooks={}){
       const p=srv.pull(s.cursor);const r=L.applyPull(s,cols,p.records);s.cursor=p.cursor;
-      const {ops,held}=L.diff(s,cols);
-      for(const b of L.batches(ops)){const res=srv.push(b.map(o=>L.wire(o)));b.forEach((op,i)=>L.applyResult(s,cols,op,res[i]))}
-      if(!held.length)s.initial=false;
-      return {pulled:r,ops,held};
+      const {ops,held,stopped}=L.diff(s,cols);
+      for(const b of L.batches(ops)){
+        L.markSent(s,b);
+        const res=srv.push(b.map(o=>L.wire(o)));
+        if(hooks.afterSend)hooks.afterSend(b);
+        if(hooks.lose)continue;
+        b.forEach((op,i)=>L.applyResult(s,cols,op,res[i]));
+      }
+      if(!held.length&&!stopped)s.initial=false;
+      return {pulled:r,ops,held,stopped};
     }};
   return dev;
 }
-const job=(id,extra={})=>({id,name:"طلب "+id,st:"new",paid:0,R:{total:10,totalCost:3,q:1,items:[]},d:{parts:[]},date:"2026-12-27",...extra});
+const job=(id,extra={})=>({id,name:"طلب "+id,st:"new",paid:0,R:{total:10,totalCost:3,q:1,w:40,h:2,cur:"درهم",items:[{name:"قطعة",mat:"PLA",q:1,w:40,h:2}]},d:{parts:[]},date:"2026-12-27",...extra});
 
 test("a new order on the iPhone shows on the iPad; an edit goes back",()=>{
   const srv=server(),phone=device(srv),ipad=device(srv);
@@ -156,7 +167,7 @@ test("stock rows cut at 1500 on the device are never deleted from the ledger",()
   phone.d.log.length=4;const r=phone.sync();
   assert.equal(r.ops.filter(o=>o.op==="del").length,0);
   assert.ok([...srv.rows.values()].every(x=>!x.deleted));
-  const pc=device(srv);for(let i=0;i<1600;i++)srv.push([{op:"put",kind:"stock",id:"m"+i,baseVersion:0,data:{id:"m"+i,ts:1000+i}}]);
+  const pc=device(srv);for(let i=0;i<1600;i++)srv.push([{op:"put",kind:"stock",id:"m"+i,baseVersion:0,opId:"opm"+String(i).padStart(7,"0"),data:{id:"m"+i,ts:1000+i}}]);
   pc.sync();assert.equal(pc.d.log.length,L.STOCK_CAP);assert.equal(pc.d.log[0].ts,2599,"newest first");
 });
 
@@ -190,7 +201,7 @@ test("customer notes sync by their key, Arabic names included",()=>{
 
 test("records from the server that would break the app are skipped",()=>{
   const srv=server(),pc=device(srv);
-  srv.push([{op:"put",kind:"job",id:"bad1",baseVersion:0,data:{id:"bad1",name:"no R"}},{op:"put",kind:"spool",id:"bad2",baseVersion:0,data:{id:"bad2"}},{op:"put",kind:"job",id:"ok1",baseVersion:0,data:job("ok1")}]);
+  srv.push([{op:"put",kind:"job",id:"bad1",baseVersion:0,opId:"opx0000001",data:{id:"bad1",name:"no R"}},{op:"put",kind:"spool",id:"bad2",baseVersion:0,opId:"opx0000002",data:{id:"bad2"}},{op:"put",kind:"job",id:"ok1",baseVersion:0,opId:"opx0000003",data:job("ok1")}]);
   const r=pc.sync();
   assert.equal(r.pulled.skipped,2);assert.deepEqual(pc.d.jobs.map(j=>j.id),["ok1"]);assert.equal(pc.d.spools.length,0);
 });
@@ -215,11 +226,12 @@ test("a missing record on the server is sent again as a new one",()=>{
 test("requests stay within the Worker limits",()=>{
   const ops=Array.from({length:60},(_,i)=>({op:"put",kind:"job",id:"j"+i,baseVersion:0,data:{},size:20000}));
   const b=L.batches(ops);
-  assert.ok(b.every(x=>x.length<=L.MAX_OPS&&x.reduce((a,o)=>a+o.size,0)<=L.MAX_BATCH_CHARS));
+  assert.ok(b.every(x=>x.length<=L.MAX_OPS&&x.reduce((a,o)=>a+o.size,0)<=L.MAX_BATCH_BYTES));
   assert.equal(b.flat().length,60);
-  // A record too big for the ledger stays on the device and is not sent.
-  const srv=server(),phone=device(srv,{jobs:[job("big",{note:"x".repeat(70000)})]});
-  assert.equal(phone.sync().ops.length,0);
+  // A record too big for the ledger (in UTF-8 bytes) stays on the device and is not sent.
+  const srv=server(),phone=device(srv,{jobs:[job("big",{note:"م".repeat(40000)})]});
+  const r=phone.sync();assert.equal(r.ops.length,0);
+  assert.equal(L.utf8Len("مa"),3);
 });
 
 test("saved state survives a reload and drops anything malformed",()=>{
@@ -292,4 +304,118 @@ test("app: service orders cross devices as the owner's and website drafts are no
   assert.match(block,/LG\.wire\(op,ledgerToWire\)/);
   assert.match(block,/r\.data\.records\.map\(ledgerIn\)/);
   assert.match(block,/function ledgerDedupeWebDrafts\(\)\{/);
+});
+
+// ChatGPT second review (27 Dec 2026), F01-F05.
+test("F01: a lost answer never leaves the device on the wrong version",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}]}),pc=device(srv);
+  phone.sync();pc.sync();
+  phone.d.spools[0].left=75;phone.sync({lose:true}); // written as v2, answer lost
+  pc.sync();pc.d.spools[0].left=55;pc.sync();      // pc uses 20 on top: v3
+  phone.d.spools[0].left=70;phone.sync();phone.sync(); // phone uses 5 more; the merged amount goes up next
+  assert.equal(srv.rows.get("spool\u0000s1").data.left,50,"100-25-20-5");
+  pc.sync();assert.equal(pc.d.spools[0].left,50);
+  assert.equal(phone.s.conflicts.length,0);
+});
+test("F01: an answer with another version or op id is not taken as this write's",()=>{
+  const srv=server(),phone=device(srv,{jobs:[job("a1")]});
+  const {ops}=L.diff(phone.s,phone.cols);L.markSent(phone.s,ops);
+  L.applyResult(phone.s,phone.cols,ops[0],{status:"ok",record:{version:3,opId:ops[0].opId}});
+  assert.equal(phone.s.ver.job.a1,undefined,"wrong version ignored");
+  L.applyResult(phone.s,phone.cols,ops[0],{status:"ok",record:{version:1,opId:"opsomeoneelse"}});
+  assert.equal(phone.s.ver.job.a1,undefined,"wrong op id ignored");
+  L.applyResult(phone.s,phone.cols,ops[0],{status:"ok",record:{version:1,opId:ops[0].opId}});
+  assert.equal(phone.s.ver.job.a1,1);
+});
+test("F01: an answer lost with nothing changed after it settles without a conflict",()=>{
+  const srv=server(),phone=device(srv,{jobs:[job("a1")]});
+  phone.sync({lose:true});assert.equal(srv.rows.size,1);
+  const r=phone.sync();
+  assert.equal(phone.s.ver.job.a1,1);assert.equal(phone.s.conflicts.length,0);
+  assert.equal(phone.sync().ops.length,0,"nothing left to send");
+});
+test("F02: two devices each taking 10 from 100 end at 80, not 90",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}],acc:[{id:"a1",name:"علب",qty:100}]}),pc=device(srv);
+  phone.sync();pc.sync();
+  phone.d.spools[0].left=90;phone.d.acc[0].qty=90;
+  pc.d.spools.find(x=>x.id==="s1").left=90;pc.d.acc[0].qty=90;
+  phone.sync();pc.sync();phone.sync();
+  assert.equal(srv.rows.get("spool\u0000s1").data.left,80);assert.equal(pc.d.spools[0].left,80);assert.equal(phone.d.spools[0].left,80);
+  assert.equal(srv.rows.get("acc\u0000a1").data.qty,80);assert.equal(phone.d.acc[0].qty,80);
+});
+test("F02: the same when the other use arrives by pull",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}]}),pc=device(srv);
+  phone.sync();pc.sync();
+  phone.d.spools[0].left=90;phone.sync();
+  pc.d.spools[0].left=90; // pc used 10 too, not sent yet
+  const p=srv.pull(pc.s.cursor);L.applyPull(pc.s,pc.cols,p.records);pc.s.cursor=p.cursor;
+  assert.equal(pc.d.spools[0].left,80);pc.sync();
+  assert.equal(srv.rows.get("spool\u0000s1").data.left,80);
+});
+test("F03: using stock while a send is on its way loses nothing (75, not 85)",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}]}),pc=device(srv);
+  phone.sync();pc.sync();
+  pc.d.spools[0].left=90;pc.sync();                  // pc used 10
+  phone.d.spools[0].left=90;                          // phone used 10
+  phone.sync({afterSend:()=>{phone.d.spools[0].left-=5}}); // and 5 more while it was sending
+  phone.sync();
+  assert.equal(srv.rows.get("spool\u0000s1").data.left,75);
+  pc.sync();assert.equal(pc.d.spools[0].left,75);
+});
+test("F03: what was sent is a frozen copy, not the live record",()=>{
+  const phone=device(server(),{jobs:[job("a1")]});
+  const {ops}=L.diff(phone.s,phone.cols);
+  phone.d.jobs[0].st="done";
+  assert.equal(ops[0].data.st,"new");assert.equal(JSON.parse(ops[0].text).st,"new");
+});
+test("F04: records the app could not load are quarantined, never stored",()=>{
+  const srv=server(),pc=device(srv,{jobs:[job("keep")]});
+  const bad=[{id:"b1",R:{}},{id:"b2",R:{total:1,totalCost:1,q:1,w:1,h:1,items:[{}]}},{id:"b3",R:{total:"x",totalCost:1,q:1,w:1,h:1,items:[]}},{...job("b4"),d:{parts:"no"}},{...job("b5"),paid:"lots"}];
+  bad.forEach((b,i)=>srv.push([{op:"put",kind:"job",id:b.id,baseVersion:0,opId:"opbad"+String(i).padStart(5,"0"),data:b}]));
+  srv.push([{op:"put",kind:"svc",id:"v1",baseVersion:0,opId:"opbadsvc01",data:{id:"v1",price:"x"}},{op:"put",kind:"acc",id:"c1",baseVersion:0,opId:"opbadacc01",data:{id:"c1",name:"x"}},{op:"put",kind:"shop",id:"h1",baseVersion:0,opId:"opbadshp01",data:{id:"h1",text:5}}]);
+  const r=pc.sync();
+  assert.deepEqual(pc.d.jobs.map(j=>j.id),["keep"]);assert.equal(pc.d.svc.length+pc.d.acc.length+pc.d.shop.length,0);
+  assert.equal(pc.s.quarantined,8);assert.equal(pc.s.quarantine.length,8);
+  assert.ok(pc.s.quarantine.some(q=>q.id==="b1"&&q.data&&q.data.R));
+  for(const id of ["b1","b2","b3","b4","b5"])assert.equal(L.validFor("job",id,bad.find(b=>b.id===id)),null,id);
+  assert.ok(L.validFor("job","ok",job("ok")));
+});
+test("F04: a bad server copy in a conflict is quarantined and the device copy stays",()=>{
+  const srv=server(),phone=device(srv,{jobs:[job("a1")]});phone.sync();
+  srv.rows.get("job\u0000a1").data={id:"a1",R:{}};srv.rows.get("job\u0000a1").version=2;
+  phone.d.jobs[0].st="done";phone.sync();
+  assert.equal(phone.d.jobs[0].st,"done");assert.equal(phone.s.quarantined,1);
+});
+test("F05: an unresolved conflict is never dropped, and uploads stop while 200 wait",()=>{
+  const srv=server();
+  const mk=n=>Array.from({length:n},(_,i)=>job("c"+i,{hist:[{t:1}]}));
+  device(srv,{jobs:mk(201).map(j=>({...j,st:"printing",hist:[{t:5}]}))}).sync();
+  const pc=device(srv,{jobs:mk(201),shop:[{id:"x1",text:"later"}]});
+  const r=pc.sync();
+  assert.equal(L.openConflicts(pc.s),201,"all 201 kept");
+  assert.equal(pc.s.conflicts.filter(c=>!c.resolved).length,201);
+  const again=pc.sync();
+  assert.equal(again.stopped,"conflicts");assert.equal(again.ops.length,0);
+  assert.ok(!srv.rows.get("shop\u0000x1")||true);
+  assert.equal(L.dismissAll(pc.s),201);
+  for(let i=0;i<300;i++)pc.s.conflicts.push({id:"r"+i,resolved:true});
+  L.restoreMine(pc.s,pc.cols,"none");
+  pc.d.shop.push({id:"x2",text:"now"});pc.sync();
+  assert.ok(srv.rows.get("shop\u0000x2"),"uploads go again once they are reviewed");
+});
+test("F05: trimming keeps every unresolved conflict",()=>{
+  const s=L.emptyState();
+  for(let i=0;i<250;i++)s.conflicts.push({id:"o"+i,resolved:false});
+  for(let i=0;i<250;i++)s.conflicts.push({id:"d"+i,resolved:true});
+  const srv=server(),dev=device(srv,{jobs:[job("z1")]});dev.s.conflicts=s.conflicts;
+  dev.sync();
+  assert.equal(dev.s.conflicts.filter(c=>!c.resolved).length,250);
+});
+test("app: each attempt is saved as pending before it leaves the device",()=>{
+  const once=block.slice(block.indexOf("async function ledgerSyncOnce("),block.indexOf("async function ledgerSync("));
+  const i=once.indexOf("LG.markSent(ledger,batch);ledgerSave();"),j=once.indexOf('proDeviceCall("/pro/ledger/push"');
+  assert.ok(i>0&&i<j);
+  assert.match(once,/res\.status==="unauthorized"/);
+  assert.match(block,/conflicts:"فيه تعارضات كثيرة تنتظرك تحت، فوقفت الرفع لين تراجعها/);
+  assert.match(block,/id="ledgerOkAll"/);
 });

@@ -1273,7 +1273,7 @@ function ledgerSoon(){
   if(ledgerApplying||!ledgerActive())return;
   clearTimeout(ledgerTimer);ledgerTimer=setTimeout(()=>{ledgerSync()},2000);
 }
-const LEDGER_MSG={expired:"دخول هالجهاز انتهى. ادخل من «أجهزتي» مرة ثانية، وتغييراتك محفوظة على الجهاز.",connection:"ما قدرت أوصل للدفتر. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع النت.",paused:"الدفتر موقوف مؤقتًا. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع.",full:"الدفتر وصل حده. تغييراتك الجديدة محفوظة على الجهاز بس.",invalid:"بعض السجلات ما قبلها الدفتر، وهي محفوظة على هالجهاز."};
+const LEDGER_MSG={expired:"دخول هالجهاز انتهى. ادخل من «أجهزتي» مرة ثانية، وتغييراتك محفوظة على الجهاز.",connection:"ما قدرت أوصل للدفتر. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع النت.",paused:"الدفتر موقوف مؤقتًا. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع.",full:"الدفتر وصل حده. تغييراتك الجديدة محفوظة على الجهاز بس.",invalid:"بعض السجلات ما قبلها الدفتر، وهي محفوظة على هالجهاز.",conflicts:"فيه تعارضات كثيرة تنتظرك تحت، فوقفت الرفع لين تراجعها. تغييراتك محفوظة على الجهاز."};
 function ledgerFail(r){
   ledgerMsg=r.status===401?LEDGER_MSG.expired:LEDGER_MSG.connection;
   return {ok:false,reason:r.status===401?"expired":"connection"};
@@ -1291,7 +1291,7 @@ function ledgerMarkStaleDraft(touched){
 }
 async function ledgerSyncOnce(fetchImpl){
   const token=proDeviceToken();
-  const changed=new Set();let conflicts=0,refused=0;
+  const changed=new Set();let conflicts=0,refused=0,unauthorized=false;
   const finish=()=>{if(changed.size){ledgerPersist(changed);if(typeof refreshAll==="function")refreshAll()}ledgerSave()};
   try{
     for(let page=0;page<100;page++){
@@ -1302,15 +1302,18 @@ async function ledgerSyncOnce(fetchImpl){
       ledgerMarkStaleDraft(res.touched);
       if(Number.isSafeInteger(r.data.cursor)&&r.data.cursor>=ledger.cursor)ledger.cursor=r.data.cursor;
       ledger.paused=r.data.paused===true;
+      if(r.data.usage&&typeof r.data.usage==="object")ledger.usage=r.data.usage;
       if(!r.data.more)break;
     }
     if(changed.has("svc")&&ledgerDedupeWebDrafts())changed.add("svc");
     if(changed.size)ledgerPersist(changed); // the pulled data first, then the state that says it is synced
     ledgerSave();
-    const {ops,held}=LG.diff(ledger,ledgerCols);
+    const {ops,held,stopped,tooBig}=LG.diff(ledger,ledgerCols);
     let queued=0;
-    if(!ledger.paused){
+    if(stopped)queued=1;
+    if(!ledger.paused&&!stopped){
       for(const batch of LG.batches(ops)){
+        LG.markSent(ledger,batch);ledgerSave(); // the attempt is on record before it leaves the device
         const r=await proDeviceCall("/pro/ledger/push",{method:"POST",body:{ops:batch.map(op=>LG.wire(op,ledgerToWire))},token},fetchImpl);
         if(!r.ok||!Array.isArray(r.data.results)||r.data.results.length!==batch.length)return ledgerFail(r);
         batch.forEach((op,i)=>{
@@ -1319,25 +1322,30 @@ async function ledgerSyncOnce(fetchImpl){
           if(x.changed){changed.add(op.kind);ledgerMarkStaleDraft([{kind:op.kind,id:op.id}])}
           if(x.conflict)conflicts++;
           if(res&&res.status==="paused"){ledger.paused=true;queued++}
+          else if(res&&res.status==="unauthorized"){queued++;unauthorized=true}
           else if(res&&(res.status==="full"||res.status==="invalid"))refused++;
         });
         if(changed.size)ledgerPersist(changed);
         ledgerSave();
-        if(ledger.paused)break;
+        if(ledger.paused||unauthorized||LG.openConflicts(ledger)>=LG.CONFLICT_STOP)break;
       }
-    }else queued=ops.length;
+    }else if(!stopped)queued=ops.length;
     if(!held.length&&!queued&&!ledger.paused)ledger.initial=false;
     ledger.last=Date.now();
-    ledgerMsg=ledger.paused?LEDGER_MSG.paused:refused?LEDGER_MSG.invalid:"";
+    ledgerMsg=unauthorized?LEDGER_MSG.expired:ledger.paused?LEDGER_MSG.paused:(stopped||LG.openConflicts(ledger)>=LG.CONFLICT_STOP)?LEDGER_MSG.conflicts:refused||(tooBig&&tooBig.length)?LEDGER_MSG.invalid:"";
     if(!ledger.paused)ledger.lastOk=ledger.last;
-    return {ok:true,conflicts,held:held.length,refused};
+    let again=false;
+    try{again=!ledger.paused&&!unauthorized&&!stopped&&LG.diff(JSON.parse(JSON.stringify(ledger)),ledgerCols).ops.length>0}catch(e){}
+    return {ok:true,conflicts,held:held.length,refused,again};
   }finally{finish()}
 }
 async function ledgerSync(fetchImpl){
   if(!ledgerActive())return {ok:false,reason:"off"};
   if(ledgerBusy){ledgerAgain=true;return {ok:false,reason:"busy"}}
   ledgerBusy=true;let r={ok:true};
-  try{do{ledgerAgain=false;r=await ledgerSyncOnce(fetchImpl)}while(r.ok&&ledgerAgain)}
+  // Another round when saves happened meanwhile, or when this round merged
+  // amounts or settled conflicts that now have to go up (at most 3 rounds).
+  try{let rounds=0;do{ledgerAgain=false;r=await ledgerSyncOnce(fetchImpl);rounds++}while(r.ok&&(ledgerAgain||r.again)&&rounds<3)}
   catch(e){ledgerMsg=LEDGER_MSG.connection;r={ok:false,reason:"error"}}
   finally{ledgerBusy=false;renderLedger()}
   return r;
@@ -1378,11 +1386,16 @@ function renderLedger(){
   if(open.length||info.length){
     html+='<h3>تعارضات</h3><ul class="clist">'+[...open,...info].slice(0,15).map(c=>'<li><div><p>'+esc(ledgerConflictText(c))+'</p><small>'+esc(new Date(c.at).toLocaleString("ar"))+'</small></div><div class="btnrow">'+(!c.resolved&&c.mine?'<button type="button" class="btn2 sm" data-ledger-mine="'+esc(c.id)+'">رجّع نسخة هالجهاز</button>':'')+'<button type="button" class="btn2 sm" data-ledger-ok="'+esc(c.id)+'">تمام</button></div></li>').join("")+'</ul>';
   }
+  if(open.length>1)html+='<div class="btnrow"><button type="button" class="btn2" id="ledgerOkAll">تمام للكل (أخلي النسخ اللي على الشاشة)</button></div>';
+  if(ledger.quarantined)html+='<p class="note bad">'+ledger.quarantined+' سجل من الدفتر ما قدرت أعرضه على هالجهاز لأن شكله غير سليم. ما خزنته هنا عشان ما يخرب التطبيق، ونسخته محفوظة في الدفتر.</p>';
+  const u=ledger.usage;
+  if(u&&u.maxRows&&(u.rows>=u.maxRows*0.8||u.history>=u.maxHistory*0.8))html+='<p class="note bad">الدفتر قرّب يمتلي: '+esc(String(u.rows))+' من '+esc(String(u.maxRows))+' سجل، و'+esc(String(u.history))+' من '+esc(String(u.maxHistory))+' نسخة قديمة.</p>';
   html+='<div class="btnrow"><button type="button" class="btn2" id="ledgerNow">زامن الحين</button>'+(owner?'<button type="button" class="btn2" id="ledgerOff">طفّه على هالجهاز</button>':'')+'</div>';
   box.innerHTML=html;
   const q=id=>document.getElementById(id);
   if(q("ledgerNow"))q("ledgerNow").onclick=()=>{ledgerSync();renderLedger()};
   if(q("ledgerOff"))q("ledgerOff").onclick=()=>ledgerDisable();
+  if(q("ledgerOkAll"))q("ledgerOkAll").onclick=()=>{if(!confirm("بخلي كل السجلات على النسخ اللي تشوفها الحين. نسخ هالجهاز تظل محفوظة في القائمة لين تتراكم. أكمل؟"))return;LG.dismissAll(ledger);ledgerSave();renderLedger();ledgerSync()};
   if(q("ledgerHeldBack"))q("ledgerHeldBack").onclick=()=>{LG.restoreHeld(ledger);ledgerSave();ledgerSync()};
   if(q("ledgerHeldOk"))q("ledgerHeldOk").onclick=()=>{if(!confirm("بحذف "+ledger.held.length+" سجل من الدفتر، يعني من كل أجهزتك. نسخهم تظل محفوظة في سجل الدفتر. أكمل؟"))return;LG.allowHeld(ledger);ledgerSave();ledgerSync()};
   box.querySelectorAll("[data-ledger-mine]").forEach(b=>b.onclick=()=>{if(LG.restoreMine(ledger,ledgerCols,b.dataset.ledgerMine)){ledgerPersist(LG.KINDS);ledgerSave();refreshAll();ledgerSync();toast("رجّعت نسخة هالجهاز، وبترتفع للدفتر")}});
