@@ -146,7 +146,7 @@ test('the card is owner-only, clears the password field, and calls only the pinn
   assert.ok(!/addAudit|audit\(/.test(block),'no key in the audit log');
   assert.match(html,/id="devicesCard"[\s\S]*id="devBox"/);
   assert.ok(html.indexOf('id="devicesCard"')<html.indexOf('id="usersCard"'));
-  assert.match(app,/if\(v==="settings"\)renderProDevices\(\);/);
+  assert.match(app,/if\(v==="settings"\)\{?renderProDevices\(\);/);
 });
 
 test('version 8.8.0 or later with service worker cache v55 or later',()=>{
