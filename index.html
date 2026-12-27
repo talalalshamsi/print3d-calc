@@ -35,7 +35,7 @@
     <div class="bar-t"><b id="viewTitle">الرئيسية</b><small id="shopSub">طباعة ثلاثية الأبعاد</small></div>
     <button type="button" class="userpill" id="userPill" hidden></button>
     <nav class="toptabs" aria-label="الأقسام">
-      <a href="#home" data-v="home">الرئيسية</a><a href="#orders" data-v="orders">الطلبات</a><a href="#calc" data-v="calc">الحاسبة</a><a href="#stock" data-v="stock">المخزون</a><a href="#settings" data-v="settings">الإعدادات</a>
+      <a href="#home" data-v="home">الرئيسية</a><a href="#orders" data-v="orders">الطلبات</a><a href="#calc" data-v="calc">الحاسبة</a><a href="#ideas" data-v="ideas">أفكار الطباعة</a><a href="#stock" data-v="stock">المخزون</a><a href="#settings" data-v="settings">الإعدادات</a>
     </nav>
   </div>
 </header>
@@ -169,6 +169,7 @@
         <div class="addrow">
           <button type="button" class="add" id="addPart">+ قطعة جديدة</button>
           <button type="button" class="add alt" id="fromProd">+ من منتجاتي</button>
+          <button type="button" class="add alt" id="fromIdea">+ من أفكاري</button>
         </div>
         <div class="need" id="need" aria-live="polite"></div>
       </section>
@@ -197,6 +198,14 @@
         <div class="chips" id="payChips"><button type="button" data-p="0">ما دفع</button><button type="button" data-p="50">عربون 50%</button><button type="button" data-p="100">دفع كامل</button></div>
       </section>
     </div>
+  </div>
+</main>
+
+<!-- ======================= IDEAS ======================= -->
+<main class="view" id="v-ideas" hidden>
+  <div class="wrap">
+    <input type="file" id="ideaFile" hidden accept=".stl,.3mf" aria-label="ملف طباعة">
+    <div id="ideasBox"></div>
   </div>
 </main>
 
