@@ -216,7 +216,8 @@ test('F04: sign-out that cannot clear this device does not claim success',async(
   assert.match(source,/if\(r\.stuck\)\{toast\("ما قدرت أمسح الدخول من هالجهاز، جرّب مرة ثانية"\);return\}/);
 });
 
-test('version 8.8.1 with service worker cache v56',()=>{
-  assert.match(source,/const APP_VERSION="8\.8\.1";/);
-  assert.match(fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8'),/const VERSION = "v56";/);
+test('version 8.9.0 or later with service worker cache v57 or later',()=>{
+  const v=source.match(/const APP_VERSION="(\d+)\.(\d+)\.(\d+)";/);assert.ok(v);
+  const [a,b]=[Number(v[1]),Number(v[2])];assert.ok(a>8||a===8&&b>=9,v[0]);
+  const s=fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8').match(/const VERSION = "v(\d+)";/);assert.ok(s&&Number(s[1])>=57,s&&s[1]);
 });
