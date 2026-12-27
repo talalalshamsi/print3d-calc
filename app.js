@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.9.0";
+const APP_VERSION="8.10.0";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -1037,8 +1037,10 @@ function openWebRequestImport(){
      Worker's updated_at window plus the high-water mark make a re-run
      land exactly the missing orders.
    - Landing rule (owner-approved): a digital order paid in full lands
-     CONFIRMED (price = Shopify total, paid = total, deposit gate met by
-     the actual payment). Everything else — partial/manual deposit,
+     CONFIRMED (price = Shopify total, paid = the money actually received
+     after refunds, deposit gate met by that payment). "Paid in full" needs
+     every amount known, no review reason from the Worker, all items read
+     and nothing refunded (shopifyCanConfirm). Everything else — partial/manual deposit,
      coordination, 3D, unpaid — lands as a web-pending draft for the
      owner's review; the mandatory gates are never bypassed and no
      inventory or cost moves here. Shopify test orders always land as
@@ -1100,12 +1102,25 @@ function mergeShopifySyncBackup(section){
 function parseShopifyOrder(row){
   if(!row||typeof row!=="object"||Array.isArray(row))throw Error("بيانات طلب غير صالحة");
   const str=(v,n)=>typeof v==="string"&&v.length<=n?v:"";
-  const money=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=1000000?v:-1;
+  // null = the Worker could not read that amount (missing, malformed, not
+  // AED). It is kept as unknown, never turned into a real zero. Any other
+  // non-number makes the row invalid.
+  const money=v=>v===null?null:typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=1000000?v:-1;
   if(typeof row.shopifyId!=="string"||!/^\d{1,24}$/.test(row.shopifyId))throw Error("بيانات طلب غير صالحة");
   if(typeof row.ref!=="string"||!/^SHOP-\d{1,12}$/.test(row.ref))throw Error("بيانات طلب غير صالحة");
   if(!Object.hasOwn(SHOPIFY_SERVICE_TYPE,row.serviceType))throw Error("بيانات طلب غير صالحة");
   const total=money(row.total),received=money(row.totalReceived);
-  if(total<0||received<0)throw Error("بيانات طلب غير صالحة");
+  const refunded=Object.hasOwn(row,"totalRefunded")?money(row.totalRefunded):null;
+  const net=Object.hasOwn(row,"netReceived")?money(row.netReceived):null;
+  if(total===-1||received===-1||refunded===-1||net===-1)throw Error("بيانات طلب غير صالحة");
+  // Why the Worker says this order needs the owner's review. A missing list
+  // (an older Worker) or missing item completeness counts as a reason too.
+  const reviewReasons=[];
+  if(Array.isArray(row.reviewReasons)){
+    for(const r of row.reviewReasons.slice(0,20))reviewReasons.push(typeof r==="string"&&/^[a-z-]{1,40}$/.test(r)?r:"unknown");
+  }else reviewReasons.push("review-missing");
+  const itemsComplete=row.itemsComplete===true;
+  if(!itemsComplete&&!reviewReasons.includes("items-incomplete"))reviewReasons.push("items-incomplete");
   if(typeof row.updatedAt!=="string"||!Number.isFinite(Date.parse(row.updatedAt)))throw Error("بيانات طلب غير صالحة");
   if(!Array.isArray(row.items)||row.items.length>50)throw Error("بيانات طلب غير صالحة");
   const items=row.items.map(li=>{
@@ -1113,17 +1128,27 @@ function parseShopifyOrder(row){
     if(!Number.isInteger(li.quantity)||li.quantity<1||li.quantity>100000)throw Error("بيانات طلب غير صالحة");
     return {title:li.title,quantity:li.quantity,requiresShipping:li.requiresShipping===true,serviceType:li.serviceType};
   });
-  let deliveryFee=money(row.deliveryFee);if(deliveryFee<0)deliveryFee=0;
+  let deliveryFee=money(row.deliveryFee);if(deliveryFee===null||deliveryFee<0)deliveryFee=0;
   // Defence in depth: a digital-only order never carries a delivery fee.
   if(row.serviceType==="digital")deliveryFee=0;
   return {
     shopifyId:row.shopifyId,ref:row.ref,
     name:str(row.name,300),phone:str(row.phone,60),email:str(row.email,200),
-    serviceType:row.serviceType,items,total,totalReceived:received,deliveryFee,
+    serviceType:row.serviceType,items,itemsComplete,total,totalReceived:received,totalRefunded:refunded,netReceived:net,reviewReasons,deliveryFee,
     financialStatus:str(row.financialStatus,40),gateway:str(row.gateway,200),
     test:row.test===true,cancelled:row.cancelled===true,
     createdAt:str(row.createdAt,40),updatedAt:row.updatedAt
   };
+}
+const SHOPIFY_REVIEW_LABEL={currency:"عملة غير الدرهم","amount-unknown":"مبلغ غير معروف","paid-mismatch":"Shopify يقول مدفوع والمستلم أقل من السعر","refund-unknown":"المسترد غير معروف","refund-exceeds-received":"المسترد أكثر من المستلم","items-incomplete":"بنود الطلب ما وصلت كاملة","review-missing":"الخادم ما أرسل أسباب المراجعة",unknown:"سبب غير معروف"};
+/* Confirmed only when every money fact is known and agrees: digital, PAID,
+   no review reason, all items read, nothing refunded, and the money actually
+   received (after refunds) covers the price. paid is always the money
+   actually received, never the price. Anything else is a draft for review. */
+function shopifyCanConfirm(o){
+  return o.serviceType==="digital"&&o.financialStatus==="PAID"&&!o.cancelled&&!o.test&&o.itemsComplete===true&&
+    o.reviewReasons.length===0&&o.total!==null&&o.total>0&&o.totalReceived!==null&&o.totalRefunded===0&&
+    o.netReceived!==null&&o.netReceived+0.005>=o.total;
 }
 function shopifyOrderDraft(o,owner){
   const fields=[{label:"المصدر",value:"متجر Shopify · "+o.ref},{label:"الخدمة المطلوبة",value:SHOPIFY_SERVICE_LABEL[o.serviceType]||"طلب آخر"}];
@@ -1132,11 +1157,17 @@ function shopifyOrderDraft(o,owner){
   if(o.gateway)fields.push({label:"بوابة الدفع",value:o.gateway});
   if(o.deliveryFee>0)fields.push({label:"التوصيل",value:String(o.deliveryFee)});
   if(o.test)fields.push({label:"نوع الطلب",value:"طلب تجربة — لا يدخل المبيعات"});
-  const base={id:uid(),shopifyId:o.shopifyId,shopifyRef:o.ref,source:"shopify",type:SHOPIFY_SERVICE_TYPE[o.serviceType]||"other",name:o.name||"عميل Shopify",phone:o.phone||"",due:"",price:o.total,paid:o.totalReceived,deliveryFee:o.deliveryFee,fields,created:Date.now(),user:owner};
+  if(o.total===null)fields.push({label:"السعر",value:"غير معروف — راجعه في Shopify"});
+  if(o.netReceived===null)fields.push({label:"المستلم",value:"غير معروف — راجعه في Shopify"});
+  else if(o.totalRefunded)fields.push({label:"المسترد في Shopify",value:String(o.totalRefunded)});
+  if(o.reviewReasons.length)fields.push({label:"يحتاج مراجعة",value:o.reviewReasons.map(r=>SHOPIFY_REVIEW_LABEL[r]||SHOPIFY_REVIEW_LABEL.unknown).join("، ")});
+  // An unknown amount is stored as 0 with the note above, never guessed.
+  const base={id:uid(),shopifyId:o.shopifyId,shopifyRef:o.ref,source:"shopify",type:SHOPIFY_SERVICE_TYPE[o.serviceType]||"other",name:o.name||"عميل Shopify",phone:o.phone||"",due:"",price:o.total===null?0:o.total,paid:o.netReceived===null?0:o.netReceived,deliveryFee:o.deliveryFee,fields,created:Date.now(),user:owner};
+  if(o.reviewReasons.length)base.shopifyReview=o.reviewReasons.slice();
   if(o.test){base.status="web-pending";base.isTest=true;return base}
-  if(o.serviceType==="digital"&&o.financialStatus==="PAID"&&!o.cancelled){
+  if(shopifyCanConfirm(o)){
     const now=Date.now();
-    return {...base,status:"confirmed",paid:o.total,confirmedAt:now,clientApprovedAt:now,workflowStage:"confirmed",workflowHistory:[{from:"new",to:"confirmed",at:now,reason:"طلب Shopify رقمي مدفوع كاملًا"}]};
+    return {...base,status:"confirmed",paid:o.netReceived,confirmedAt:now,clientApprovedAt:now,workflowStage:"confirmed",workflowHistory:[{from:"new",to:"confirmed",at:now,reason:"طلب Shopify رقمي مدفوع كاملًا"}]};
   }
   base.status="web-pending";
   return base;
