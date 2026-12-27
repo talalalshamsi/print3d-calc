@@ -613,3 +613,26 @@ test("app: records and the state are saved together, with a journal (F14)",()=>{
   const once=block.slice(block.indexOf("async function ledgerSyncOnce("),block.indexOf("async function ledgerSync("));
   assert.doesNotMatch(once,/ledgerPersist\(/,"no separate save of records then state in the sync");
 });
+test("F14: a half save that lands the order but not the spool keeps the paid-25 conflict",()=>{
+  const srv=server(),phone=device(srv,{jobs:[job("a1",{paid:0})],spools:[{id:"s1",mat:"PLA",left:100}]}),pc=device(srv);
+  phone.sync();pc.sync();
+  phone.d.jobs[0].paid=25;                                  // not sent yet
+  pc.d.jobs[0].st="printing";pc.d.spools[0].left=90;pc.sync();
+  const durable=clone(phone.s),before=clone(phone.d);
+  const p=srv.pull(phone.s.cursor);L.applyPull(phone.s,phone.cols,p.records);phone.s.cursor=p.cursor; // pull both
+  const mine=phone.s.conflicts.find(c=>c.kind==="job"&&c.rid==="a1");
+  assert.ok(mine&&mine.mine.paid===25&&!mine.resolved,"the local 25 is in the conflict list");
+  const j=L.journal(durable,phone.s,phone.cols);
+  // Stopped after the orders were saved, before the spools and the state.
+  phone.d.spools.splice(0,phone.d.spools.length,...clone(before.spools));
+  phone.s=L.recover(durable,j,phone.cols);
+  const kept=phone.s.conflicts.filter(c=>c.kind==="job"&&c.rid==="a1"&&!c.resolved);
+  assert.equal(kept.length,1,"the conflict with 25 is kept, once");
+  assert.equal(kept[0].mine.paid,25);
+  assert.equal(phone.s.cursor,durable.cursor,"the older cursor stays for the spool");
+  phone.sync();phone.sync();
+  assert.equal(phone.d.spools[0].left,90,"the spool comes again and lands");
+  assert.equal(phone.s.conflicts.filter(c=>c.kind==="job"&&c.rid==="a1"&&!c.resolved).length,1,"still one conflict after the next pull");
+  assert.equal(phone.s.conflicts.filter(c=>c.kind==="spool").length,0);
+  assert.equal(srv.rows.get("spool\u0000s1").data.left,90);
+});

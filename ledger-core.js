@@ -430,15 +430,26 @@ function recover(durableRaw,j,cols){
   const d=loadState(durableRaw);
   if(!isRec(j)||!isRec(j.state)||!isRec(j.saved))return d;
   const t=loadState(j.state);
-  let all=true;
+  let all=true;const missed=new Set();
   for(const kind of KINDS){
     const saved=isRec(j.saved[kind])?j.saved[kind]:{};
     for(const id of Object.keys(saved)){
-      if(localHash(cols,kind,id)!==saved[id]){all=false;continue} // this record's save did not land
+      if(localHash(cols,kind,id)!==saved[id]){all=false;missed.add(kind+"\u0000"+id);continue} // this record's save did not land
       for(const k of MARKS){const v=bucket(t,k,kind)[id];if(v===undefined)delete bucket(d,k,kind)[id];else bucket(d,k,kind)[id]=v}
     }
   }
   if(all){for(const k of ["cursor","conflicts","quarantine","quarantined","held","heldOk","initial","last","lastOk","paused","usage"])d[k]=t[k]}
+  else{
+    // Conflicts are kept for every record whose new copy landed, even when
+    // other records did not: a landed record is marked synced, so its pull
+    // will not raise the conflict again. A record that did not land comes
+    // again with the older cursor and raises its own conflict then, so the
+    // target's entry for it is left out. One entry per conflict id.
+    const byId=new Map();
+    for(const c of d.conflicts)if(c&&c.id)byId.set(c.id,c);
+    for(const c of t.conflicts){if(!c||!c.id)continue;if(missed.has(c.kind+"\u0000"+c.rid)&&!byId.has(c.id))continue;byId.set(c.id,c)}
+    d.conflicts=[...byId.values()].sort((a,b)=>(Number(b.at)||0)-(Number(a.at)||0));
+  }
   d.on=t.on;if(t.client)d.client=t.client;
   return d;
 }
