@@ -701,6 +701,47 @@ function openServiceDraftSaved(record,label){
     body.querySelector("[data-keep-draft]").onclick=()=>{closeSheet();toast("تم حفظ مسودة الخدمة")};
   });
 }
+// V8.9.0: a website order can be contacted on WhatsApp before anything is
+// priced or saved, but only when the stored phone is a full international
+// number. Legacy orders whose phone has no country code show «رقم ناقص»
+// instead of a dead button.
+function intlPhoneDigits(phone){
+  const raw=String(phone||"").trim();
+  const digits=raw.replace(/[^0-9]/g,"");
+  if(raw.startsWith("+")&&digits.length>=7&&digits.length<=15)return digits;
+  if(digits.startsWith("00")&&digits.length>=9&&digits.length<=17)return digits.slice(2);
+  return null;
+}
+function webWhatsAppHtml(x,label){
+  const d=intlPhoneDigits(x.phone);
+  if(!d)return '<button type="button" class="btn2" disabled>رقم ناقص</button>';
+  const msg="مرحبًا "+(x.name||"")+"، معك INCIRA بخصوص طلبك (مرجع "+String(x.webId||x.id).slice(0,8)+")";
+  return '<a class="btn2" target="_blank" rel="noopener" href="https://wa.me/'+d+"?text="+encodeURIComponent(msg)+'">'+label+'</a>';
+}
+// V8.9.0: stage key used by the services list filter chips. Web-pending
+// orders are «جديد»/«بانتظار تسعير»; a saved quote is still «بانتظار تسعير»
+// until confirmed; completed/cancelled are the archive.
+function svcStageKey(x){
+  const s=PRO.serviceStage(x);
+  if(s==="cancelled")return "cancelled";
+  if(s==="complete")return "complete";
+  if(x.status==="web-pending")return s==="new"?"new":"awaiting";
+  if(x.status==="quoted")return "awaiting";
+  if(x.status==="confirmed")return "confirmed";
+  return "awaiting";
+}
+let svcFilter={stage:"all",q:"",archive:false};
+function svcRowVisible(x){
+  const key=svcStageKey(x),archived=key==="complete"||key==="cancelled";
+  if(archived&&!svcFilter.archive&&svcFilter.stage==="all"&&!svcFilter.q)return false;
+  if(svcFilter.stage!=="all"&&key!==svcFilter.stage)return false;
+  if(svcFilter.stage==="all"&&!svcFilter.q&&x.status==="web-pending")return false;
+  if(svcFilter.q){
+    const hay=[x.name,x.phone,x.webId,x.id].filter(Boolean).join(" ").toLowerCase();
+    if(!hay.includes(svcFilter.q.toLowerCase()))return false;
+  }
+  return true;
+}
 // V8.7.5: the pricing sheet only shows the deposit the customer owes (50%,
 // computed, read-only). The amount actually received is recorded from the
 // order card when the customer pays, never while pricing.
@@ -713,7 +754,7 @@ function openWebQuote(id){
   if(storageBlocked||roleBlocksView("calc"))return;
   const owner=pro.cur, record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
   if(!record)return;
-  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p><p class="note">مرجع الطلب: '+esc(record.webId||record.id)+'</p>'+(record.type==="print3d"?'<p class="note">طلب طباعة ثلاثية: تسعيره بالوزن والوقت في الحاسبة، ويتحول لطلب طباعة بنفس المرجع.</p><button type="button" class="btn2 pri2" data-web-print>تسعير في الحاسبة</button>':"")+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required value="'+(num(record.price)>0?esc(String(record.price)):"")+'"></label><p class="note" data-dep-req>'+webQuoteDepositText(record.price)+'</p><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
+  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p><p>'+webWhatsAppHtml(record,"تواصل واتساب")+'</p><p class="note">مرجع الطلب: '+esc(record.webId||record.id)+'</p>'+(record.type==="print3d"?'<p class="note">طلب طباعة ثلاثية: تسعيره بالوزن والوقت في الحاسبة، ويتحول لطلب طباعة بنفس المرجع.</p><button type="button" class="btn2 pri2" data-web-print>تسعير في الحاسبة</button>':"")+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required value="'+(num(record.price)>0?esc(String(record.price)):"")+'"></label><p class="note" data-dep-req>'+webQuoteDepositText(record.price)+'</p><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
     const v=k=>body.querySelector("[data-"+k+"]").value.trim();
     const el=k=>body.querySelector("[data-"+k+"]");
     const toPrint=body.querySelector("[data-web-print]");if(toPrint)toPrint.onclick=()=>openPrintFromWeb(id);
@@ -920,10 +961,22 @@ function openServiceCancel(id){
 function openServiceDrafts(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const linkedWeb=new Set((typeof jobs!=="undefined"&&Array.isArray(jobs)?jobs:[]).map(j=>j&&j.webId).filter(Boolean));
-  const rows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur&&!(x.status==="web-pending"&&linkedWeb.has(x.webId)));
+  const allRows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur&&!(x.status==="web-pending"&&linkedWeb.has(x.webId)));
   const webActions=x=>{const s=PRO.serviceStage(x),id=esc(x.id);if(s==="new")return '<button type="button" class="btn2 pri2" data-pre-stage="review" data-id="'+id+'">بدء المراجعة</button>';if(s==="information")return '<button type="button" class="btn2 pri2" data-pre-stage="review" data-id="'+id+'">استئناف المراجعة</button>';return '<button type="button" class="btn2" data-pre-stage="information" data-id="'+id+'">بانتظار معلومات</button><button type="button" class="btn2 pri2" data-quote-service="'+id+'">إعداد عرض السعر</button>'};
-  sheet("مسودات وطلبات الخدمات",rows.length?rows.map(x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?(PRO.SERVICE_STAGES[PRO.serviceStage(x)]||"طلب موقع — يحتاج تسعير"):x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?webActions(x):'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+svcRemoveActions(x)+'</div>').join(""):'<p>لا توجد مسودات.</p>',body=>{
+  const rowHtml=x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?(PRO.SERVICE_STAGES[PRO.serviceStage(x)]||"طلب موقع — يحتاج تسعير"):x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?webActions(x):'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+svcRemoveActions(x)+'</div>';
+  const chips=[["all","الكل"],["new","جديد"],["awaiting","بانتظار تسعير"],["confirmed","مؤكد"],["complete","مكتمل"],["cancelled","ملغي"]];
+  const listHtml=()=>{const rows=allRows.filter(svcRowVisible);return rows.length?rows.map(rowHtml).join(""):'<p>'+(svcFilter.stage!=="all"||svcFilter.q||svcFilter.archive?"لا نتائج مطابقة للتصفية.":"لا توجد مسودات.")+'</p>'};
+  const controls='<div class="btnrow" style="flex-wrap:wrap">'+chips.map(([k,l])=>'<button type="button" class="btn2'+(svcFilter.stage===k?" pri2":"")+'" data-svc-chip="'+k+'">'+l+'</button>').join("")+'</div>'
+    +'<label>بحث بالاسم أو الرقم أو المرجع<input data-svc-search type="search" value="'+esc(svcFilter.q)+'" placeholder="الاسم أو الرقم أو المرجع"></label>'
+    +'<label class="ck sm"><input type="checkbox" data-svc-archive'+(svcFilter.archive?" checked":"")+'><span>الأرشيف (المكتمل والملغي)</span></label>';
+  sheet("مسودات وطلبات الخدمات",controls+'<div data-svc-list>'+listHtml()+'</div>',body=>{
+    const listEl=body.querySelector("[data-svc-list]");
+    const searchEl=body.querySelector("[data-svc-search]");
+    if(searchEl&&searchEl.addEventListener)searchEl.addEventListener("input",()=>{svcFilter.q=searchEl.value;if(listEl)listEl.innerHTML=listHtml()});
+    const archEl=body.querySelector("[data-svc-archive]");
+    if(archEl&&archEl.addEventListener)archEl.addEventListener("change",()=>{svcFilter.archive=!!archEl.checked;if(listEl)listEl.innerHTML=listHtml()});
     body.addEventListener("click",e=>{
+      const chip=e.target.closest("[data-svc-chip]");if(chip){svcFilter.stage=chip.dataset.svcChip;openServiceDrafts();return}
       const summary=e.target.closest("[data-summary-service]");if(summary){openServiceOrderSummary(summary.dataset.summaryService);return}
       const pre=e.target.closest("[data-pre-stage]");if(pre){const record=pro.serviceDrafts.find(x=>x.id===pre.dataset.id&&x.user===pro.cur&&x.status==="web-pending");if(!record)return;const before=clone(pro);try{Object.assign(record,PRO.serviceTransition(record,pre.dataset.preStage));savePro();openServiceDrafts()}catch(err){pro=before;toast(err.message)}return}
       const quote=e.target.closest("[data-quote-service]");if(quote){openWebQuote(quote.dataset.quoteService);return}
@@ -954,7 +1007,8 @@ function cleanWebMeta(m){
   if(!m||typeof m!=="object"||Array.isArray(m)||!Object.hasOwn(WEB_META_KIND,m.kind))return null;
   const out={kind:m.kind};
   const text=(k,n)=>{if(typeof m[k]==="string"&&m[k].trim())out[k]=m[k].trim().slice(0,n)};
-  text("package",40);text("packageLabel",60);text("occasion",120);text("emirate",40);text("area",120);text("venueAddress",400);text("address",400);text("inspiration",400);
+  text("package",40);text("packageLabel",60);text("occasion",120);text("emirate",40);text("area",120);text("venueAddress",400);text("address",400);text("inspiration",400);text("city",120);
+  if(typeof m.country==="string"&&/^[A-Z]{2}$/.test(m.country.trim().toUpperCase()))out.country=m.country.trim().toUpperCase();
   if(typeof m.eventDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(m.eventDate))out.eventDate=m.eventDate;
   if(Number.isInteger(m.quantity)&&m.quantity>=1&&m.quantity<=100000)out.quantity=m.quantity;
   if(typeof m.price==="number"&&Number.isFinite(m.price)&&m.price>=0&&m.price<=100000&&m.currency==="AED"){out.price=m.price;out.currency="AED"}
@@ -977,6 +1031,8 @@ function webRequestDraftWithMeta(x,owner,meta){
   if(meta.venueAddress)extra.push({label:"عنوان المناسبة",value:meta.venueAddress});
   if(meta.address)extra.push({label:"عنوان التوصيل",value:meta.address});
   if(meta.quantity)extra.push({label:"الكمية",value:String(meta.quantity)});
+  if(meta.country){d.country=meta.country;extra.push({label:"الدولة",value:({AE:"الإمارات",SA:"السعودية",KW:"الكويت",QA:"قطر",BH:"البحرين",OM:"عُمان"})[meta.country]||meta.country})}
+  if(meta.city)extra.push({label:"المدينة",value:meta.city});
   if(meta.inspiration)extra.push({label:"فكرة القطعة",value:meta.inspiration});
   d.fields=[d.fields[0],...extra,...d.fields.slice(1).filter(f=>f.value&&!extra.some(e=>e.label===f.label))];
   d.meta=meta;
@@ -3192,12 +3248,44 @@ function inboxRows(){
   const linked=new Set(jobs.map(j=>j&&j.webId).filter(Boolean));
   return (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur&&x.status==="web-pending"&&!linked.has(x.webId)).sort((a,b)=>(b.created||0)-(a.created||0));
 }
+// V8.9.0: the full website inbox — every web-pending order, newest first,
+// with quick actions on the card itself (WhatsApp / price / delete) so
+// triage never needs to open the order first.
+function webCountryLabel(x){
+  const cc=(x.meta&&x.meta.country)||x.country||"";
+  if(!cc)return "";
+  return ({AE:"الإمارات",SA:"السعودية",KW:"الكويت",QA:"قطر",BH:"البحرين",OM:"عُمان"})[cc]||cc;
+}
+function relTime(ts){
+  if(!ts)return "";
+  const s=Math.max(0,Math.floor((Date.now()-ts)/1000));
+  if(s<60)return "الآن";
+  const m=Math.floor(s/60);if(m<60)return "منذ "+m+" دقيقة";
+  const h=Math.floor(m/60);if(h<24)return "منذ "+h+" ساعة";
+  const d=Math.floor(h/24);if(d<30)return "منذ "+d+" يوم";
+  return new Date(ts).toLocaleDateString("ar-AE");
+}
+function openWebInbox(){
+  if(storageBlocked||roleBlocksView("calc"))return;
+  const rows=inboxRows();
+  sheet("وارد الموقع",rows.length?rows.map(x=>{
+    const stage=PRO.serviceStage(x);
+    return '<div class="note"><b>'+esc(x.name)+'</b> · '+esc(SVC_TYPES[x.type]||"طلب موقع")+'<p>'+(webCountryLabel(x)?esc(webCountryLabel(x))+" · ":"")+esc(x.phone||"")+(x.created?' · '+esc(relTime(x.created)):"")+'</p><p>'+esc(stage==="new"?"جديد":(PRO.SERVICE_STAGES[stage]||"بانتظار تسعير"))+' · مرجع '+esc(String(x.webId||x.id).slice(0,8))+'</p><div class="btnrow">'+webWhatsAppHtml(x,"واتساب")+'<button type="button" class="btn2 pri2" data-inbox-quote="'+esc(x.id)+'">تسعير</button>'+svcRemoveActions(x)+'</div></div>';
+  }).join(""):'<p>ما فيه طلبات موقع جديدة.</p>',body=>{
+    body.addEventListener("click",e=>{
+      const q=e.target.closest("[data-inbox-quote]");if(q){openWebQuote(q.dataset.inboxQuote);return}
+      const del=e.target.closest("[data-svc-del]");if(del){openServiceDelete(del.dataset.svcDel);return}
+      const cancel=e.target.closest("[data-svc-cancel]");if(cancel){openServiceCancel(cancel.dataset.svcCancel);return}
+    });
+  });
+}
 function renderInbox(){
   const card=$("inboxCard");if(!card)return;
   const rows=inboxRows(),canSync=canSyncWebOrders();
   card.hidden=!rows.length&&!canSync;
   if(card.hidden)return;
   $("inboxCount").hidden=!rows.length;$("inboxCount").textContent=String(rows.length);
+  const ab=$("inboxAll");if(ab)ab.hidden=!rows.length;
   const cfg=webSyncConfig();
   const pb=$("inboxPush");if(pb){pb.hidden=!pushSupported();pb.textContent=pushOn()?"إيقاف الإشعارات":"تفعيل الإشعارات"}
   $("inboxSum").textContent=webSyncHasToken()||webSyncRemembered(pro.cur)||webSyncDeviceToken()?(cfg.lastOkAt?"آخر مزامنة "+new Date(cfg.lastOkAt).toLocaleTimeString("ar-AE",{hour:"2-digit",minute:"2-digit"}):"المزامنة جاهزة"):"المزامنة تحتاج دخول «أجهزتي» أو مفتاح القراءة";
@@ -4691,6 +4779,7 @@ try{
   saveAll();
   $("inboxList").addEventListener("click",e=>{const b=e.target.closest("[data-inbox]");if(b)openInboxOrder(b.dataset.inbox)});
   $("inboxSync").onclick=()=>autoSyncInbox(true);
+  if($("inboxAll"))$("inboxAll").onclick=()=>openWebInbox();
   $("inboxPush").onclick=()=>pushOn()?disableOrderPush():enableOrderPush();
   // A tap on a notification while the app is open: open that order's card.
   if("serviceWorker" in navigator)navigator.serviceWorker.addEventListener("message",e=>{const d=e.data;if(d&&d.type==="open-order"&&typeof d.ref==="string"&&/^[A-Za-z0-9-]{1,64}$/.test(d.ref))location.hash="order/"+d.ref});
