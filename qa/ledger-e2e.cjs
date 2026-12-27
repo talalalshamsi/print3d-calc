@@ -15,7 +15,8 @@ function makeDB(){
   db.exec(`CREATE TABLE requests (id TEXT PRIMARY KEY, created_at TEXT NOT NULL DEFAULT (datetime('now')), name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', service TEXT NOT NULL, occasion TEXT NOT NULL DEFAULT '', delivery TEXT NOT NULL DEFAULT '', emirate TEXT NOT NULL DEFAULT '', quantity TEXT NOT NULL DEFAULT '', details TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new', ip_hash TEXT NOT NULL)`);
   return {raw:db,
     batch:async stmts=>{db.exec("BEGIN");try{const o=stmts.map(s=>s._exec());db.exec("COMMIT");return o}catch(e){db.exec("ROLLBACK");throw e}},
-    prepare(sql){let a=[];const st={bind(...x){a=x;return st},async first(){const r=db.prepare(sql).get(...a);return r===undefined?null:r},_exec(){const r=db.prepare(sql).run(...a);return {meta:{changes:r.changes}}},async run(){return st._exec()},async all(){return {results:db.prepare(sql).all(...a)}}};return st}};
+    // Like D1: meta.changes is the total_changes() delta (trigger writes count), RETURNING rows in results.
+    prepare(sql){let a=[];const st={_sql:sql,bind(...x){a=x;return st},async first(){const r=db.prepare(sql).get(...a);return r===undefined?null:r},_exec(){const t0=db.prepare("SELECT total_changes() n").get().n;let results=[];if(/\bRETURNING\b/i.test(sql))results=db.prepare(sql).all(...a);else db.prepare(sql).run(...a);return {results,meta:{changes:db.prepare("SELECT total_changes() n").get().n-t0}}},async run(){return st._exec()},async all(){return {results:db.prepare(sql).all(...a)}}};return st}};
 }
 const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link rel="stylesheet" href="styles.css">',"").replace(/<script src="([^"]+)"><\/script>/g,(m,src)=>`<script>${fs.readFileSync(path.join(root,src),"utf8")}<\/script>`);
 (async()=>{
@@ -166,6 +167,24 @@ const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link r
     proto.setItem=real;
     phone2.document.getElementById("ledgerNow").click();
     ok(await until(()=>rows().some(r=>r.kind==="shop"&&JSON.parse(r.data).text==="شريط")),"storage back: the item goes up");
+  }
+
+  // F14: pulled data that cannot be saved moves no cursor or version.
+  {
+    const cur=rows().find(r=>r.kind==="job"&&r.id==="j2");
+    const pr=await (await toWorker(API+"/pro/ledger/push",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+pcTok},body:JSON.stringify({ops:[{op:"put",kind:"job",id:"j2",baseVersion:cur.version,opId:"ope2e0000014",data:{...JSON.parse(cur.data),paid:50}}]})})).json();
+    ok(pr.results[0].status==="ok","pc (direct): payment of 50 recorded on j2");
+    const before=LS(phone2,"p3dcalc_ledger_v1");
+    const proto=phone2.Storage.prototype,real=proto.setItem;let refused=0;
+    proto.setItem=function(k,v){if(k==="p3dcalc_jobs_v1"&&!refused){refused++;throw new phone2.DOMException("full","QuotaExceededError")}return real.call(this,k,v)};
+    phone2.document.getElementById("ledgerNow").click();await sleep(600);
+    proto.setItem=real;
+    const after=LS(phone2,"p3dcalc_ledger_v1");
+    ok(refused===1,"storage refused the pulled order once");
+    ok(after.cursor===before.cursor&&after.ver.job.j2===before.ver.job.j2,"storage refused: cursor and version stay where the saved data is");
+    ok(LS(phone2,"p3dcalc_jobs_v1").find(j=>j.id==="j2").paid!==50,"storage refused: the saved order is the old one (nothing half-saved)");
+    phone2.document.getElementById("ledgerNow").click();
+    ok(await until(()=>LS(phone2,"p3dcalc_jobs_v1").find(j=>j.id==="j2").paid===50&&LS(phone2,"p3dcalc_ledger_v1").ver.job.j2===cur.version+1),"storage back: the payment is saved, then the state");
   }
 
   // Turning it off on the pc keeps all its data.

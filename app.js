@@ -1179,9 +1179,27 @@ async function renderProDevices(msg){
 const LEDGER_LS="p3dcalc_ledger_v1",LEDGER_ON_LS="p3dcalc_ledger_on_v1";
 const LG=typeof IncLedger!=="undefined"?IncLedger:null;
 let ledger=null,ledgerSecondary=false,ledgerBusy=false,ledgerAgain=false,ledgerTimer=0,ledgerApplying=false,ledgerMsg="",ledgerBlockedAt=0;
+// The last ledger state that is really on the device (F14): after any
+// failed save the sync goes back to it, so no cursor or version moves ahead
+// of the data that was saved.
+let ledgerDurable=null;
 function ledgerLoad(){
   let raw=null;try{raw=JSON.parse(localStorage.getItem(LEDGER_LS)||"null")}catch(e){raw=null}
   ledger=LG?LG.loadState(raw):null;
+  ledgerDurable=raw;
+}
+function ledgerRevert(){if(LG)ledger=LG.loadState(ledgerDurable?JSON.parse(JSON.stringify(ledgerDurable)):null)}
+// The ledger's records on screen go back to what is saved on the device, so
+// memory never holds pulled or merged copies the saved state knows nothing of.
+function ledgerReloadData(){
+  try{
+    const sp=readLS(K.spl,[]);spools=Array.isArray(sp)?sp:[];spools.forEach(x=>{if(x.empty==null)x.empty=num(S.emptyG,250);x.left=num(x.left);x.size=num(x.size,1000)||1000});
+    const jb=readLS(K.jobs,[]);jobs=Array.isArray(jb)?jb:[];jobs.forEach(migrateJob);
+    const lg=readLS(K.log,[]);log=Array.isArray(lg)?lg:[];
+    const sh=readLS(K.shop,[]);shop=Array.isArray(sh)?sh:[];
+    pro={users:[],cur:"",tasks:[],acc:[],...readLS(K.pro,{})};if(!Array.isArray(pro.users))pro.users=[];if(!Array.isArray(pro.tasks))pro.tasks=[];if(!Array.isArray(pro.acc))pro.acc=[];if(!isRecord(pro.cust))pro.cust={};if(!Array.isArray(pro.plan))pro.plan=[];
+  }catch(e){}
+  if(typeof refreshAll==="function")try{refreshAll()}catch(e){}
 }
 // Returns true only when the ledger state is really on the device. Nothing
 // goes up, and no state is saved over device data that failed to save,
@@ -1190,9 +1208,10 @@ let ledgerStoreFailed=false;
 function ledgerSave(){
   if(!ledger)return false;
   if(typeof storageBlocked!=="undefined"&&storageBlocked){ledgerStoreFailed=true;return false}
-  try{localStorage.setItem(LEDGER_LS,JSON.stringify(ledger));if(ledger.on)localStorage.setItem(LEDGER_ON_LS,"1");else localStorage.removeItem(LEDGER_ON_LS)}
+  const text=JSON.stringify(ledger);
+  try{localStorage.setItem(LEDGER_LS,text);if(ledger.on)localStorage.setItem(LEDGER_ON_LS,"1");else localStorage.removeItem(LEDGER_ON_LS)}
   catch(e){ledgerStoreFailed=true;return false}
-  ledgerStoreFailed=false;return true;
+  ledgerDurable=JSON.parse(text);ledgerStoreFailed=false;return true;
 }
 const ledgerCols={get(kind){
   if(kind==="job")return jobs;
@@ -1301,8 +1320,15 @@ async function ledgerSyncOnce(fetchImpl){
   const changed=new Set();let conflicts=0,refused=0,unauthorized=false;
   // The pulled data is saved before the state that says it is synced; if
   // the data could not be saved, the state is not saved either.
-  const finish=()=>{let dataOk=true;if(changed.size){try{ledgerPersist(changed)}catch(e){dataOk=false}if(typeof refreshAll==="function")refreshAll()}if(dataOk)ledgerSave();else ledgerStoreFailed=true;if(ledgerStoreFailed)ledgerMsg=LEDGER_MSG.storage};
-  const storeStop=()=>{ledgerStoreFailed=true;ledgerMsg=LEDGER_MSG.storage;return {ok:false,reason:"storage"}};
+  // After a failed save nothing more is saved this round, and the state goes
+  // back to the last one on the device (F14).
+  let failed=false;
+  const storeStop=()=>{failed=true;changed.clear();ledgerRevert();ledgerReloadData();ledgerStoreFailed=true;ledgerMsg=LEDGER_MSG.storage;return {ok:false,reason:"storage"}};
+  const finish=()=>{
+    if(failed){ledgerStoreFailed=true;ledgerMsg=LEDGER_MSG.storage;return}
+    if(changed.size){try{ledgerPersist(changed)}catch(e){storeStop();return}if(typeof refreshAll==="function")refreshAll()}
+    if(!ledgerSave())storeStop();
+  };
   try{
     for(let page=0;page<100;page++){
       const r=await proDeviceCall("/pro/ledger?since="+ledger.cursor,{token},fetchImpl);
@@ -1316,7 +1342,8 @@ async function ledgerSyncOnce(fetchImpl){
       if(!r.data.more)break;
     }
     if(changed.has("svc")&&ledgerDedupeWebDrafts())changed.add("svc");
-    if(changed.size){try{ledgerPersist(changed)}catch(e){changed.clear();return storeStop()}} // the pulled data first, then the state that says it is synced
+    if(changed.size){try{ledgerPersist(changed)}catch(e){return storeStop()}} // the pulled data first, then the state that says it is synced
+    LG.ensureClient(ledger);
     if(!ledgerSave())return storeStop();
     const {ops,held,stopped,tooBig}=LG.diff(ledger,ledgerCols);
     let queued=0;
@@ -1325,7 +1352,7 @@ async function ledgerSyncOnce(fetchImpl){
       for(const batch of LG.batches(ops)){
         LG.markSent(ledger,batch);
         if(!ledgerSave())return storeStop(); // the attempt is on record before it leaves the device, or it does not leave
-        const r=await proDeviceCall("/pro/ledger/push",{method:"POST",body:{ops:batch.map(op=>LG.wire(op,ledgerToWire))},token},fetchImpl);
+        const r=await proDeviceCall("/pro/ledger/push",{method:"POST",body:{client:ledger.client,ops:batch.map(op=>LG.wire(op,ledgerToWire))},token},fetchImpl);
         if(!r.ok||!Array.isArray(r.data.results)||r.data.results.length!==batch.length)return ledgerFail(r);
         batch.forEach((op,i)=>{
           const res=r.data.results[i]&&r.data.results[i].record?{...r.data.results[i],record:ledgerIn({kind:op.kind,...r.data.results[i].record})}:r.data.results[i];
@@ -1336,7 +1363,7 @@ async function ledgerSyncOnce(fetchImpl){
           else if(res&&res.status==="unauthorized"){queued++;unauthorized=true}
           else if(res&&(res.status==="full"||res.status==="invalid"))refused++;
         });
-        if(changed.size){try{ledgerPersist(changed)}catch(e){changed.clear();return storeStop()}}
+        if(changed.size){try{ledgerPersist(changed)}catch(e){return storeStop()}}
         if(!ledgerSave())return storeStop();
         if(ledger.paused||unauthorized||LG.openConflicts(ledger)>=LG.CONFLICT_STOP)break;
       }

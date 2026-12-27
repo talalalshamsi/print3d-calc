@@ -18,7 +18,10 @@ function server(){
     rows,history,setPaused(v){paused=v},
     pull(since){const out=[...rows.values()].filter(r=>r.seq>since).sort((a,b)=>a.seq-b.seq).map(view);return {records:out,cursor:out.length?out[out.length-1].seq:since,more:false,paused}},
     pushes:0,
-    push(ops,dev="dev"){srv.pushes++;return ops.map(op=>{
+    // dev is the writer: the install's client key when it sends one (as the
+    // app does), else the device key.
+    push(ops,dev="dev",invalid=()=>false){srv.pushes++;return ops.map(op=>{
+      if(invalid(op))return {status:"invalid",reason:"data"};
       if(paused)return {status:"paused"};
       assert.ok(typeof op.opId==="string"&&op.opId.length>=8,"every op has an op id");
       const k=key(op.kind,op.id),r=rows.get(k);
@@ -40,8 +43,8 @@ function device(srv,data={}){
   const name="dev"+(++devN);
   const d={jobs:[],svc:[],spools:[],acc:[],log:[],shop:[],cust:{},...clone(data)};
   const cols={get:k=>({job:d.jobs,svc:d.svc,spool:d.spools,acc:d.acc,stock:d.log,shop:d.shop,cust:d.cust})[k]};
-  const s=L.emptyState();s.on=true;
-  const dev={d,cols,s,
+  const s=L.emptyState();s.on=true;L.ensureClient(s);
+  const dev={d,cols,s,name,
     // hooks.afterSend(batch) runs after the request left (the user keeps working);
     // hooks.lose makes the answer get lost after the server wrote.
     sync(hooks={}){
@@ -49,7 +52,7 @@ function device(srv,data={}){
       const {ops,held,stopped}=L.diff(s,cols);
       for(const b of L.batches(ops)){
         L.markSent(s,b);
-        const res=srv.push(b.map(o=>L.wire(o)),name);
+        const res=srv.push(b.map(o=>L.wire(o)),s.client||dev.name,hooks.invalid);
         if(hooks.afterSend)hooks.afterSend(b);
         if(hooks.lose)continue;
         b.forEach((op,i)=>L.applyResult(s,cols,op,res[i]));
@@ -282,7 +285,10 @@ test("app: a second window cannot save over the first while the ledger is on",()
 });
 test("app: pulled data is saved before the state that says it is synced",()=>{
   const once=block.slice(block.indexOf("async function ledgerSyncOnce("),block.indexOf("async function ledgerSync("));
-  assert.ok(once.indexOf("ledgerPersist(changed); // the pulled data first")<once.indexOf("ledgerSave();"));
+  const a=once.indexOf("try{ledgerPersist(changed)}catch(e){return storeStop()}} // the pulled data first"),b=once.indexOf("if(!ledgerSave())return storeStop();");
+  assert.ok(a>0&&a<b,"data first, then the state, and a failed data save stops before any state is saved");
+  assert.match(once,/const storeStop=\(\)=>\{failed=true;changed\.clear\(\);ledgerRevert\(\);ledgerReloadData\(\)/,"F14: back to the last saved state and data");
+  assert.match(once,/if\(failed\)\{ledgerStoreFailed=true;ledgerMsg=LEDGER_MSG\.storage;return\}/,"F14: nothing is saved after a failed save");
 });
 test("app: wired into settings, the page and the offline cache",()=>{
   assert.match(html,/id="ledgerCard"[\s\S]*id="ledgerBox"/);
@@ -494,4 +500,38 @@ test("F09: a delete whose answer was lost is sent again and settles",()=>{
   const r=phone.sync();assert.equal(r.ops[0].op,"del");assert.equal(r.ops[0].resend,true);
   assert.equal(phone.s.ver.job.a1,undefined,"forgotten once the server says it is deleted");
   assert.equal(phone.sync().ops.length,0);
+});
+
+// ---- ChatGPT's fourth review (F15, F16) ----
+test("F15: a copy the server refuses is settled; the corrected copy goes up",()=>{
+  const srv=server(),phone=device(srv,{jobs:[job("a1")]});
+  phone.sync();
+  phone.d.jobs[0].name="x".repeat(10);
+  const bad=op=>op.op==="put"&&op.data&&op.data.name==="x".repeat(10);
+  phone.sync({invalid:bad});
+  assert.equal(Object.keys(phone.s.pending.job||{}).length,0,"the refused attempt is not waiting any more");
+  assert.equal(phone.sync({invalid:bad}).ops.length,0,"the same refused copy is not sent again and again");
+  assert.equal(phone.d.jobs[0].name,"x".repeat(10),"the device copy stays as it is");
+  phone.d.jobs[0].name="طلب مصحح";
+  const r=phone.sync({invalid:bad});
+  assert.equal(r.ops.length,1);assert.notEqual(r.ops[0].resend,true,"a new attempt, not the old frozen one");
+  assert.equal(srv.rows.get("job\u0000a1").data.name,"طلب مصحح");
+  assert.equal(srv.rows.get("job\u0000a1").version,2);
+});
+test("F16: signing in again (a new device key) after a lost answer still ends at 50",()=>{
+  const srv=server(),phone=device(srv,{spools:[{id:"s1",mat:"PLA",left:100}]}),pc=device(srv);
+  phone.sync();pc.sync();
+  phone.d.spools[0].left=75;phone.sync({lose:true});      // written, answer lost
+  pc.sync();pc.d.spools[0].left=55;pc.sync();             // pc uses 20
+  phone.d.spools[0].left=70;                              // phone uses 5 more
+  phone.name="dev-after-new-sign-in";                     // new device key, same install
+  phone.sync();phone.sync();
+  assert.equal(srv.rows.get("spool\u0000s1").data.left,50);
+  pc.sync();assert.equal(pc.d.spools[0].left,50);
+});
+test("F16: the install's client key is made once and kept with the state",()=>{
+  const s=L.emptyState();const c=L.ensureClient(s);
+  assert.match(c,/^[A-Za-z0-9_-]{24}$/);assert.equal(L.ensureClient(s),c);
+  assert.equal(L.loadState(JSON.parse(JSON.stringify(s))).client,c);
+  assert.equal(L.loadState({client:"bad"}).client,"");
 });

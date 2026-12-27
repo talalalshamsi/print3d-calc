@@ -74,14 +74,26 @@ function newOpId(){
   let s="";for(let i=0;i<12;i++){const b=c?c[i]:Math.floor(Math.random()*256);s+=(b%36).toString(36)}
   return "op"+Date.now().toString(36)+s;
 }
-function emptyState(){return {v:2,on:false,initial:true,cursor:0,ver:{},sh:{},base:{},pending:{},conflicts:[],quarantine:[],quarantined:0,held:[],heldOk:[],last:0,lastOk:0,paused:false,usage:null}}
+// The app install's own secret key, sent with every push: the server ties
+// each write to it (as a hash), so a lost answer is still recognised after
+// signing in again with a new device key. It lives with the pending attempts.
+const CLIENT_RE=/^[A-Za-z0-9_-]{16,64}$/;
+function newClient(){
+  const c=typeof crypto!=="undefined"&&crypto.getRandomValues?crypto.getRandomValues(new Uint8Array(24)):null;
+  const a="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";let s="";
+  for(let i=0;i<24;i++)s+=a[(c?c[i]:Math.floor(Math.random()*256))&63];
+  return s;
+}
+function ensureClient(s){if(!CLIENT_RE.test(s.client||""))s.client=newClient();return s.client}
+function emptyState(){return {v:2,client:"",on:false,initial:true,cursor:0,ver:{},sh:{},base:{},pending:{},refused:{},conflicts:[],quarantine:[],quarantined:0,held:[],heldOk:[],last:0,lastOk:0,paused:false,usage:null}}
 function loadState(raw){
   const s=emptyState();
   if(!isRec(raw))return s;
   s.on=raw.on===true;
+  s.client=typeof raw.client==="string"&&CLIENT_RE.test(raw.client)?raw.client:"";
   s.initial=raw.initial!==false;
   s.cursor=Number.isSafeInteger(raw.cursor)&&raw.cursor>=0?raw.cursor:0;
-  for(const k of ["ver","sh","base","pending"])if(isRec(raw[k]))for(const kind of KINDS)if(isRec(raw[k][kind]))s[k][kind]={...raw[k][kind]};
+  for(const k of ["ver","sh","base","pending","refused"])if(isRec(raw[k]))for(const kind of KINDS)if(isRec(raw[k][kind]))s[k][kind]={...raw[k][kind]};
   for(const kind of Object.keys(s.pending))for(const id of Object.keys(s.pending[kind]))if(!Array.isArray(s.pending[kind][id]))delete s.pending[kind][id];
   s.conflicts=Array.isArray(raw.conflicts)?raw.conflicts.filter(isRec):[];
   s.quarantine=Array.isArray(raw.quarantine)?raw.quarantine.filter(isRec).slice(0,QUARANTINE_CAP):[];
@@ -173,12 +185,13 @@ function addConflict(s,c){
   s.conflicts=s.conflicts.filter(x=>!x.resolved||++resolved<=CONFLICT_CAP);
 }
 function markSynced(s,kind,id,version,data){
+  delete bucket(s,"refused",kind)[id];
   bucket(s,"ver",kind)[id]=version;
   bucket(s,"sh",kind)[id]=hashOf(data);
   if(AMOUNT_FIELD[kind])bucket(s,"base",kind)[id]=textOf(data);
 }
 function forget(s,kind,id){
-  delete bucket(s,"ver",kind)[id];delete bucket(s,"sh",kind)[id];delete bucket(s,"base",kind)[id];delete bucket(s,"pending",kind)[id];
+  delete bucket(s,"ver",kind)[id];delete bucket(s,"sh",kind)[id];delete bucket(s,"base",kind)[id];delete bucket(s,"pending",kind)[id];delete bucket(s,"refused",kind)[id];
 }
 // Spool or accessory: if this device changed only the amount left since
 // the copy it started from (baseText), apply the same change on top of the
@@ -225,6 +238,7 @@ function diff(s,cols,{allowDeletes=false}={}){
       seen.add(id);
       const text=textOf(rec),h=hashText(text);
       if(sh[id]===h)continue;
+      if(bucket(s,"refused",kind)[id]===h)continue; // the server refused exactly this copy; it goes again once it changes
       const size=utf8Len(text);
       if(size>MAX_RECORD_BYTES){tooBig.push({kind,id});continue} // stays on this device
       ops.push({op:"put",kind,id,baseVersion:ver[id]||0,data:JSON.parse(text),text,h,size});
@@ -320,12 +334,16 @@ function applyResult(s,cols,op,res){
     if(op.op==="del"&&res.record.deleted===true){forget(s,kind,id);s.heldOk=(s.heldOk||[]).filter(h=>!(h.kind===kind&&h.id===id));return out} // gone on the server: nothing left to do
     const want=op.op==="put"&&op.baseVersion===0?1:op.baseVersion+1;
     if(res.record.opId!==op.opId||res.record.version!==want)return out; // not this write's answer: stays pending
-    if(op.op==="put"){bucket(s,"ver",kind)[id]=want;bucket(s,"sh",kind)[id]=op.h;if(AMOUNT_FIELD[kind])bucket(s,"base",kind)[id]=op.text;delete bucket(s,"pending",kind)[id]}
+    if(op.op==="put"){delete bucket(s,"refused",kind)[id];bucket(s,"ver",kind)[id]=want;bucket(s,"sh",kind)[id]=op.h;if(AMOUNT_FIELD[kind])bucket(s,"base",kind)[id]=op.text;delete bucket(s,"pending",kind)[id]}
     else forget(s,kind,id);
     s.heldOk=(s.heldOk||[]).filter(h=>!(h.kind===kind&&h.id===id));
     return out;
   }
   if(res.status==="missing"){forget(s,kind,id);return out} // a put is sent again as a create; a delete has nothing left to do
+  // Refused for good (bad shape or size): the server wrote nothing, so the
+  // attempt is settled and the record stays as it is on this device, not
+  // marked synced; a later change to it goes up as a new attempt.
+  if(res.status==="invalid"){delete bucket(s,"pending",kind)[id];if(op.op==="put")bucket(s,"refused",kind)[id]=op.h;out.refused=true;return out}
   if(res.status!=="conflict"||!isRec(res.record))return out; // paused, full, invalid, unauthorized: stays queued on this device
   // Which copy were this device's current changes made on? If one of its
   // earlier unanswered attempts was written, that attempt; otherwise the
@@ -400,7 +418,7 @@ function allowHeld(s){s.heldOk=[...(s.heldOk||[]),...s.held];s.held=[];}
 // The user wants the held records back: forget them so the next full pull
 // brings them back from the ledger.
 function restoreHeld(s){for(const h of s.held)forget(s,h.kind,h.id);s.held=[];s.cursor=0;}
-const api={KINDS,HOLD_DELETES,STOCK_CAP,CONFLICT_CAP,CONFLICT_STOP,MAX_OPS,MAX_BATCH_BYTES,MAX_RECORD_BYTES,utf8Len,hashText,hashOf,emptyState,loadState,diff,markSent,batches,wire,applyResult,applyPull,restoreMine,dismissConflict,dismissAll,allowHeld,restoreHeld,mergeAmount,recTime,validFor,openConflicts};
+const api={ensureClient,KINDS,HOLD_DELETES,STOCK_CAP,CONFLICT_CAP,CONFLICT_STOP,MAX_OPS,MAX_BATCH_BYTES,MAX_RECORD_BYTES,utf8Len,hashText,hashOf,emptyState,loadState,diff,markSent,batches,wire,applyResult,applyPull,restoreMine,dismissConflict,dismissAll,allowHeld,restoreHeld,mergeAmount,recTime,validFor,openConflicts};
 if(typeof module==="object"&&module.exports)module.exports=api;
 root.IncLedger=api;
 })(typeof self!=="undefined"?self:globalThis);
