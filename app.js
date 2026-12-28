@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.11.2";
+const APP_VERSION="8.11.3";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -4834,16 +4834,25 @@ function ideaCalcSheet(idea,parsed){
     };
   });
 }
+/* One reader for both doors: an idea file is read by the calculator's own
+   Model3D reader (model3d.js), never a separate parser — the old lightweight
+   ideas reader read only one .model file inside a 3MF and returned 0.00 for
+   production-layout files (Bambu/Orca/Creality) and for the <vertex> dialect.
+   A sliced file has no mesh to estimate from: its exact grams/hours belong to
+   the calculator, so the ideas sheet is not opened for it. */
 async function useIdeaFile(f){
   if(!f)return;
   if(f.size>400*1024*1024){toast("الملف أكبر من 400 ميغا");return}
   toast("أقرأ الملف…");
-  try{await loadScript("fflate.min.js");await loadScript("ideas-model.js")}
+  try{await loadScript("fflate.min.js");await loadScript("model3d.js")}
   catch(e){toast("ما قدرت أحمّل قارئ الملفات. افتح التطبيق مرة وهو متصل بالنت");return}
   let r;
-  try{r=self.IdeasModel.parseModel(await f.arrayBuffer(),f.name)}
-  catch(e){toast(String(e&&e.message||"ما قدرت أقرأ الملف"));return}
-  ideaCalcSheet(null,{fileName:f.name,kind:r.kind,dimX:r.dimX,dimY:r.dimY,dimZ:r.dimZ,volumeCm3:r.volumeCm3});
+  try{r=await self.Model3D.read(f)}
+  catch(e){const m=String(e&&e.message);toast(m==="type"?"ارفع ملف STL أو 3MF أو G-code":m==="nodata"?"الملف ما فيه وزن ولا وقت من السلايسر":m==="ambiguousplates"?"الملف فيه لوحات غير واضحة أو مكررة. صدّرها من السلايسر بأسماء لوحات محددة.":m==="incompleteplates"?"بيانات الوزن أو الوقت لبعض اللوحات ناقصة أو غير متوافقة. صدّر الملف المقطّع مع معلومات جميع اللوحات.":m==="empty"||m==="nomodel"?"ما لقيت مجسم داخل الملف":"ما قدرت أقرأ الملف");return}
+  if(r.kind==="sliced"){toast("هذا ملف مقطّع جاهز — أرقامه الدقيقة (الوزن والوقت) تطلع بالحاسبة");return}
+  if(!(r.volCm3>0.001)){toast("المجسم مو مقفول، ما قدرت أحسب حجمه");return}
+  const kind=String(r.format||"").toLowerCase().indexOf("stl")===0?"stl":"3mf";
+  ideaCalcSheet(null,{fileName:f.name,kind,dimX:+r.size[0].toFixed(1),dimY:+r.size[1].toFixed(1),dimZ:+r.size[2].toFixed(1),volumeCm3:+r.volCm3.toFixed(2)});
 }
 $("ideaFile").addEventListener("change",e=>{const f=e.target.files&&e.target.files[0];e.target.value="";ideaFileTarget=null;if(f)useIdeaFile(f)});
 /* Borrow into the calculator: fills a part's inputs from the idea and
