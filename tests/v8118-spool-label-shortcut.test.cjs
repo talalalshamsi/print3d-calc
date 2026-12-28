@@ -123,10 +123,10 @@ test('the misleading «يُقرأ من الصورة تلقائيًا» text is g
   assert.ok(app.includes('«مسح النص»'));
   assert.ok(app.includes('data-o="spoolSafari"'),'warns when the text landed in Safari, not the installed app');
 });
-test('spool-label.js is loaded before app.js and cached offline; version pins 8.11.8 / sw v67',()=>{
+test('spool-label.js is loaded before app.js and cached offline; version pins 8.12.4 / sw v70',()=>{
   assert.ok(indexHtml.indexOf('<script src="spool-label.js"></script>')>0);
   assert.ok(indexHtml.indexOf('spool-label.js')<indexHtml.indexOf('<script src="app.js">'));
   assert.ok(sw.includes('"./spool-label.js"'));
-  assert.match(app,/const APP_VERSION="8\.11\.8";/);
-  assert.match(sw,/const VERSION = "v67";/);
+  assert.match(app,/const APP_VERSION="8\.12\.4";/);
+  assert.match(sw,/const VERSION = "v70";/);
 });

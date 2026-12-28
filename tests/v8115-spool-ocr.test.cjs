@@ -51,7 +51,7 @@ function makeHarness(recognizeImpl){
 }
 
 test('photo selection wires into OCR; engine is lazy (not loaded at startup)',()=>{
-  assert.ok(app.includes('spoolPhotoOCR(f,body,hint)'),'buySheet photo handler starts OCR');
+  assert.ok(app.includes('spoolPhotoOCR(f,body,hint,()=>live(id))'),'buySheet photo handler starts OCR (late results ignored)');
   assert.ok(!indexHtml.includes('tesseract'),'index.html loads no OCR script at startup');
   const hits=app.split('ocr/tesseract.min.js').length-1;
   assert.equal(hits,1,'tesseract lib referenced once — inside the lazy loader path');
@@ -116,7 +116,7 @@ test('OCR assets are bundled locally and exposed in sw.js',()=>{
     assert.ok(fs.existsSync(path.join(root,rel)),rel+' exists');
     assert.ok(sw.includes('./'+rel),'sw.js exposes '+rel);
   }
-  assert.match(sw,/const VERSION = "v67";/);
+  assert.match(sw,/const VERSION = "v70";/);
   const wrapper=fs.readFileSync(path.join(root,'ocr/ocr-worker.js'),'utf8');
   assert.ok(wrapper.includes('eng.traineddata.gz'),'wrapper answers the traineddata fetch');
   assert.ok(wrapper.includes('eng.traineddata.gz.b64'),'wrapper decodes the bundled base64 data');
