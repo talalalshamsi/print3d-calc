@@ -1,5 +1,5 @@
 // غيّر رقم النسخة كل ما تعدّل ملفات التطبيق عشان الجوال ينزّل التحديث
-const VERSION = "v62";
+const VERSION = "v63";
 const CACHE = "p3dcalc-" + VERSION;
 const CORE = [
   "./", "./index.html", "./styles.css", "./app.js", "./catalog-pricing.js", "./pro.js", "./ledger-core.js", "./i18n.js", "./manifest.webmanifest",
