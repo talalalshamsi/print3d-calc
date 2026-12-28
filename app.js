@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.11.7";
+const APP_VERSION="8.12.3";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -2902,6 +2902,40 @@ function editSpoolSheet(s){
     body.querySelector('[data-o="del"]').onclick=()=>{const i=spools.indexOf(s);spools.splice(i,1);saveStock();closeSheet();refreshAll();renderParts();toast("انحذفت البكرة","تراجع",()=>{spools.splice(i,0,s);saveStock();refreshAll();renderParts()})};
   });
 }
+/* Apple Vision via the owner's installed iOS shortcut. A return fragment is
+   accepted only for the open sheet that launched it. Clipboard import is a
+   separate, user-initiated fallback if iOS opens Safari instead of the PWA. */
+const SPOOL_VISION_SHORTCUT="INCIRA Label Scanner", SPOOL_VISION_MAX=4096, SPOOL_VISION_TTL=5*60*1000;
+let spoolVisionPending=null;
+function spoolVisionText(raw){
+  if(typeof raw!=="string"||raw.length>SPOOL_VISION_MAX)return "";
+  return raw.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,"").trim();
+}
+function spoolVisionLaunch(appHref,nonce){
+  const u=new URL(appHref);
+  u.search="";u.hash="vision/"+nonce+"/";
+  return "shortcuts://run-shortcut?name="+encodeURIComponent(SPOOL_VISION_SHORTCUT)+"&input=text&text="+encodeURIComponent(u.href);
+}
+function spoolVisionReturn(hash){
+  if(!hash.startsWith("#vision/"))return false;
+  const p=spoolVisionPending;
+  // Remove the fragment immediately, even when untrusted, expired or malformed.
+  history.replaceState(null,"",p?p.returnHash:"#stock");
+  const match=hash.length<=SPOOL_VISION_MAX*12+80&&hash.match(/^#vision\/([a-f0-9]{32})\/(.*)$/);
+  if(!p||!match||match[1]!==p.nonce||Date.now()>p.expires||storageBlocked){
+    if(p&&Date.now()>p.expires)spoolVisionPending=null;
+    if(!storageBlocked){
+      if($("sheet").hidden)route();
+      toast("ارجع إلى شاشة اشتريت بكرات واستورد النص المنسوخ.");
+    }
+    return true;
+  }
+  spoolVisionPending=null; // single use; a replay must never fill a form
+  let text="";
+  try{text=spoolVisionText(decodeURIComponent(match[2]))}catch(e){}
+  p.apply(text);
+  return true;
+}
 /* قراءة ملصق البكرة من الصورة نفسها (OCR على الجهاز — Tesseract.js محلي).
    المحرك وبيانات اللغة ملفات داخل التطبيق تُحمّل كسولًا عند أول صورة فقط،
    ولا يخرج أي شيء لخدمة خارجية. النص المُتعرَّف عليه يُعرض في حقل النص
@@ -2916,18 +2950,19 @@ async function spoolOCRRecognize(file){
   try{const out=await worker.recognize(file);return String(out&&out.data&&out.data.text||"")}
   finally{try{await worker.terminate()}catch(e){}}
 }
-function spoolPhotoOCR(file,body,hint){
+function spoolPhotoOCR(file,body,hint,isCurrent=()=>true){
   hint.textContent="أقرأ الصورة…";
   spoolOCRRecognize(file).then(text=>{
+    if(!isCurrent())return;
     const clean=String(text||"").trim();
     if(!clean){hint.textContent="ما قدرت أقرأ نصًا واضحًا من الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا.";return}
     body.querySelector('[data-o="spoolText"]').value=clean;
     body.querySelector('[data-o="parseSpool"]').click();
-  }).catch(()=>{hint.textContent="تعذّرت قراءة الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا ثم اضغط استخراج."});
+  }).catch(()=>{if(isCurrent())hint.textContent="تعذّرت قراءة الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا ثم اضغط استخراج."});
 }
 function buySheet(mat,n){
   const m=matByName(mat)||mats[0];
-  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>تصوير ملصق البكرة</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"><label>نص الملصق (يُقرأ من الصورة تلقائيًا — أو الصقه هنا يدويًا)</label><textarea data-o="spoolText" rows="3" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button><p data-o="spoolHint" role="status">صوّر الملصق وسيقرأ التطبيق نصّه ويعبّي الحقول تلقائيًا؛ راجع البيانات قبل الحفظ.</p></div>
+  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><div class="grid"><button type="button" class="btn2 pri2" data-o="visionLaunch">مسح عبر Apple Vision</button><button type="button" class="btn2" data-o="visionPaste">استيراد النص المنسوخ</button></div><p class="muted">على الآيفون: يستخدم اختصار INCIRA Label Scanner. القراءة مجانية على الجهاز؛ إذا لم يرجع تلقائيًا، ارجع هنا واستورد النص المنسوخ.</p><label>تصوير ملصق البكرة</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"><label>نص الملصق (يُقرأ من الصورة تلقائيًا — أو الصقه هنا يدويًا)</label><textarea data-o="spoolText" rows="3" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button><p data-o="spoolHint" role="status">صوّر الملصق وسيقرأ التطبيق نصّه ويعبّي الحقول تلقائيًا؛ راجع البيانات قبل الحفظ.</p></div>
     <div><label>المادة</label><div class="in">${matSelect("mat",m.n)}</div></div>
     <div><label>اللون</label><div class="in"><input name="color" type="text" placeholder="مثلاً: أسود"></div></div>
     <div><label>عدد البكرات</label><div class="in"><input name="n" type="number" inputmode="numeric" min="1" step="1" value="${esc(n||1)}"></div></div>
@@ -2938,10 +2973,54 @@ function buySheet(mat,n){
     const upd=()=>{const kg=num(g("size").value)/1000||1, cnt=Math.max(1,Math.round(num(g("n").value,1)));res.innerHTML=`الإجمالي <b class="num">${esc(fmt(num(g("price").value)*cnt,2))} ${esc(S.cur)}</b> · سعر الكيلو بيصير <b class="num">${esc(fmt(num(g("price").value)/kg,2))}</b>`};
     ["n","size","price"].forEach(k=>g(k).addEventListener("input",upd));
     const photo=body.querySelector('[data-o="spoolPhoto"]'), preview=body.querySelector('[data-o="spoolPreview"]'), hint=body.querySelector('[data-o="spoolHint"]');
-    photo.onchange=()=>{const f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{preview.src=reader.result;preview.hidden=false};reader.onerror=()=>{hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f);spoolPhotoOCR(f,body,hint)};
+    const textArea=body.querySelector('[data-o="spoolText"]'), parseButton=body.querySelector('[data-o="parseSpool"]');
+    const dirty=new Set(), ownerAtMount=curUser()?.id, roleAtMount=curRole();
+    let open=true, seq=0, ownPending=null;
+    const invalidate=()=>{seq++;if(spoolVisionPending===ownPending)spoolVisionPending=null;ownPending=null;return seq};
+    const current=id=>open&&seq===id&&!storageBlocked&&curUser()?.id===ownerAtMount&&curRole()===roleAtMount;
+    const priced=()=>{const mm=matByName(g("mat").value);if(mm&&!dirty.has("price"))g("price").value=(mm.p*num(g("size").value,1000)/1000).toFixed(2)};
+    ["mat","size","color","price"].forEach(k=>{
+      const mark=()=>dirty.add(k);g(k).addEventListener("input",mark);g(k).addEventListener("change",mark);
+    });
+    textArea.addEventListener("input",invalidate);
+    const applyVision=(raw,id)=>{
+      if(!current(id))return;
+      invalidate();
+      const text=spoolVisionText(raw);
+      if(!text){hint.textContent="ما وصل نص ملصق صالح. شغّل الاختصار مرة ثانية أو الصق النص يدويًا.";return}
+      const before=Object.fromEntries(["mat","size","color","price"].map(k=>[k,g(k).value]));
+      textArea.value=text;parseButton.onclick();
+      const kept=[];
+      for(const k of ["mat","size","color"])if(dirty.has(k)){if(g(k).value!==before[k])kept.push(k);g(k).value=before[k]}
+      if(g("mat").value!==before.mat||g("size").value!==before.size)priced();
+      if(dirty.has("price"))g("price").value=before.price;
+      upd();
+      if(kept.length)hint.textContent+=" — أبقينا الخانات اللي عدلتها.";
+    };
+    body.querySelector('[data-o="visionLaunch"]').onclick=()=>{
+      const id=invalidate();
+      try{
+        const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
+        const h=location.hash, returnHash=/^#[a-z]+$/.test(h)?h:"#stock";
+        ownPending={nonce,expires:Date.now()+SPOOL_VISION_TTL,returnHash,apply:text=>applyVision(text,id)};
+        spoolVisionPending=ownPending;
+        hint.textContent="اختر أو صوّر الملصق في الاختصار. إذا لم يرجع التطبيق، ارجع له واستورد النص المنسوخ.";
+        location.href=spoolVisionLaunch(location.href,nonce);
+      }catch(e){invalidate();hint.textContent="افتح اختصار INCIRA Label Scanner، ثم ارجع واستورد النص المنسوخ."}
+    };
+    body.querySelector('[data-o="visionPaste"]').onclick=async()=>{
+      const id=invalidate();
+      try{
+        if(!navigator.clipboard||typeof navigator.clipboard.readText!=="function")throw new Error("clipboard");
+        const text=await navigator.clipboard.readText();
+        applyVision(text,id);
+      }catch(e){if(current(id)){hint.textContent="الصق النص المنسوخ في خانة نص الملصق واضغط استخراج.";textArea.focus()}}
+    };
+    photo.onchange=()=>{const id=invalidate(),f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{if(current(id)){preview.src=reader.result;preview.hidden=false}};reader.onerror=()=>{if(current(id))hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f);spoolPhotoOCR(f,body,hint,()=>current(id))};
     body.querySelector('[data-o="parseSpool"]').onclick=()=>{const t=body.querySelector('[data-o="spoolText"]').value;if(!t.trim()){hint.textContent="الصورة وحدها ما تكفي — انسخ نص الملصق من الصورة عبر Live Text والصقه هنا أولًا، بعدها اضغط استخراج";return}const found=[];const norm=t.toUpperCase();const tokens=norm.split(/[^A-Z0-9+_-]+/);const mm=[...mats].sort((a,b)=>b.n.length-a.n.length).find(x=>tokens.includes(x.n.toUpperCase())||tokens.some(tk=>{const hi=tk.lastIndexOf("-");return hi>0&&tk.slice(hi+1)===x.n.toUpperCase()}));if(mm){g("mat").value=mm.n;found.push("المادة")}const net=t.match(/(?:net\s*(?:weight|wt\.?)?|filament\s*weight|الوزن\s*الصافي)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(kg|grams?|g|كغ|غرام)(?![a-z])/i);const weights=[...t.matchAll(/(?:^|[\s:])(\d+(?:[.,]\d+)?)\s*(kg|grams?|g|كغ|غرام)(?![a-z])/gi)];const w=net||(!/gross|package|shipping|تغليف|إجمالي/i.test(t)&&weights.length===1?weights[0]:null);if(w){const v=Number(w[1].replace(",","."))*(/kg|كغ/i.test(w[2])?1000:1);if(v>0&&v<=20000){g("size").value=String(v);found.push("الوزن")}}const c=t.match(/\b(black|white|ivory|red|blue|green|yellow|pink|gray|grey|orange|purple|brown|beige)\b/i);if(c){g("color").value=c[1];found.push("اللون")}upd();hint.textContent=(found.length?"تم اقتراح: "+found.join("، "):"لم يتم التعرف على بيانات")+(weights.length&&!w?" — الوزن غير واضح، أدخل الوزن الصافي يدوياً.":"")};
 
-    g("mat").addEventListener("change",()=>{const mm=matByName(g("mat").value);if(mm)g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"");upd()});
+    parseButton.addEventListener("click",invalidate);
+    g("mat").addEventListener("change",()=>{priced();upd()});
     upd();
     body.querySelector('[data-o="ok"]').onclick=()=>{
       const mm=matByName(g("mat").value)||mats[0], cnt=Math.max(1,Math.round(num(g("n").value,1))), size=num(g("size").value,1000)||1000, price=num(g("price").value), color=g("color").value.trim();
@@ -2951,6 +3030,7 @@ function buySheet(mat,n){
       shop.forEach(s=>{if(!s.done&&s.text.includes(mm.n))s.done=true});writeLS(K.shop,shop);
       saveStock();closeSheet();refreshAll();renderParts();renderMats();toast(`انضافت ${cnt} بكرة ${mm.n} ✓`);
     };
+    return ()=>{open=false;invalidate()};
   });
 }
 /* Prefill for «فشلت الطبعة» opened from an order (8.11.6): the spool the
@@ -5033,6 +5113,7 @@ $("fromIdea").onclick=()=>{
 
 /* ============ routing ============ */
 function route(){
+  if(spoolVisionReturn(location.hash))return;
   if(storageBlocked)return;
   let v=location.hash.slice(1);
   if(/^s(p)?-/.test(v)){const s=codeToSpool("#"+v,{allowBareHash:true});history.replaceState(null,"","#stock");route();if(s)resolveSpoolCode(s,spoolSheet);return}

@@ -15,6 +15,15 @@
     "حاول ثانية":"Try again","خدمة وارد الطبعات غير مفعّلة في الخادم.":"The print inbox is not enabled on the server.",
     "اختَر الطلب إذا كانت هذه الطبعة تكمل كل قطعه. سيُخصم الاستهلاك من البكرة المعيّنة أو يُسوّى الخصم السابق، ويصبح الطلب جاهزاً. إذا لم تتطابق البيانات لن يتغير شيء.":"Select an order only if this print completes all of its parts. The assigned spool will be charged (or its previous charge reconciled) and the order set to Ready. Mismatched data will not be changed."
   });
+  Object.assign(DICT,{
+    "مسح عبر Apple Vision":"Scan with Apple Vision","استيراد النص المنسوخ":"Import copied text",
+    "على الآيفون: يستخدم اختصار INCIRA Label Scanner. القراءة مجانية على الجهاز؛ إذا لم يرجع تلقائيًا، ارجع هنا واستورد النص المنسوخ.":"On iPhone: uses the INCIRA Label Scanner shortcut. Recognition is free and on-device; if it does not return automatically, return here and import the copied text.",
+    "ارجع إلى شاشة اشتريت بكرات واستورد النص المنسوخ.":"Return to Add spools and import the copied text.",
+    "ما وصل نص ملصق صالح. شغّل الاختصار مرة ثانية أو الصق النص يدويًا.":"No valid label text received. Run the shortcut again or paste the text manually.",
+    "اختر أو صوّر الملصق في الاختصار. إذا لم يرجع التطبيق، ارجع له واستورد النص المنسوخ.":"Select or photograph the label in the shortcut. If the app does not reopen, return to it and import copied text.",
+    "افتح اختصار INCIRA Label Scanner، ثم ارجع واستورد النص المنسوخ.":"Open the INCIRA Label Scanner shortcut, then return and import the copied text.",
+    "الصق النص المنسوخ في خانة نص الملصق واضغط استخراج.":"Paste the copied text into the label text field and tap Extract."
+  });
   const UNIT={"كغ":"kg","ساعة":"h","ك.و.س":"kWh"};
   const PATTERNS=[
     [/^(.*?)\s*درهم\/(كغ|ساعة|ك\.و\.س)$/,(m,a,u)=>(a?a+" ":"")+"AED/"+UNIT[u]],
