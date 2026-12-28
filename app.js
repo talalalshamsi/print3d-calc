@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.11.7";
+const APP_VERSION="8.11.8";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -2925,11 +2925,43 @@ function spoolPhotoOCR(file,body,hint){
     body.querySelector('[data-o="parseSpool"]').click();
   }).catch(()=>{hint.textContent="تعذّرت قراءة الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا ثم اضغط استخراج."});
 }
-function buySheet(mat,n){
+/* 8.11.8: نص الملصق يجي من قراءة آبل على الآيفون نفسه — «مسح النص» داخل
+   الخانة، أو اختصار آيفون يحط النص في الحافظة (لصق) أو في الرابط (#label=).
+   يعبّي الحقول اللي ما عدّلتها بيدك فقط، يلوّنها، وما يضيف للمخزون إلا بضغطتك. */
+const SPOOL_EMPTY_HINT="الصورة وحدها ما تكفي — اضغط في خانة النص واختر «مسح النص» (Scan Text) من الآيفون، أو الصق نص الملصق، والحقول تتعبى بنفسها";
+function spoolLabelApply(t,ctx){
+  const {g,mats,hint,upd}=ctx, touched=ctx.touched||new Set(), mark=ctx.mark||(()=>{});
+  if(!String(t||"").trim()){hint.textContent=SPOOL_EMPTY_HINT;return null}
+  const r=IncSpoolLabel.parse(t,mats.map(x=>x.n));
+  const found=[];
+  if(r.mat&&!touched.has("mat")){g("mat").value=r.mat;found.push("المادة");mark("mat")}
+  if(r.grams&&!touched.has("size")){g("size").value=String(r.grams);found.push("الوزن");mark("size")}
+  if(r.color&&!touched.has("color")){g("color").value=r.color;found.push("اللون");mark("color")}
+  if(found.includes("المادة")&&ctx.onMat)ctx.onMat();
+  upd();
+  const extra=[];
+  if(r.brand)extra.push(r.brand);
+  if(r.diameter)extra.push("القطر "+r.diameter+" مم");
+  if(r.temp)extra.push("حرارة الطباعة "+r.temp[0]+"–"+r.temp[1]+"°");
+  if(r.bed)extra.push("السرير "+r.bed[0]+"–"+r.bed[1]+"°");
+  let msg=(found.length?"تم اقتراح: "+found.join("، "):"لم يتم التعرف على بيانات")+(r.weightUnclear?" — الوزن غير واضح، أدخل الوزن الصافي يدوياً.":"");
+  if(r.matUnknown&&!r.mat)msg+=" — المادة "+r.matUnknown+" مب موجودة في موادك، اخترها أو أضفها من الإعدادات.";
+  if(r.diameter&&r.diameter!=="1.75")msg+=" — انتبه: قطر "+r.diameter+" مم.";
+  if(extra.length)msg+=" · "+extra.join(" · ");
+  hint.textContent=msg;
+  return r;
+}
+// The Shortcut leaves the label text in the clipboard; one tap brings it in.
+function spoolPasteInto(area,hint,apply){
+  const done=t=>{t=String(t||"").slice(0,IncSpoolLabel.MAX);if(!t.trim()){hint.textContent="الحافظة فاضية — شغّل اختصار «ملصق بكرة» أول، أو اضغط في الخانة واختر «مسح النص».";area.focus();return}area.value=t;apply()};
+  if(navigator.clipboard&&navigator.clipboard.readText){navigator.clipboard.readText().then(done).catch(()=>{hint.textContent="ما قدرت أقرأ الحافظة — اضغط مطولًا في خانة النص واختر «لصق».";area.focus()});return}
+  hint.textContent="اضغط مطولًا في خانة النص واختر «لصق».";area.focus();
+}
+function buySheet(mat,n,labelText){
   const m=matByName(mat)||mats[0];
-  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>تصوير ملصق البكرة</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"><label>نص الملصق (يُقرأ من الصورة تلقائيًا — أو الصقه هنا يدويًا)</label><textarea data-o="spoolText" rows="3" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button><p data-o="spoolHint" role="status">صوّر الملصق وسيقرأ التطبيق نصّه ويعبّي الحقول تلقائيًا؛ راجع البيانات قبل الحفظ.</p></div>
+  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>نص الملصق</label><textarea data-o="spoolText" rows="3" maxlength="4000" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><p class="note">في الآيفون: اضغط في الخانة واختر «مسح النص» ووجّه الكاميرا على الملصق، أو استخدم اختصار «ملصق بكرة» ثم «لصق». الحقول تتعبى بنفسها.</p><div class="btnrow"><button type="button" class="btn2" data-o="pasteSpool">لصق نص الملصق</button><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button></div><p data-o="spoolHint" role="status">راجع البيانات قبل الحفظ.</p><p class="note bad" data-o="spoolSafari" hidden>هذي صفحة Safari، مب تطبيق INCIRA المثبت. مخزون Safari منفصل عن مخزون التطبيق، فالبكرة تنضاف هنا بس.</p><label>أو صوّر الملصق (قراءة تجريبية داخل التطبيق، أبطأ وأقل دقة)</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"></div>
     <div><label>المادة</label><div class="in">${matSelect("mat",m.n)}</div></div>
-    <div><label>اللون</label><div class="in"><input name="color" type="text" placeholder="مثلاً: أسود"></div></div>
+    <div><label>اللون</label><div class="in"><input name="color" type="text" maxlength="40" placeholder="مثلاً: أسود"></div></div>
     <div><label>عدد البكرات</label><div class="in"><input name="n" type="number" inputmode="numeric" min="1" step="1" value="${esc(n||1)}"></div></div>
     <div><label>وزن البكرة</label><div class="in"><input name="size" type="number" inputmode="decimal" min="1" step="any" value="1000"><span>غرام</span></div></div>
     <div class="full"><label>سعر البكرة الوحدة</label><div class="in"><input name="price" type="number" inputmode="decimal" min="0" step="any" value="${esc(fmt(m.p,0).replace(/,/g,""))}"><span>${esc(S.cur)}</span></div></div>
@@ -2937,11 +2969,22 @@ function buySheet(mat,n){
     const g=k=>body.querySelector(`[name="${k}"]`), res=body.querySelector('[data-o="res"]');
     const upd=()=>{const kg=num(g("size").value)/1000||1, cnt=Math.max(1,Math.round(num(g("n").value,1)));res.innerHTML=`الإجمالي <b class="num">${esc(fmt(num(g("price").value)*cnt,2))} ${esc(S.cur)}</b> · سعر الكيلو بيصير <b class="num">${esc(fmt(num(g("price").value)/kg,2))}</b>`};
     ["n","size","price"].forEach(k=>g(k).addEventListener("input",upd));
-    const photo=body.querySelector('[data-o="spoolPhoto"]'), preview=body.querySelector('[data-o="spoolPreview"]'), hint=body.querySelector('[data-o="spoolHint"]');
+    // Fields the user changed by hand keep their value; label text never overwrites them.
+    const touched=new Set();
+    const mark=k=>{const w=g(k)&&g(k).closest(".in");if(w)w.classList.add("filled")};
+    ["mat","color","size","price"].forEach(k=>{const el=g(k);const on=()=>{touched.add(k);const w=el.closest(".in");if(w)w.classList.remove("filled")};el.addEventListener("input",on);el.addEventListener("change",on)});
+    const matPrice=()=>{const mm=matByName(g("mat").value);if(mm&&!touched.has("price"))g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"")};
+    const photo=body.querySelector('[data-o="spoolPhoto"]'), preview=body.querySelector('[data-o="spoolPreview"]'), hint=body.querySelector('[data-o="spoolHint"]'), area=body.querySelector('[data-o="spoolText"]');
+    const apply=()=>spoolLabelApply(area.value,{g,mats,hint,upd,touched,mark,onMat:matPrice});
     photo.onchange=()=>{const f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{preview.src=reader.result;preview.hidden=false};reader.onerror=()=>{hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f);spoolPhotoOCR(f,body,hint)};
-    body.querySelector('[data-o="parseSpool"]').onclick=()=>{const t=body.querySelector('[data-o="spoolText"]').value;if(!t.trim()){hint.textContent="الصورة وحدها ما تكفي — انسخ نص الملصق من الصورة عبر Live Text والصقه هنا أولًا، بعدها اضغط استخراج";return}const found=[];const norm=t.toUpperCase();const tokens=norm.split(/[^A-Z0-9+_-]+/);const mm=[...mats].sort((a,b)=>b.n.length-a.n.length).find(x=>tokens.includes(x.n.toUpperCase())||tokens.some(tk=>{const hi=tk.lastIndexOf("-");return hi>0&&tk.slice(hi+1)===x.n.toUpperCase()}));if(mm){g("mat").value=mm.n;found.push("المادة")}const net=t.match(/(?:net\s*(?:weight|wt\.?)?|filament\s*weight|الوزن\s*الصافي)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(kg|grams?|g|كغ|غرام)(?![a-z])/i);const weights=[...t.matchAll(/(?:^|[\s:])(\d+(?:[.,]\d+)?)\s*(kg|grams?|g|كغ|غرام)(?![a-z])/gi)];const w=net||(!/gross|package|shipping|تغليف|إجمالي/i.test(t)&&weights.length===1?weights[0]:null);if(w){const v=Number(w[1].replace(",","."))*(/kg|كغ/i.test(w[2])?1000:1);if(v>0&&v<=20000){g("size").value=String(v);found.push("الوزن")}}const c=t.match(/\b(black|white|ivory|red|blue|green|yellow|pink|gray|grey|orange|purple|brown|beige)\b/i);if(c){g("color").value=c[1];found.push("اللون")}upd();hint.textContent=(found.length?"تم اقتراح: "+found.join("، "):"لم يتم التعرف على بيانات")+(weights.length&&!w?" — الوزن غير واضح، أدخل الوزن الصافي يدوياً.":"")};
-
-    g("mat").addEventListener("change",()=>{const mm=matByName(g("mat").value);if(mm)g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"");upd()});
+    body.querySelector('[data-o="parseSpool"]').onclick=()=>apply();
+    // «مسح النص» or a paste lands in the field: fill the fields by themselves.
+    let autoT=0;area.addEventListener("input",()=>{clearTimeout(autoT);if(area.value.trim())autoT=setTimeout(apply,350)});
+    body.querySelector('[data-o="pasteSpool"]').onclick=()=>spoolPasteInto(area,hint,apply);
+    const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+    if(labelText!=null&&isIOS&&navigator.standalone===false)body.querySelector('[data-o="spoolSafari"]').hidden=false;
+    if(labelText!=null){area.value=String(labelText).slice(0,IncSpoolLabel.MAX);if(area.value.trim())apply();else hint.textContent="وصل الاختصار بدون نص — صوّر الملصق أقرب وبإضاءة أفضل.";}
+    g("mat").addEventListener("change",()=>{matPrice();upd()});
     upd();
     body.querySelector('[data-o="ok"]').onclick=()=>{
       const mm=matByName(g("mat").value)||mats[0], cnt=Math.max(1,Math.round(num(g("n").value,1))), size=num(g("size").value,1000)||1000, price=num(g("price").value), color=g("color").value.trim();
@@ -2998,6 +3041,7 @@ function failSheet(pref){
   });
 }
 $("buyBtn").onclick=()=>buySheet();
+$("buyPasteBtn").onclick=()=>{buySheet();const b=$("sheetBody").querySelector('[data-o="pasteSpool"]');if(b)b.click()};
 $("failBtn").onclick=()=>failSheet();
 $("shopAuto").addEventListener("click",e=>{const b=e.target.closest("button[data-buy]");if(b)buySheet(b.dataset.buy,+b.dataset.n)});
 $("shopForm").addEventListener("submit",e=>{e.preventDefault();const t=$("shopInput").value.trim();if(!t)return;shop.push({id:uid(),text:t,done:false});$("shopInput").value="";writeLS(K.shop,shop);renderStock()});
@@ -5036,6 +5080,9 @@ function route(){
   if(storageBlocked)return;
   let v=location.hash.slice(1);
   if(/^s(p)?-/.test(v)){const s=codeToSpool("#"+v,{allowBareHash:true});history.replaceState(null,"","#stock");route();if(s)resolveSpoolCode(s,spoolSheet);return}
+  // 8.11.8: the iPhone Shortcut hands over the spool label text (#label=…).
+  // Read it once, drop it from the address, then open «اشتريت بكرات» filled.
+  if(/^label=/.test(v)){const t=IncSpoolLabel.fromHash(v);history.replaceState(null,"",location.pathname+location.search+"#stock");route();if(!roleBlocksView("stock"))buySheet(undefined,undefined,t==null?"":t);return}
   // V8.7: a notification opens the order card itself (#order/<reference>).
   const om=v.match(/^order\/([A-Za-z0-9-]{1,64})$/);
   if(om){history.replaceState(null,"","#home");route();if(!roleBlocksView("calc"))openInboxOrder(om[1]);return}
