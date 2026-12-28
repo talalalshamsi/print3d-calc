@@ -229,12 +229,3 @@ SOFTWARE.
    See the License for the specific language governing permissions and
    limitations under the License.
 
-
-== Tesseract.js 5.1.1 + tesseract.js-core 5.1.0 (ocr/) — https://github.com/naptha/tesseract.js ==
-Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
-The OCR engine (Tesseract, https://github.com/tesseract-ocr/tesseract) and the
-English language data (tessdata_fast, https://github.com/tesseract-ocr/tessdata_fast)
-are also Apache License 2.0. All OCR runs on the device; no image or text is
-sent to any external service. The traineddata ships gzip-compressed and
-base64-encoded as text (ocr/lang/eng.traineddata.gz.b64) and is decoded
-locally by ocr/ocr-worker.js at first use.

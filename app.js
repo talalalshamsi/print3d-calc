@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.11.7";
+const APP_VERSION="8.11.8";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -2902,28 +2902,46 @@ function editSpoolSheet(s){
     body.querySelector('[data-o="del"]').onclick=()=>{const i=spools.indexOf(s);spools.splice(i,1);saveStock();closeSheet();refreshAll();renderParts();toast("انحذفت البكرة","تراجع",()=>{spools.splice(i,0,s);saveStock();refreshAll();renderParts()})};
   });
 }
-/* قراءة ملصق البكرة من الصورة نفسها (OCR على الجهاز — Tesseract.js محلي).
-   المحرك وبيانات اللغة ملفات داخل التطبيق تُحمّل كسولًا عند أول صورة فقط،
-   ولا يخرج أي شيء لخدمة خارجية. النص المُتعرَّف عليه يُعرض في حقل النص
-   كما هو مكتوب، ثم يعمل عليه منطق الاستخراج القائم نفسه. */
-let spoolOcrLib=null;
-async function spoolOCRRecognize(file){
-  if(!spoolOcrLib)spoolOcrLib=loadScript("ocr/tesseract.min.js");
-  await spoolOcrLib;
-  if(typeof Tesseract==="undefined")throw new Error("ocr-unavailable");
-  const base=new URL("ocr/",location.href).href;
-  const worker=await Tesseract.createWorker("eng",Tesseract.OEM.LSTM_ONLY,{workerPath:base+"ocr-worker.js",corePath:base,langPath:base+"lang",cacheMethod:"none",logger:()=>{}});
-  try{const out=await worker.recognize(file);return String(out&&out.data&&out.data.text||"")}
-  finally{try{await worker.terminate()}catch(e){}}
+/* قراءة ملصق البكرة من الصورة نفسها (خادم INCIRA — نموذج رؤية).
+   التطبيق يصغّر الصورة ويرسلها إلى مسار /pro/spool-read بمفتاح الجهاز،
+   والخادم يرجع نص الملصق كما هو مكتوب. النص يهبط في حقل النص كما هو،
+   ثم يعمل عليه منطق الاستخراج القائم نفسه. لا محرك قراءة داخل التطبيق،
+   ولا تُحفظ الصورة أو النص في أي مكان. */
+function spoolDownscale(file){
+  return new Promise((ok,no)=>{
+    const url=URL.createObjectURL(file);
+    const img=new Image();
+    img.onload=()=>{
+      try{
+        const MAX=1600,scale=Math.min(1,MAX/Math.max(img.naturalWidth||1,img.naturalHeight||1));
+        const w=Math.max(1,Math.round((img.naturalWidth||1)*scale)),h=Math.max(1,Math.round((img.naturalHeight||1)*scale));
+        const c=document.createElement("canvas");c.width=w;c.height=h;
+        c.getContext("2d").drawImage(img,0,0,w,h);
+        URL.revokeObjectURL(url);
+        const dataUrl=c.toDataURL("image/jpeg",0.85);
+        ok({image:dataUrl.slice(dataUrl.indexOf(",")+1),mime:"image/jpeg"});
+      }catch(e){URL.revokeObjectURL(url);no(e)}
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);no(new Error("image"))};
+    img.src=url;
+  });
 }
-function spoolPhotoOCR(file,body,hint){
+async function spoolServerRead(file){
+  const token=proDeviceToken();
+  if(!token)throw new Error("signed-out");
+  const payload=await spoolDownscale(file);
+  const r=await proDeviceCall("/pro/spool-read",{method:"POST",token,body:payload});
+  if(!r.ok)throw new Error("spool-read-"+r.status);
+  const text=String(r.data.text||"").trim();
+  if(!text)throw new Error("spool-read-empty");
+  return text;
+}
+function spoolPhotoRead(file,body,hint){
   hint.textContent="أقرأ الصورة…";
-  spoolOCRRecognize(file).then(text=>{
-    const clean=String(text||"").trim();
-    if(!clean){hint.textContent="ما قدرت أقرأ نصًا واضحًا من الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا.";return}
-    body.querySelector('[data-o="spoolText"]').value=clean;
+  spoolServerRead(file).then(text=>{
+    body.querySelector('[data-o="spoolText"]').value=text;
     body.querySelector('[data-o="parseSpool"]').click();
-  }).catch(()=>{hint.textContent="تعذّرت قراءة الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا ثم اضغط استخراج."});
+  }).catch(()=>{hint.textContent="تعذّرت قراءة الصورة — الصق نص الملصق يدويًا ثم اضغط استخراج."});
 }
 function buySheet(mat,n){
   const m=matByName(mat)||mats[0];
@@ -2938,7 +2956,7 @@ function buySheet(mat,n){
     const upd=()=>{const kg=num(g("size").value)/1000||1, cnt=Math.max(1,Math.round(num(g("n").value,1)));res.innerHTML=`الإجمالي <b class="num">${esc(fmt(num(g("price").value)*cnt,2))} ${esc(S.cur)}</b> · سعر الكيلو بيصير <b class="num">${esc(fmt(num(g("price").value)/kg,2))}</b>`};
     ["n","size","price"].forEach(k=>g(k).addEventListener("input",upd));
     const photo=body.querySelector('[data-o="spoolPhoto"]'), preview=body.querySelector('[data-o="spoolPreview"]'), hint=body.querySelector('[data-o="spoolHint"]');
-    photo.onchange=()=>{const f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{preview.src=reader.result;preview.hidden=false};reader.onerror=()=>{hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f);spoolPhotoOCR(f,body,hint)};
+    photo.onchange=()=>{const f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{preview.src=reader.result;preview.hidden=false};reader.onerror=()=>{hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f);spoolPhotoRead(f,body,hint)};
     body.querySelector('[data-o="parseSpool"]').onclick=()=>{const t=body.querySelector('[data-o="spoolText"]').value;if(!t.trim()){hint.textContent="الصورة وحدها ما تكفي — انسخ نص الملصق من الصورة عبر Live Text والصقه هنا أولًا، بعدها اضغط استخراج";return}const found=[];const norm=t.toUpperCase();const tokens=norm.split(/[^A-Z0-9+_-]+/);const mm=[...mats].sort((a,b)=>b.n.length-a.n.length).find(x=>tokens.includes(x.n.toUpperCase())||tokens.some(tk=>{const hi=tk.lastIndexOf("-");return hi>0&&tk.slice(hi+1)===x.n.toUpperCase()}));if(mm){g("mat").value=mm.n;found.push("المادة")}const net=t.match(/(?:net\s*(?:weight|wt\.?)?|filament\s*weight|الوزن\s*الصافي)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(kg|grams?|g|كغ|غرام)(?![a-z])/i);const weights=[...t.matchAll(/(?:^|[\s:])(\d+(?:[.,]\d+)?)\s*(kg|grams?|g|كغ|غرام)(?![a-z])/gi)];const w=net||(!/gross|package|shipping|تغليف|إجمالي/i.test(t)&&weights.length===1?weights[0]:null);if(w){const v=Number(w[1].replace(",","."))*(/kg|كغ/i.test(w[2])?1000:1);if(v>0&&v<=20000){g("size").value=String(v);found.push("الوزن")}}const c=t.match(/\b(black|white|ivory|red|blue|green|yellow|pink|gray|grey|orange|purple|brown|beige)\b/i);if(c){g("color").value=c[1];found.push("اللون")}upd();hint.textContent=(found.length?"تم اقتراح: "+found.join("، "):"لم يتم التعرف على بيانات")+(weights.length&&!w?" — الوزن غير واضح، أدخل الوزن الصافي يدوياً.":"")};
 
     g("mat").addEventListener("change",()=>{const mm=matByName(g("mat").value);if(mm)g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"");upd()});
