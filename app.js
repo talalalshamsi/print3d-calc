@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.11.6";
+const APP_VERSION="8.11.7";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -1385,7 +1385,7 @@ async function ledgerSyncOnce(fetchImpl){
       for(const batch of LG.batches(ops)){
         LG.markSent(ledger,batch);
         if(!ledgerSave())return storeStop(); // the attempt is on record before it leaves the device, or it does not leave
-        const r=await proDeviceCall("/pro/ledger/push",{method:"POST",body:{client:ledger.client,ops:batch.map(op=>LG.wire(op,ledgerToWire))},token},fetchImpl);
+        const r=await proDeviceCall("/pro/ledger/push",{method:"POST",body:{client:ledger.client,printSyncProtocol:1,ops:batch.map(op=>LG.wire(op,ledgerToWire))},token},fetchImpl);
         if(!r.ok||!Array.isArray(r.data.results)||r.data.results.length!==batch.length)return ledgerFail(r);
         batch.forEach((op,i)=>{
           const res=r.data.results[i]&&r.data.results[i].record?{...r.data.results[i],record:ledgerIn({kind:op.kind,...r.data.results[i].record})}:r.data.results[i];
@@ -1429,6 +1429,7 @@ const LEDGER_KIND_AR={job:"طلب",svc:"طلب خدمة",spool:"بكرة",acc:"�
 function ledgerConflictText(c){
   const what=LEDGER_KIND_AR[c.kind]||"سجل",name=ledgerName(c.kind,c.mine||c.theirs)||(c.kind==="cust"?String(c.rid).replace(/^n:/,""):"");
   const label=what+(name?" «"+name+"»":"");
+  if(c.note==="print-sync-review")return label+" تغيّر بسبب ربط طبعة. النسخة السابقة محفوظة للمراجعة؛ سوّ المخزون بالوزن دون إعادة الخصم.";
   if(c.note==="kept-theirs")return label+" تغيّر من جهاز ثاني، فخليت النسخة الأحدث وحفظت نسخة هالجهاز هنا.";
   if(c.note==="kept-mine")return label+" كان على هالجهاز أحدث، فرفعته وحفظت النسخة الثانية هنا.";
   if(c.note==="deleted-elsewhere")return label+" انحذف من جهاز ثاني، وخليته لأنك عدّلته هنا.";
@@ -1474,7 +1475,7 @@ function renderLedger(){
   if(ledger.held.length)html+='<div class="card"><p class="note bad">انحذف من هالجهاز '+ledger.held.length+' سجل مرة وحدة، وما حذفتهم من الدفتر للحين.</p><div class="btnrow"><button type="button" class="btn2" id="ledgerHeldBack">رجّعهم لهالجهاز</button><button type="button" class="btn2" id="ledgerHeldOk">احذفهم من الدفتر بعد</button></div></div>';
   const open=ledger.conflicts.filter(c=>!c.resolved),info=ledger.conflicts.filter(c=>c.resolved&&!c.seen);
   if(open.length||info.length){
-    html+='<h3>تعارضات</h3><ul class="clist">'+[...open,...info].slice(0,15).map(c=>'<li><div><p>'+esc(ledgerConflictText(c))+'</p><small>'+esc(new Date(c.at).toLocaleString("ar"))+'</small></div><div class="btnrow">'+(!c.resolved&&c.mine?'<button type="button" class="btn2 sm" data-ledger-mine="'+esc(c.id)+'">رجّع نسخة هالجهاز</button>':'')+'<button type="button" class="btn2 sm" data-ledger-ok="'+esc(c.id)+'">تمام</button></div></li>').join("")+'</ul>';
+    html+='<h3>تعارضات</h3><ul class="clist">'+[...open,...info].slice(0,15).map(c=>'<li><div><p>'+esc(ledgerConflictText(c))+'</p><small>'+esc(new Date(c.at).toLocaleString("ar"))+'</small></div><div class="btnrow">'+(!c.resolved&&c.mine&&c.note!=="print-sync-review"?'<button type="button" class="btn2 sm" data-ledger-mine="'+esc(c.id)+'">رجّع نسخة هالجهاز</button>':'')+'<button type="button" class="btn2 sm" data-ledger-ok="'+esc(c.id)+'">تمام</button></div></li>').join("")+'</ul>';
   }
   if(open.length>1)html+='<div class="btnrow"><button type="button" class="btn2" id="ledgerOkAll">تمام للكل (أخلي النسخ اللي على الشاشة)</button></div>';
   if(ledger.quarantined)html+='<p class="note bad">'+ledger.quarantined+' سجل من الدفتر ما قدرت أعرضه على هالجهاز لأن شكله غير سليم. ما خزنته هنا عشان ما يخرب التطبيق، ونسخته محفوظة في الدفتر.</p>';
@@ -2411,6 +2412,7 @@ function commitJob(q){
   const name=draft.name.trim()||`طلب ${jobs.length+1}`;
   const before=clone({jobs,spools,log,draft,audit});
   const stockChanged=!!(ex&&ex.used&&(!stockSignature(ex.d)||stockSignature(ex.d)!==stockSignature(draft)));
+  if(stockChanged&&ex.printSync){toast("استهلاك هذه الطبعة مسجل من الطابعة — صالح المخزون بالوزن ولا تعد خصم الطلب.");return}
   try{
     delete draft.reprice;
     if(ex){
@@ -2685,6 +2687,7 @@ function setStatus(j,st,opts={}){
   const prev=j.st;if(prev===st)return;
   if(!allowed(PRO.statusPerm(st),`تغيير الحالة إلى «${STATUS[st]}»`))return;
   const move=PRO.stockMove(prev,st,!!j.used,opts.printed);
+  if(j.printSync&&(!["ready","done","cancel"].includes(st)||move==="restore"||move==="use"||move==="ask")){toast("هذه الطبعة مسجلة من الطابعة — لا يرجع استهلاكها تلقائياً.");return}
   if(move==="ask"){
     sheet("إلغاء طلب قيد الإنتاج",`<p class="note">الطلب «${esc(j.name)}» انخصم فلامنته لما بدأ الإنتاج. هل انطبع شي فعلاً؟</p>
       <div class="btnrow"><button type="button" class="btn2" data-o="back">ما انطبع، رجّع الفلامنت للمخزون</button><button type="button" class="btn2 warn" data-o="keep">انطبع أو انهدر، لا ترجعه</button></div>`,body=>{
@@ -2974,7 +2977,8 @@ function jobFailPref(j){
 function failSheet(pref){
   if(!spools.length){toast("سجّل بكراتك أول");return}
   const pf=pref&&typeof pref==="object"?pref:{spool:pref};
-  const printing=jobs.filter(isOpen);
+  if(pf.job&&jobs.some(j=>j.id===pf.job&&j.printSync)){toast("استهلاك هذه الطبعة مسجّل من الطابعة — سجّل الهدر الإضافي منفصلًا من المخزون.");return}
+  const printing=jobs.filter(j=>isOpen(j)&&!j.printSync);
   sheet("طبعة فشلت",`<p class="note">سجّل الفلامنت اللي راح، عشان يكون المخزون صحيح وتعرف نسبة الفشل الحقيقية عندك.</p>
     <div class="grid">
       <div class="full"><label>من أي بكرة</label><div class="in"><select name="sp">${spools.map(s=>`<option value="${esc(s.id)}"${s.id===pf.spool?" selected":""}>${esc(spoolLabel(s))}</option>`).join("")}</select></div></div>
@@ -2985,8 +2989,9 @@ function failSheet(pref){
     const g=k=>body.querySelector(`[name="${k}"]`);
     body.querySelector('[data-o="ok"]').onclick=()=>{
       const s=spools.find(x=>x.id===g("sp").value), w=num(g("g").value);if(!s||!(w>0)){toast("اكتب كم غرام راح");return}
-      const take=Math.min(s.left,w);s.left=+(s.left-take).toFixed(1);
       const j=jobs.find(x=>x.id===g("job").value);
+      if((pf.job&&jobs.some(x=>x.id===pf.job&&x.printSync))||j?.printSync){toast("استهلاك هذه الطبعة مسجّل من الطابعة — سجّل الهدر الإضافي منفصلًا من المخزون.");return}
+      const take=Math.min(s.left,w);s.left=+(s.left-take).toFixed(1);
       addLog({type:"fail",mat:s.mat,spool:s.id,g:take,job:j?j.id:"",note:[j&&j.name,g("note").value.trim()].filter(Boolean).join(" · ")});
       saveStock();closeSheet();refreshAll();renderParts();toast(`انسجلت · راح ${gtxt(take)} من ${s.mat}`);
     };
@@ -3419,7 +3424,7 @@ function renderBadges(){
   const bo=$("bOrders");bo.textContent=open.length;bo.hidden=!open.length;bo.classList.toggle("warn",late);
   const n=shopAuto().length+shop.filter(s=>!s.done).length, bs=$("bStock");bs.textContent=n;bs.hidden=!n;
 }
-function refreshAll(){renderJobs();renderStock();renderHome();renderNeed();renderBadges();renderFailHint();renderOL();if(typeof renderPro==="function")renderPro();renderInbox()}
+function refreshAll(){renderJobs();renderStock();renderHome();renderNeed();renderBadges();renderFailHint();renderOL();if(typeof renderPro==="function")renderPro();renderInbox();renderPrintInbox()}
 /* ---------- V8.7 «الوارد»: website and WhatsApp orders in one place ----------
    Orders arrive from the orders Worker (read-only sync) as web-pending
    service records with the same reference as the site. A 3D-print request
@@ -3476,6 +3481,95 @@ function renderInbox(){
   $("inboxSum").textContent=webSyncHasToken()||webSyncRemembered(pro.cur)||webSyncDeviceToken()?(cfg.lastOkAt?"آخر مزامنة "+new Date(cfg.lastOkAt).toLocaleTimeString("ar-AE",{hour:"2-digit",minute:"2-digit"}):"المزامنة جاهزة"):"المزامنة تحتاج دخول «أجهزتي» أو مفتاح القراءة";
   $("inboxList").innerHTML=rows.length?rows.slice(0,8).map(x=>'<li><button type="button" class="linkrow" data-inbox="'+esc(x.id)+'"><b>'+esc(x.name)+'</b> · '+esc(SVC_TYPES[x.type]||"طلب")+' · '+(num(x.price)>0?'<span class="num">'+esc(fmt(x.price,2))+'</span> '+esc(S.cur):'بانتظار التسعير')+'<br><small class="note0">مرجع '+esc(String(x.webId||x.id).slice(0,8))+(x.due?' · '+esc(x.due):'')+'</small></button></li>').join(""):'<li class="note0">ما فيه طلبات جديدة.</li>';
 }
+/* BEGIN PRINT INBOX — completed SimplyPrint jobs, owner confirms one link.
+   Only the existing device credential is sent. No provider key on the app,
+   no local stock writes: the Worker owns the atomic ledger transaction. */
+const PRINT_INBOX_ERRORS={
+  "order-state":"الطلب لازم يكون مؤكّد أو قيد التصميم أو الإنتاج، وغير مربوط بطبعة سابقة.",
+  "spool-or-weight":"عيّن نفس البكرة للقطع واكتب الأوزان أولاً.",
+  "multicolor-or-usage":"بيانات الاستهلاك ناقصة أو متعددة البكرات؛ ما خصمنا شيئاً.",
+  "spool-data":"راجع بيانات البكرة.",
+  "density-or-usage":"الغرامات غير صالحة أو تحتاج كثافة وقطر معتمدين.",
+  "prior-movement":"فيه حركة سابقة تحتاج مصالحة يدوية.",
+  "prior-deduction":"الخصم السابق ما يطابق سجله؛ ما خصمنا مرة ثانية.",
+  "shortage-or-capacity":"المخزون غير كافٍ أو نتيجة المصالحة تتجاوز سعة البكرة.",
+  "snapshot-changed":"بيانات استهلاك الطبعة تغيّرت؛ حدّث الوارد وراجعها.",
+  "stale":"الطلب أو البكرة تغيّر. حدّث الوارد وراجع الاختيار.",
+  "ledger-conflict-or-paused":"الدفتر موقوف أو السجل تغيّر؛ ما تم أي خصم.",
+  "already-linked":"الطبعة مربوطة بطلب آخر.",
+  "disabled":"ربط الطابعة غير مفعّل."
+};
+function printInboxAllowed(){return curRole()==="owner"&&!storageBlocked&&!!proDeviceToken()}
+function printInboxOrders(){return jobs.filter(j=>["confirmed","design","printing"].includes(j.st)&&!j.printSync)}
+function renderPrintInbox(){
+  const card=$("printInboxCard");if(card){card.hidden=curRole()!=="owner";$("printInboxOpen").disabled=storageBlocked}
+}
+function printInboxSlotText(x){
+  return typeof x.grams==="number"&&x.grams>0?esc(gtxt(x.grams)):(typeof x.mm==="number"?esc(fmt(x.mm,0))+" مم":"الاستهلاك غير متاح");
+}
+async function openPrintInbox(before=0){
+  if(!printInboxAllowed()){toast("ادخل من «أجهزتي» لفتح وارد طبعات");return}
+  const token=proDeviceToken(),profile=pro.cur;
+  let live=true,busy=false;
+  sheet("وارد طبعات",'<p class="note">أحمّل الطبعات المكتملة…</p>',body=>{
+    const valid=()=>live&&printInboxAllowed()&&pro.cur===profile&&proDeviceToken()===token;
+    const load=async()=>{
+      const r=await proDeviceCall("/pro/print-inbox"+(before?"?before="+before:""),{token});
+      if(!valid())return;
+      if(!r.ok){body.innerHTML='<p class="note bad">تعذر جلب الطبعات. بياناتك الحالية ما تغيّرت.</p><button type="button" class="btn2" data-print-refresh>حاول ثانية</button>';return}
+      if(!r.data.enabled){body.innerHTML='<p class="note">خدمة وارد الطبعات غير مفعّلة في الخادم.</p>';return}
+      const rows=Array.isArray(r.data.jobs)?r.data.jobs:[],options=printInboxOrders().map(j=>'<option value="'+esc(j.id)+'">'+esc(j.name)+' · '+esc(STATUS[j.st]||j.st)+'</option>').join("");
+      const last=r.data.lastComplete?new Date(r.data.lastComplete*1000).toLocaleString("ar-AE"):"لم تكتمل أول مزامنة";
+      body.innerHTML='<p class="note">'+(r.data.error?"تعذرت آخر محاولة سحب — الطبعات المحفوظة ما ضاعت. ":"")+'آخر سحب مكتمل: '+esc(last)+'</p><p class="note">اختَر الطلب إذا كانت هذه الطبعة تكمل كل قطعه. سيُخصم الاستهلاك من البكرة المعيّنة أو يُسوّى الخصم السابق، ويصبح الطلب جاهزاً. إذا لم تتطابق البيانات لن يتغير شيء.</p><button type="button" class="btn2" data-print-refresh>تحديث الوارد</button>'+
+        (rows.length?rows.map(x=>'<div class="note" data-print-row="'+esc(x.id)+'" data-print-hash="'+esc(x.snapshotHash||'')+'"><b data-noi18n>'+esc(x.filename||"طبعة")+'</b><p>'+esc(new Date(x.ended*1000).toLocaleString("ar-AE"))+' · '+printInboxSlotText(x)+'</p>'+
+          (x.applied?'<p class="good">تم الربط والخصم · '+esc(x.orderId)+'</p>':
+          '<div class="in"><select aria-label="الطلب المرتبط" data-print-order><option value="">اختَر الطلب</option>'+options+'</select></div><button type="button" class="btn2 pri2" data-print-apply'+(!options?' disabled':'')+'>ربط وخصم</button><p class="note bad" data-print-error hidden role="alert"></p>')+'</div>').join(""):'<p>لا توجد طبعات مكتملة.</p>')+
+        (r.data.more&&Number.isSafeInteger(r.data.next)?'<button type="button" class="btn2" data-print-next="'+r.data.next+'">طبعات أقدم</button>':"")+(before?'<button type="button" class="btn2" data-print-latest>أحدث الطبعات</button>':"");
+    };
+    body.addEventListener("click",async e=>{
+      if(!valid()||busy)return;
+      if(e.target.closest("[data-print-refresh]")){await load();return}
+      const next=e.target.closest("[data-print-next]");if(next){openPrintInbox(Number(next.dataset.printNext));return}
+      if(e.target.closest("[data-print-latest]")){openPrintInbox();return}
+      const b=e.target.closest("[data-print-apply]");if(!b)return;
+      const row=b.closest("[data-print-row]"),select=row.querySelector("[data-print-order]"),err=row.querySelector("[data-print-error]"),id=select.value;
+      const message=t=>{if(valid()){err.textContent=t;err.hidden=false}};
+      const initial=jobs.find(j=>j.id===id),sid=initial?.d?.parts?.[0]?.spool,initialSpool=spools.find(s=>s.id===sid);
+      if(!initial){message("اختَر الطلب أولاً.");return}
+      if(!initialSpool){message("عيّن البكرة في الطلب أولاً.");return}
+      if(!ledgerActive()){message("فعّل الدفتر الواحد وزامنه قبل الربط.");return}
+      const fingerprint=JSON.stringify([initial,initialSpool]);
+      busy=true;b.disabled=true;select.disabled=true;err.hidden=true;
+      try{
+        // Do not link while local data is unsaved, another push is pending,
+        // or the selection changed under the owner's hand.
+        const sync=await ledgerSync();
+        if(!valid())return;
+        if(!sync.ok||ledgerStoreFailed||ledger.paused||LG.openConflicts(ledger)||sync.refused||sync.held||sync.again){message("راجع مزامنة الدفتر والتعارضات أولاً.");return}
+        const current=jobs.find(j=>j.id===id),sp=spools.find(s=>s.id===sid);
+        const pending=LG.diff(JSON.parse(JSON.stringify(ledger)),ledgerCols);
+        if(JSON.stringify([current,sp])!==fingerprint||pending.ops.length||pending.held.length||pending.stopped||LG.hashOf(current)!==ledger.sh.job?.[id]||LG.hashOf(sp)!==ledger.sh.spool?.[sid]){message("تغيّرت البيانات بعد المزامنة؛ حدّث الوارد وراجع الطلب.");return}
+        const jobVersion=ledger.ver.job?.[id],spoolVersion=ledger.ver.spool?.[sid];
+        if(!Number.isSafeInteger(jobVersion)||jobVersion<1||!Number.isSafeInteger(spoolVersion)||spoolVersion<1){message("الطلب أو البكرة ما وصلوا للدفتر بعد.");return}
+        if(!valid()||!row.isConnected||!ledgerActive())return;
+        const result=await proDeviceCall("/pro/print-inbox/apply",{method:"POST",token,body:{uid:row.dataset.printRow,snapshotHash:row.dataset.printHash,orderId:id,spoolId:sid,jobVersion,spoolVersion}});
+        if(!valid())return;
+        if(!result.ok){message(PRINT_INBOX_ERRORS[result.data.error]||"تعذر تأكيد الربط؛ حدّث الوارد للتأكد قبل إعادة المحاولة.");return}
+        // The server committed the job, spool and movement together.
+        // Even if local sync now fails, refreshing/retrying cannot charge twice.
+        const after=await ledgerSync();
+        if(!valid())return;
+        toast(after.ok&&!ledgerStoreFailed?"تم ربط الطبعة وخصمها ✓":"تم الربط في الخادم؛ زامن الدفتر لتحديث جهازك.");
+        await load();
+      }catch{message("تعذر تأكيد الربط؛ حدّث الوارد قبل المحاولة مرة ثانية.")}
+      finally{busy=false;if(valid()){b.disabled=false;select.disabled=false}}
+    });
+    load().catch(()=>{if(valid())body.textContent="تعذر تحميل وارد الطبعات."});
+    return ()=>{live=false};
+  });
+}
+/* END PRINT INBOX */
+
 function openInboxOrder(ref,retried){
   const rec=(pro.serviceDrafts||[]).find(x=>x.user===pro.cur&&(x.id===ref||x.webId===ref));
   // A notification can arrive before the order is synced: sync once, then open it.
@@ -4951,7 +5045,7 @@ function route(){
   $("viewTitle").textContent=TITLES[v];
   if(v==="orders")renderJobs();
   if(v==="stock")renderStock();
-  if(v==="home"){renderHome();renderInbox()}
+  if(v==="home"){renderHome();renderInbox();renderPrintInbox()}
   if(v==="settings"){renderProDevices();renderLedger()}
   if(v==="ideas"){renderIdeas();if(ideasAllowed())ideasSync().then(r=>{if(r.ok){renderIdeas();if(r.restorable)askIdeasRestore(r.restorable)}}).catch(()=>{})}
   if(!$("sheet").hidden)closeSheet();
@@ -4973,6 +5067,7 @@ try{
   saveAll();
   $("inboxList").addEventListener("click",e=>{const b=e.target.closest("[data-inbox]");if(b)openInboxOrder(b.dataset.inbox)});
   $("inboxSync").onclick=()=>autoSyncInbox(true);
+  $("printInboxOpen").onclick=()=>openPrintInbox();
   if($("inboxAll"))$("inboxAll").onclick=()=>openWebInbox();
   $("inboxPush").onclick=()=>pushOn()?disableOrderPush():enableOrderPush();
   // A tap on a notification while the app is open: open that order's card.

@@ -199,6 +199,7 @@ function forget(s,kind,id){
 function mergeAmount(field,baseText,mine,theirs){
   let base;try{base=JSON.parse(baseText)}catch(e){return null}
   if(!isRec(base)||!isRec(mine)||!isRec(theirs))return null;
+  if(field==="left"&&textOf(base.printSync)!==textOf(theirs.printSync))return null;
   const keys=new Set([...Object.keys(base),...Object.keys(mine)]);
   for(const k of keys)if(k!==field&&textOf(base[k])!==textOf(mine[k]))return null;
   const dm=Number(mine[field])-Number(base[field]),tl=Number(theirs[field]);
@@ -302,6 +303,14 @@ function resolve(s,cols,kind,id,srv,startText,out){
     // Deleted here, changed elsewhere: the change comes back to this device.
     put(cols,kind,id,copy(theirs));markSynced(s,kind,id,srv.version,theirs);
     addConflict(s,{kind,rid:id,note:"changed-elsewhere-after-delete",mine:null,theirs,resolved:true});
+    out.changed=out.conflict=true;return;
+  }
+  // A physical print posted in the meantime is not an independent manual
+  // deduction. Preserve the authoritative transaction and hold the old
+  // copy for review instead of adding the stale delta or first-upload win.
+  if((kind==="job"||kind==="spool")&&theirs.printSync&&textOf(local.printSync)!==textOf(theirs.printSync)){
+    addConflict(s,{kind,rid:id,note:"print-sync-review",mine:copy(local),theirs});
+    put(cols,kind,id,copy(theirs));markSynced(s,kind,id,srv.version,theirs);
     out.changed=out.conflict=true;return;
   }
   // Amounts first: two uses of the same spool both count, even when the
@@ -457,6 +466,7 @@ function recover(durableRaw,j,cols){
    current record (it is sent as a normal change). */
 function restoreMine(s,cols,conflictId){
   const c=s.conflicts.find(x=>x.id===conflictId);
+  if(c?.note==="print-sync-review")return false;
   if(!c||!isRec(c.mine))return false;
   const data=validFor(c.kind,c.rid,c.mine);if(!data)return false;
   put(cols,c.kind,c.rid,copy(data));
