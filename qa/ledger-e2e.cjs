@@ -38,7 +38,7 @@ const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link r
     const vc=new VirtualConsole();vc.on("jsdomError",e=>{const m=String(e.message||e);if(/Not implemented: navigation|Not implemented: HTMLCanvasElement/.test(m))return;errors.push(name+" jsdom: "+m)});
     const dom=new JSDOM(html,{url:SITE+"/print3d-calc/#settings",runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc,beforeParse(w){
       w.scrollTo=()=>{};w.matchMedia=()=>({matches:false,addEventListener(){}});w.HTMLCanvasElement.prototype.getContext=()=>null;w.document.fonts={load:async()=>[]};
-      w.navigator.canShare=()=>false;w.URL.createObjectURL=()=>"blob:x";w.URL.revokeObjectURL=()=>{};w.open=()=>({});w.confirm=()=>true;
+      w.navigator.canShare=()=>false;w.URL.createObjectURL=()=>"blob:x";w.URL.revokeObjectURL=()=>{};w.open=()=>({});w.confirm=()=>true;w.__confirmCalls=0;{const c=w.confirm;w.confirm=(...a)=>{w.__confirmCalls++;return c(...a)}}
       w.fetch=toWorker;for(const [k,v] of Object.entries(store))w.localStorage.setItem(k,v);
     }});
     return dom.window;
@@ -58,9 +58,15 @@ const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link r
   ok(phone.document.getElementById("ledgerBox").textContent.includes("شغّل الدفتر الواحد"),"phone: off by default, owner sees the button");
   ok(!urls.some(u=>u.includes("/pro/ledger")),"phone: no ledger call while it is off");
   const callsBefore=calls;
-  phone.document.getElementById("ledgerOn").click();
+  phone.document.getElementById("ledgerOn").click();await sleep(50);
+  ok(!phone.document.getElementById("ledgerGo")&&!!phone.document.getElementById("ledgerBackup"),"phone: the backup step comes first, in the card (no confirm box)");
+  ok(LS(phone,"p3dcalc_ledger_v1")?.on!==true,"phone: still off after the first tap");
+  phone.document.getElementById("ledgerBackup").click();
+  ok(await until(()=>!!phone.document.getElementById("ledgerGo")),"phone: after the backup, the second step shows");
+  phone.document.getElementById("ledgerGo").click();
   ok(await until(()=>LS(phone,"p3dcalc_ledger_v1")?.on===true&&LS(phone,"p3dcalc_ledger_v1")?.lastOk>0),"phone: turned on and synced");
   ok(LS(phone,"p3dcalc_set_v4").lastBackup>0,"phone: a full backup was made before turning on");
+  ok(phone.__confirmCalls===0,"phone: turning on used no confirm box (an installed iPhone app may not show one)");
   const rows=()=>env.DB.raw.prepare("SELECT kind,id,version,deleted,data FROM pro_ledger ORDER BY seq").all();
   ok(rows().filter(r=>r.kind==="job").length===2&&rows().some(r=>r.kind==="spool"&&r.id==="s1"),"server: the phone's orders and spool went up once");
   ok(LS(phone,"p3dcalc_jobs_v1").length===2,"phone: nothing deleted from the device");
@@ -70,7 +76,10 @@ const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link r
   ok(LS(phone,"p3dcalc_pro_v1").serviceDrafts.find(x=>x.id==="sv1").user==="own1","phone: its own copy keeps its profile id");
   const pc=open("pc",{p3dcalc_pro_device_v1:pcTok,p3dcalc_jobs_v1:JSON.stringify([job("j3","مجسم بيت")]),p3dcalc_pro_v1:JSON.stringify({users:[],cur:"",tasks:[],acc:[],cust:{},plan:[],serviceDrafts:[web("wb-a","REQ-1","",7)]})});
   await sleep(300);
-  pc.document.getElementById("ledgerOn").click();
+  pc.document.getElementById("ledgerOn").click();await sleep(50);
+  pc.document.getElementById("ledgerBackup").click();
+  await until(()=>!!pc.document.getElementById("ledgerGo"));
+  pc.document.getElementById("ledgerGo").click();
   ok(await until(()=>LS(pc,"p3dcalc_ledger_v1")?.lastOk>0),"pc: turned on and synced");
   ok(LS(pc,"p3dcalc_jobs_v1").map(j=>j.id).sort().join()==="j1,j2,j3","pc: has the phone's orders and its own");
   ok(LS(pc,"p3dcalc_spools_v1").some(s=>s.id==="s1"),"pc: has the phone's spool");
