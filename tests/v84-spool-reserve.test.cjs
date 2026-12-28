@@ -9,7 +9,7 @@ function parse(t){
  const fields={mat:{value:''},size:{value:'1000'},color:{value:''}};
  const button={},hint={};
  const body={querySelector:s=>s.includes('parseSpool')?button:{value:t}};
- vm.runInNewContext(line,{body,mats:[{n:'PLA'},{n:'PETG'}],g:k=>fields[k],upd:()=>{},hint});
+ vm.runInNewContext(line,{body,mats:[{n:'PLA'},{n:'PETG'}],g:k=>fields[k],upd:()=>{},hint,touched:new Set(),priceAuto:()=>false});
  button.onclick();
  return {fields,hint:hint.textContent};
 }

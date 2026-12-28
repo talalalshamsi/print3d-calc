@@ -61,7 +61,7 @@ const LABEL={isSpoolLabel:true,material:"ABS",brand:null,product:"Hyper ABS",col
     const d=w.document;d.getElementById("buyBtn").click();await sleep(50);
     const input=d.querySelector('[data-o="spoolPhoto"]');
     const file=new w.File([Buffer.from(JPEG,"base64")],"IMG_5011.jpeg",{type:"image/jpeg"});
-    Object.defineProperty(input,"files",{value:[file]});
+    Object.defineProperty(input,"files",{value:[file],configurable:true});
     input.dispatchEvent(new w.Event("change"));
     return d;
   };
@@ -79,9 +79,12 @@ const LABEL={isSpoolLabel:true,material:"ABS",brand:null,product:"Hyper ABS",col
   ok(field(d,"mat").value==="ABS","A material ABS (was PLA)");
   ok(field(d,"color").value==="أبيض","A colour أبيض");
   ok(field(d,"size").value==="1000","A net weight 1000 g");
-  ok(d.querySelectorAll("#sheetBody .aiFilled").length===3,"A three filled fields marked for review");
+  ok(d.querySelectorAll("#sheetBody .aiFilled").length===4&&field(d,"price").value==="90","A material, colour, weight and the ABS price (90) marked for review");
   ok(/230–270°م/.test(hint())&&/1\.75 مم/.test(hint()),"A temp and diameter shown in the hint");
   ok(spools(w).length===0,"A nothing added before the button");
+  const note=d.querySelector('[data-o="spoolAINote"]');
+  ok(note&&!note.hidden&&/Anthropic ممكن تحتفظ فيها لين 30 يوم/.test(note.textContent),"A one plain line says where the photo goes (F03)");
+  ok(!w.__asked,"A no question asked before reading");
   ok(sent.length===1,"A one provider call");
   ok(canvas.length===1&&canvas[0].w===1568&&canvas[0].h===1176&&canvas[0].type==="image/jpeg","A photo downscaled on device to 1568x1176 JPEG");
   ok(sent[0].body.messages[0].content[0].source.data===JPEG&&sent[0].body.messages[0].content[0].source.media_type==="image/jpeg","A Worker forwarded the downscaled JPEG");
@@ -89,7 +92,7 @@ const LABEL={isSpoolLabel:true,material:"ABS",brand:null,product:"Hyper ABS",col
   const tables=env.DB.raw.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r=>r.name);
   ok(tables.includes("pro_label_usage")&&!tables.some(t=>/image|photo/i.test(t)),"A Worker kept only a counter");
   field(d,"color").value="أبيض مطفي";field(d,"color").dispatchEvent(new w.Event("input"));
-  ok(d.querySelectorAll("#sheetBody .aiFilled").length===2,"A editing a field removes its mark");
+  ok(d.querySelectorAll("#sheetBody .aiFilled").length===3,"A editing a field removes its mark");
   d.querySelector('#sheetBody [data-o="ok"]').click();await sleep(50);
   const sp=spools(w);
   ok(sp.length===1&&sp[0].mat==="ABS"&&sp[0].color==="أبيض مطفي"&&sp[0].size===1000,"A owner's add saves the reviewed spool");
@@ -102,6 +105,7 @@ const LABEL={isSpoolLabel:true,material:"ABS",brand:null,product:"Hyper ABS",col
   ok(await until(()=>/أقرأ الصورة|تعذّرت|ما قدرت/.test(hint())),"B on-device reading starts");
   ok(!s.urls.includes("POST /pro/label-read")&&sent.length===0&&canvas.length===0,"B no upload while off");
   ok(field(d,"mat").value==="PLA"&&d.querySelectorAll("#sheetBody .aiFilled").length===0,"B fields untouched by AI");
+  ok(d.querySelector('[data-o="spoolAINote"]').hidden,"B no AI line while off");
   w.close();
 
   // C. Not signed in to «أجهزتي»: same as off, no Worker call at all.
@@ -118,6 +122,55 @@ const LABEL={isSpoolLabel:true,material:"ABS",brand:null,product:"Hyper ABS",col
   d=await pickPhoto(w);
   ok(await until(()=>/رصيد الذكاء الاصطناعي خلص|أقرأ الصورة|تعذّرت|ما قدرت/.test(hint())&&sent.length===1),"D credit error shown, then on-device fallback");
   ok(field(d,"mat").value==="PLA"&&d.querySelectorAll("#sheetBody .aiFilled").length===0&&spools(w).length===0,"D nothing filled or added");
+  w.close();
+
+  // E. F04: two photos in a row; the first (slow) answer must not fill the
+  // second photo's sheet. And a field he edits while it reads is kept.
+  env=baseEnv({ANTHROPIC_API_KEY:"sk-ant-test-"+"x".repeat(40)});s=setup(env);tok=await s.login("آيفون");sent.length=0;
+  let releaseFirst;const firstGate=new Promise(r=>releaseFirst=r);
+  provider=async()=>{if(sent.length===1){await firstGate;return msg(LABEL)}return msg({...LABEL,material:"PETG",product:"PETG Basic",colorEn:"Black",colorAr:"أسود",netWeightG:750})};
+  ({w}=s.open({p3dcalc_pro_device_v1:tok}));await sleep(250);
+  d=await pickPhoto(w);
+  await until(()=>sent.length===1);
+  const input=d.querySelector('[data-o="spoolPhoto"]');
+  const file2=new w.File([Buffer.from(JPEG,"base64")],"IMG_5012.jpeg",{type:"image/jpeg"});
+  Object.defineProperty(input,"files",{value:[file2],configurable:true});input.dispatchEvent(new w.Event("change"));
+  ok(await until(()=>/عبّيت/.test(hint())),"E second photo read");
+  ok(field(d,"mat").value==="PETG"&&field(d,"color").value==="أسود"&&field(d,"size").value==="750","E fields are the second photo's");
+  releaseFirst();await sleep(200);
+  ok(field(d,"mat").value==="PETG"&&field(d,"color").value==="أسود"&&field(d,"size").value==="750","E late first answer dropped");
+  w.close();
+  // Edit while reading.
+  let releaseOne;const oneGate=new Promise(r=>releaseOne=r);sent.length=0;
+  provider=async()=>{await oneGate;return msg(LABEL)};
+  ({w}=s.open({p3dcalc_pro_device_v1:tok}));await sleep(250);
+  d=await pickPhoto(w);await until(()=>sent.length===1);
+  field(d,"color").value="أبيض حليبي";field(d,"color").dispatchEvent(new w.Event("input"));
+  releaseOne();
+  ok(await until(()=>/عبّيت/.test(hint())),"E read finished");
+  ok(field(d,"color").value==="أبيض حليبي"&&field(d,"mat").value==="ABS","E his edit kept, other fields filled");
+  ok(/خليت اللي عدّلته بنفسك: اللون/.test(hint()),"E hint says his edit was kept");
+  w.close();
+
+  // F. F05: 500 g ABS label -> price for 500 g, per-kg reference unchanged.
+  sent.length=0;provider=()=>msg({...LABEL,netWeightG:500});
+  ({w}=s.open({p3dcalc_pro_device_v1:tok}));await sleep(250);
+  d=await pickPhoto(w);
+  ok(await until(()=>/عبّيت/.test(hint())),"F read finished");
+  const absKg=90; // MAT_DEF default for ABS (AED per kg)
+  ok(field(d,"size").value==="500"&&Number(field(d,"price").value)===Math.round(absKg/2),"F price follows 500 g ("+field(d,"price").value+" for "+absKg+"/kg)");
+  ok(field(d,"price").closest(".in").classList.contains("aiFilled"),"F suggested price marked");
+  d.querySelector('#sheetBody [data-o="ok"]').click();await sleep(50);
+  const savedAbs=(JSON.parse(w.localStorage.getItem("p3dcalc_mats_v1")||"[]").find(m=>m.n==="ABS")||{}).p;
+  ok(savedAbs===absKg,"F per-kg price saved as "+savedAbs+" (no doubling to "+absKg*2+")");
+  w.close();
+  // Typed price is never replaced.
+  sent.length=0;let rel;const g3=new Promise(r=>rel=r);provider=async()=>{await g3;return msg({...LABEL,netWeightG:500})};
+  ({w}=s.open({p3dcalc_pro_device_v1:tok}));await sleep(250);
+  d=await pickPhoto(w);await until(()=>sent.length===1);
+  field(d,"price").value="70";field(d,"price").dispatchEvent(new w.Event("input"));rel();
+  ok(await until(()=>/عبّيت/.test(hint())),"F read finished (typed price)");
+  ok(field(d,"price").value==="70"&&field(d,"size").value==="500","F typed price kept");
   w.close();
 
   try{fs.unlinkSync(tmp)}catch(e){}

@@ -37,9 +37,9 @@ function harness({token=TOKEN}={}){
 function form(){
   const els={};const marked=new Set();
   const mk=(k,v)=>{const ev=[];els[k]={value:v,dispatched:ev,dispatchEvent(e){ev.push(e.type)}}};
-  mk('mat','PLA');mk('color','');mk('size','1000');
-  let updates=0;
-  return {els,marked,ctx:{g:k=>els[k],upd:()=>{updates++},mark:k=>marked.add(k),list:[{n:'PLA'},{n:'PETG'},{n:'ABS'},{n:'TPU'}]},updates:()=>updates};
+  mk('mat','PLA');mk('color','');mk('size','1000');mk('price','120');
+  let updates=0,priceCalls=0;const touched=new Set();
+  return {els,marked,touched,ctx:{g:k=>els[k],upd:()=>{updates++},mark:k=>marked.add(k),list:[{n:'PLA'},{n:'PETG'},{n:'ABS'},{n:'TPU'}],touched,priceAuto:()=>{priceCalls++;return true}},updates:()=>updates,priceCalls:()=>priceCalls};
 }
 
 test('status: no device key -> off, no network',async()=>{
@@ -106,10 +106,11 @@ test('apply: the label in the photo (Hyper ABS, white, 1 kg) fills and marks the
   const h=harness();const fm=form();
   const msg=h.x.spoolApplyAI(GOOD,fm.ctx);
   assert.equal(fm.els.mat.value,'ABS');
-  assert.ok(fm.els.mat.dispatched.includes('change'),'material change runs the existing price logic');
+  assert.equal(fm.els.mat.dispatched.length,0,'no synthetic events (they would count as the owner\'s edits)');
   assert.equal(fm.els.color.value,'أبيض');
   assert.equal(fm.els.size.value,'1000');
-  assert.deepEqual([...fm.marked].sort(),['color','mat','size']);
+  assert.deepEqual([...fm.marked].sort(),['color','mat','price','size'],'suggested price is marked too');
+  assert.equal(fm.priceCalls(),1);
   assert.ok(fm.updates()>=1);
   assert.match(msg,/عبّيت: المادة، اللون، الوزن/);
   assert.match(msg,/راجعها قبل الإضافة/);
@@ -163,13 +164,95 @@ test('buySheet: texts say what really happens; nothing is added without the butt
   assert.ok(!b.includes('يُقرأ من الصورة تلقائيًا'),'old claim removed');
   assert.ok(b.includes('نص الملصق (يتعبّى من الصورة، أو الصقه بنفسك)'));
   assert.ok(b.includes('وأنت تراجعها قبل الإضافة')&&b.includes('Live Text'));
-  assert.ok(b.includes('spoolPhotoRead(f,body,hint,{g,upd,mark,list:mats})'));
+  assert.ok(b.includes('spoolPhotoRead(f,body,hint,{g,upd,mark,list:mats,touched,priceAuto,isCurrent:()=>seq===readSeq&&body.isConnected})'));
   const handler=b.slice(b.indexOf('photo.onchange'),b.indexOf("body.querySelector('[data-o=\"parseSpool\"]')"));
   assert.ok(!/spools\.push|saveStock|addLog/.test(handler),'photo handler saves nothing');
   assert.ok(!/spools\.push|saveStock|addLog/.test(block),'AI block saves nothing');
   assert.match(css,/\.in\.aiFilled\{/);
 });
-test('version pins: 8.12.0 / sw v67',()=>{
-  assert.match(app,/const APP_VERSION="8\.12\.0";/);
-  assert.match(sw,/const VERSION = "v67";/);
+// ---- Review fixes (ChatGPT F03-F05, 28 Dec) ----
+test('F04: a field the owner edited is never overwritten by a reading',()=>{
+  const h=harness();const fm=form();
+  fm.els.color.value='أبيض مطفي';fm.touched.add('color');
+  fm.els.size.value='750';fm.touched.add('size');
+  const msg=h.x.spoolApplyAI(GOOD,fm.ctx);
+  assert.equal(fm.els.color.value,'أبيض مطفي');
+  assert.equal(fm.els.size.value,'750');
+  assert.equal(fm.els.mat.value,'ABS','untouched field still filled');
+  assert.ok(!fm.marked.has('color')&&!fm.marked.has('size'));
+  assert.match(msg,/خليت اللي عدّلته بنفسك: اللون، الوزن/);
+});
+test('F04: an answer for an older photo is dropped (AI and OCR paths)',async()=>{
+  // AI: the read resolves after a newer photo was picked.
+  const h=harness();const fm=form();let current=true;let release;
+  const gate=new Promise(r=>release=r);
+  const f=h.fetchFor(async(url,o)=>{if(o.method==='POST'){await gate;return res(200,{ok:true,fields:GOOD})}return res(200,{ok:true,enabled:true})});
+  const hint={textContent:''};
+  // spoolAIRead needs the browser resizer; give the block one through ctx.
+  const ctxRun=vmCtx(h);
+  const p=ctxRun.spoolPhotoRead({},{},hint,{...fm.ctx,isCurrent:()=>current},f);
+  await new Promise(r=>setTimeout(r,5));
+  current=false;release();await p;
+  assert.deepEqual([fm.els.mat.value,fm.els.color.value,fm.marked.size,h.state.ocr],['PLA','',0,0],'late answer filled nothing');
+  assert.equal(hint.textContent,'أقرأ الملصق بالذكاء الاصطناعي…');
+  // OCR: the real spoolPhotoOCR drops a late result too.
+  const ocrSrc=app.slice(app.indexOf('function spoolPhotoOCR('),app.indexOf('/* قراءة ملصق البكرة بالذكاء الاصطناعي'));
+  let done;const ocrDone=new Promise(r=>done=r);
+  const textArea={value:''};let clicks=0;
+  const c2={spoolOCRRecognize:async()=>{setTimeout(done,0);return 'PLA 1kg Black'}};
+  vm.runInNewContext(ocrSrc+';this.run=spoolPhotoOCR;',c2);
+  const body={querySelector:s=>s.includes('spoolText')?textArea:{click:()=>clicks++}};
+  c2.run({},body,{textContent:''},()=>false);
+  await ocrDone;await new Promise(r=>setTimeout(r,5));
+  assert.deepEqual([textArea.value,clicks],['',0]);
+});
+function vmCtx(h){
+  // Same block, with a resizer that works in Node.
+  const c={console,URL,setTimeout,clearTimeout,AbortController,Date,Math,Promise,JSON,WEB_SYNC_API_DEFAULT:API,proDeviceToken:()=>h.state.token,setProDeviceToken:v=>{h.state.token=v},spoolPhotoOCR:()=>{h.state.ocr++}};
+  vm.runInNewContext(callSrc+'\n'+block.replace('async function spoolAIRead(file,fetchImpl,toB64=spoolImageB64){','async function spoolAIRead(file,fetchImpl,toB64=async()=>"/9j/AAAA"){')+';this.spoolPhotoRead=spoolPhotoRead;',c);
+  return c;
+}
+test('F05: suggested price follows material x weight; a typed price is kept (real buySheet code)',()=>{
+  const b=app.slice(app.indexOf('function buySheet'),app.indexOf('/* Prefill for «فشلت الطبعة»'));
+  const src=b.match(/const priceAuto=\(\)=>\{.*?\};/)[0];
+  const run=(fields,touched)=>{
+    const g=k=>fields[k];
+    const c={g,touched,matByName:n=>({ABS:{n:'ABS',p:120},PLA:{n:'PLA',p:90}})[n],num:(v,d)=>{const x=Number(v);return Number.isFinite(x)&&String(v).trim()!==''?x:d},fmt:(v,dp)=>Number(v).toFixed(dp)};
+    vm.runInNewContext(src+';this.r=priceAuto();',c);return c.r;
+  };
+  // ChatGPT's case: ABS 120 AED/kg, label says 500 g -> 60, not 120 (which saved as 240/kg).
+  let f={mat:{value:'ABS'},size:{value:'500'},price:{value:'120'}};
+  assert.equal(run(f,new Set()),true);assert.equal(f.price.value,'60');
+  // Per-kg reference saved by «إضافة للمخزون» stays 120.
+  assert.equal(Number(f.price.value)/(Number(f.size.value)/1000),120);
+  f={mat:{value:'ABS'},size:{value:'500'},price:{value:'75'}};
+  assert.equal(run(f,new Set(['price'])),false);assert.equal(f.price.value,'75','typed price never replaced');
+  // Order of fill (weight first or material first) gives the same price.
+  f={mat:{value:'PLA'},size:{value:'250'},price:{value:'0'}};run(f,new Set());assert.equal(f.price.value,'23');
+  // Wiring: material change, weight edit, AI fill and text extraction all use it; nothing else writes the price.
+  assert.ok(b.includes('g("mat").addEventListener("change",()=>{priceAuto();upd()})'));
+  assert.ok(b.includes('g("size").addEventListener("input",()=>{priceAuto();upd()})'));
+  assert.ok(b.includes('priceAuto();upd();hint'),'text extraction recomputes the price');
+  assert.equal((b.match(/g\("price"\)\.value=(?!=)/g)||[]).length,1,'only priceAuto writes the price');
+});
+test('text extraction also keeps fields the owner edited',()=>{
+  const line=app.split('\n').find(l=>l.includes('parseSpool')&&l.includes('.onclick='));
+  const button={};const fields={mat:{value:'PETG'},size:{value:'750'},color:{value:'أحمر'}};
+  const body={querySelector:s=>s.includes('parseSpool')?button:{value:'PLA 1kg Black'}};
+  let priced=0;
+  vm.runInNewContext(line,{body,mats:[{n:'PLA'},{n:'PETG'}],g:k=>fields[k],upd:()=>{},hint:{},touched:new Set(['mat','size','color']),priceAuto:()=>{priced++}});
+  button.onclick();
+  assert.deepEqual([fields.mat.value,fields.size.value,fields.color.value,priced],['PETG','750','أحمر',1]);
+});
+test('F03: one plain line says where the photo goes; no extra step, no no-retention claim',()=>{
+  const b=app.slice(app.indexOf('function buySheet'),app.indexOf('/* Prefill for «فشلت الطبعة»'));
+  assert.match(block,/const SPOOL_AI_NOTE="القراءة بالذكاء الاصطناعي: الصورة تنرسل لـ Claude \(شركة Anthropic\) عن طريق خادمك، وAnthropic ممكن تحتفظ فيها لين 30 يوم\.";/);
+  assert.ok(b.includes('data-o="spoolAINote" hidden'));
+  assert.ok(b.includes('spoolAIEnabled().then(on=>{if(on&&body.isConnected){aiNote.textContent=SPOOL_AI_NOTE;aiNote.hidden=false}})'),'shown only when the reader is on');
+  assert.ok(!/confirm\(|ask\(|موافق/.test(block),'no per-photo question');
+  assert.ok(!/وما تنحفظ هناك/.test(block),'old wording removed');
+});
+test('version pins: 8.12.1 / sw v68',()=>{
+  assert.match(app,/const APP_VERSION="8\.12\.1";/);
+  assert.match(sw,/const VERSION = "v68";/);
 });
