@@ -86,22 +86,14 @@ test('untrusted text: markup stays plain text and is capped in length',()=>{
   assert.ok(!/innerHTML/.test(seg),'the label path never writes HTML');
   assert.ok(seg.includes('hint.textContent=msg'));
 });
-test('#label= from the Shortcut: decoded, capped, junk rejected',()=>{
-  assert.equal(L.fromHash('#label='+encodeURIComponent(HIS_LABEL)),HIS_LABEL);
-  assert.equal(L.fromHash('#label='+encodeURIComponent('PLA+ 1kg')),'PLA+ 1kg','a plus sign survives');
-  assert.equal(L.fromHash('#label=%E0%A4%A'),'','broken encoding gives empty text, no crash');
-  assert.equal(L.fromHash('#stock'),null);
-  assert.equal(L.fromHash('#label='+'a'.repeat(20000)),'','oversized address is refused');
-  assert.ok(L.fromHash('#label='+encodeURIComponent('y'.repeat(6000))).length<=L.MAX);
-});
-test('route: #label= opens the filled sheet once and removes the text from the address',()=>{
+test('8.12.5: an old #label= link fills nothing; it is only cleared from the address',()=>{
+  assert.equal(L.fromHash,undefined,'no address reader left in spool-label.js');
   const seg=app.slice(app.indexOf('function route(){'),app.indexOf('window.addEventListener("hashchange",route)'));
   const line=seg.split('\n').find(l=>l.includes('/^label=/'));
-  assert.ok(line,'route handles #label=');
-  assert.ok(line.indexOf('history.replaceState')<line.indexOf('buySheet('),'address cleared before the sheet opens');
-  assert.ok(line.includes('#stock"'));
-  assert.ok(line.indexOf('route();')<line.indexOf('buySheet('),'sheet opens after the view renders (route closes sheets)');
-  assert.ok(seg.indexOf('/^label=/')<seg.indexOf('if(!TITLES[v]'),'handled before unknown views fall back to home');
+  assert.ok(line,'route still recognises #label= to clear it');
+  assert.ok(line.includes('history.replaceState(null,"","#stock")'));
+  assert.ok(!line.includes('buySheet'),'no sheet is opened or filled from the address');
+  assert.ok(!/function buySheet\(mat,n,/.test(app),'buySheet takes no label text');
 });
 test('never adds by itself: only the «إضافة للمخزون» button writes spools',()=>{
   const seg=app.slice(app.indexOf('const SPOOL_EMPTY_HINT'),app.indexOf('function failSheet'));
@@ -117,16 +109,15 @@ test('typed, pasted or scanned text fills the fields by itself; the paste button
   assert.ok(app.includes('$("buyPasteBtn").onclick'),'stock screen button opens the sheet and pastes');
   assert.ok(indexHtml.includes('id="buyPasteBtn"'));
 });
-test('the misleading «يُقرأ من الصورة تلقائيًا» text is gone; Safari note exists',()=>{
+test('the misleading «يُقرأ من الصورة تلقائيًا» text is gone',()=>{
   assert.ok(!app.includes('يُقرأ من الصورة تلقائيًا'));
   assert.ok(!app.includes('صوّر الملصق وسيقرأ التطبيق نصّه ويعبّي الحقول تلقائيًا'));
   assert.ok(app.includes('«مسح النص»'));
-  assert.ok(app.includes('data-o="spoolSafari"'),'warns when the text landed in Safari, not the installed app');
 });
-test('spool-label.js is loaded before app.js and cached offline; version pins 8.12.4 / sw v70',()=>{
+test('spool-label.js is loaded before app.js and cached offline; version pins 8.12.5 / sw v71',()=>{
   assert.ok(indexHtml.indexOf('<script src="spool-label.js"></script>')>0);
   assert.ok(indexHtml.indexOf('spool-label.js')<indexHtml.indexOf('<script src="app.js">'));
   assert.ok(sw.includes('"./spool-label.js"'));
-  assert.match(app,/const APP_VERSION="8\.12\.4";/);
-  assert.match(sw,/const VERSION = "v70";/);
+  assert.match(app,/const APP_VERSION="8\.12\.5";/);
+  assert.match(sw,/const VERSION = "v71";/);
 });

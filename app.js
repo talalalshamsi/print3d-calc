@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.4";
+const APP_VERSION="8.12.5";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -2963,7 +2963,7 @@ function spoolPhotoOCR(file,body,hint,isCurrent=()=>true){
   }).catch(()=>{if(isCurrent())hint.textContent="تعذّرت قراءة الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا ثم اضغط استخراج."});
 }
 /* 8.11.8: نص الملصق يجي من قراءة آبل على الآيفون نفسه — «مسح النص» داخل
-   الخانة، أو اختصار آيفون يحط النص في الحافظة (لصق) أو في الرابط (#label=).
+   الخانة، أو اختصار آيفون يحط النص في الحافظة (لصق).
    يعبّي الحقول اللي ما عدّلتها بيدك فقط، يلوّنها، وما يضيف للمخزون إلا بضغطتك. */
 const SPOOL_EMPTY_HINT="الصورة وحدها ما تكفي — اضغط في خانة النص واختر «مسح النص» (Scan Text) من الآيفون، أو الصق نص الملصق، والحقول تتعبى بنفسها";
 function spoolLabelApply(t,ctx){
@@ -2994,9 +2994,9 @@ function spoolPasteInto(area,hint,apply,isCurrent=()=>true){
   if(navigator.clipboard&&navigator.clipboard.readText){navigator.clipboard.readText().then(done).catch(()=>{if(!isCurrent())return;hint.textContent="ما قدرت أقرأ الحافظة — اضغط مطولًا في خانة النص واختر «لصق».";area.focus()});return}
   hint.textContent="اضغط مطولًا في خانة النص واختر «لصق».";area.focus();
 }
-function buySheet(mat,n,labelText){
+function buySheet(mat,n){
   const m=matByName(mat)||mats[0];
-  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>نص الملصق</label><textarea data-o="spoolText" rows="3" maxlength="4000" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><p class="note">في الآيفون: «مسح بالاختصار» يشغّل اختصار INCIRA Label Scanner ويقرأ الملصق في الجوال نفسه، ولما ترجع هني اضغط «لصق نص الملصق». أو اضغط في الخانة واختر «مسح النص». الحقول تتعبى بنفسها.</p><div class="btnrow"><button type="button" class="btn2 pri2" data-o="visionLaunch">مسح بالاختصار (Apple Vision)</button><button type="button" class="btn2" data-o="pasteSpool">لصق نص الملصق</button><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button></div><p data-o="spoolHint" role="status">راجع البيانات قبل الحفظ.</p><p class="note bad" data-o="spoolSafari" hidden>هذي صفحة Safari، مب تطبيق INCIRA المثبت. مخزون Safari منفصل عن مخزون التطبيق، فالبكرة تنضاف هنا بس.</p><label>أو صوّر الملصق (قراءة تجريبية داخل التطبيق، أبطأ وأقل دقة)</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"></div>
+  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>نص الملصق</label><textarea data-o="spoolText" rows="3" maxlength="4000" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><p class="note">في الآيفون: «مسح بالاختصار» يشغّل اختصار INCIRA Label Scanner ويقرأ الملصق في الجوال نفسه، ولما ترجع هني اضغط «لصق نص الملصق». أو اضغط في الخانة واختر «مسح النص». الحقول تتعبى بنفسها.</p><div class="btnrow"><button type="button" class="btn2 pri2" data-o="visionLaunch">مسح بالاختصار (Apple Vision)</button><button type="button" class="btn2" data-o="pasteSpool">لصق نص الملصق</button><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button></div><p data-o="spoolHint" role="status">راجع البيانات قبل الحفظ.</p><label>أو صوّر الملصق (قراءة تجريبية داخل التطبيق، أبطأ وأقل دقة)</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"></div>
     <div><label>المادة</label><div class="in">${matSelect("mat",m.n)}</div></div>
     <div><label>اللون</label><div class="in"><input name="color" type="text" maxlength="40" placeholder="مثلاً: أسود"></div></div>
     <div><label>عدد البكرات</label><div class="in"><input name="n" type="number" inputmode="numeric" min="1" step="1" value="${esc(n||1)}"></div></div>
@@ -3037,9 +3037,6 @@ function buySheet(mat,n,labelText){
     // «مسح النص» or a paste lands in the field: fill the fields by themselves.
     let autoT=0;area.addEventListener("input",()=>{invalidate();clearTimeout(autoT);if(area.value.trim())autoT=setTimeout(()=>{if(open)apply()},350)});
     pasteBtn.onclick=()=>{const id=invalidate();spoolPasteInto(area,hint,apply,()=>live(id))};
-    const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
-    if(labelText!=null&&isIOS&&navigator.standalone===false)body.querySelector('[data-o="spoolSafari"]').hidden=false;
-    if(labelText!=null){area.value=String(labelText).slice(0,IncSpoolLabel.MAX);if(area.value.trim())apply();else hint.textContent="وصل الاختصار بدون نص — صوّر الملصق أقرب وبإضاءة أفضل.";}
     g("mat").addEventListener("change",()=>{matPrice();upd()});
     upd();
     body.querySelector('[data-o="ok"]').onclick=()=>{
@@ -5138,9 +5135,10 @@ function route(){
   if(storageBlocked)return;
   let v=location.hash.slice(1);
   if(/^s(p)?-/.test(v)){const s=codeToSpool("#"+v,{allowBareHash:true});history.replaceState(null,"","#stock");route();if(s)resolveSpoolCode(s,spoolSheet);return}
-  // 8.11.8: the iPhone Shortcut hands over the spool label text (#label=…).
-  // Read it once, drop it from the address, then open «اشتريت بكرات» filled.
-  if(/^label=/.test(v)){const t=IncSpoolLabel.fromHash(v);history.replaceState(null,"",location.pathname+location.search+"#stock");route();if(!roleBlocksView("stock"))buySheet(undefined,undefined,t==null?"":t);return}
+  // 8.12.5 (ChatGPT review): an old #label=… link fills nothing. It is
+  // only removed from the address; label text comes in by paste, «مسح النص»
+  // or the shortcut's one-time return.
+  if(/^label=/.test(v)){history.replaceState(null,"","#stock");route();toast("هالرابط ما يعبّي شي. افتح «اشتريت بكرات» واضغط «لصق نص الملصق».");return}
   // V8.7: a notification opens the order card itself (#order/<reference>).
   const om=v.match(/^order\/([A-Za-z0-9-]{1,64})$/);
   if(om){history.replaceState(null,"","#home");route();if(!roleBlocksView("calc"))openInboxOrder(om[1]);return}

@@ -101,17 +101,7 @@
     for(const [name,re] of BRANDS)if(re.test(text)){out.brand=name;break}
     return out;
   }
-  // Text handed to the app in its address (#label=…) by the iPhone Shortcut.
-  function fromHash(hash){
-    const h=String(hash||"").replace(/^#/,"");
-    const m=h.match(/^label=([\s\S]*)$/);
-    if(!m)return null;
-    if(m[1].length>12000)return "";
-    let t="";
-    try{t=decodeURIComponent(m[1])}catch(e){return ""}
-    return t.slice(0,MAX);
-  }
-  const api={parse,fromHash,MAX};
+  const api={parse,MAX};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;
   root.IncSpoolLabel=api;
 })(typeof globalThis!=="undefined"?globalThis:this);
