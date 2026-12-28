@@ -164,7 +164,7 @@ test('buySheet: texts say what really happens; nothing is added without the butt
   assert.ok(!b.includes('يُقرأ من الصورة تلقائيًا'),'old claim removed');
   assert.ok(b.includes('نص الملصق (يتعبّى من الصورة، أو الصقه بنفسك)'));
   assert.ok(b.includes('وأنت تراجعها قبل الإضافة')&&b.includes('Live Text'));
-  assert.ok(b.includes('spoolPhotoRead(f,body,hint,{g,upd,mark,list:mats,touched,priceAuto,isCurrent:()=>seq===readSeq&&body.isConnected})'));
+  assert.ok(b.includes('spoolPhotoRead(f,body,hint,{g,upd,mark,list:mats,touched,priceAuto,isCurrent})'));
   const handler=b.slice(b.indexOf('photo.onchange'),b.indexOf("body.querySelector('[data-o=\"parseSpool\"]')"));
   assert.ok(!/spools\.push|saveStock|addLog/.test(handler),'photo handler saves nothing');
   assert.ok(!/spools\.push|saveStock|addLog/.test(block),'AI block saves nothing');
@@ -244,15 +244,85 @@ test('text extraction also keeps fields the owner edited',()=>{
   button.onclick();
   assert.deepEqual([fields.mat.value,fields.size.value,fields.color.value,priced],['PETG','750','أحمر',1]);
 });
-test('F03: one plain line says where the photo goes; no extra step, no no-retention claim',()=>{
+test('F03: the line is in the sheet from the start (before any photo or status call); no extra step',()=>{
   const b=app.slice(app.indexOf('function buySheet'),app.indexOf('/* Prefill for «فشلت الطبعة»'));
-  assert.match(block,/const SPOOL_AI_NOTE="القراءة بالذكاء الاصطناعي: الصورة تنرسل لـ Claude \(شركة Anthropic\) عن طريق خادمك، وAnthropic ممكن تحتفظ فيها لين 30 يوم\.";/);
-  assert.ok(b.includes('data-o="spoolAINote" hidden'));
-  assert.ok(b.includes('spoolAIEnabled().then(on=>{if(on&&body.isConnected){aiNote.textContent=SPOOL_AI_NOTE;aiNote.hidden=false}})'),'shown only when the reader is on');
+  assert.match(block,/const SPOOL_AI_NOTE="إذا كانت القراءة بالذكاء الاصطناعي مفعّلة، صورة الملصق تنرسل لـ Claude \(شركة Anthropic\) عن طريق خادمك، وAnthropic ممكن تحتفظ فيها لين 30 يوم\.";/);
+  assert.ok(b.includes('<p class="note" data-o="spoolAINote">${esc(SPOOL_AI_NOTE)}</p>'),'rendered in the sheet HTML itself');
+  assert.ok(!/data-o="spoolAINote" hidden/.test(b)&&!/aiNote\.hidden/.test(b),'never hidden, never waits for a status call');
   assert.ok(!/confirm\(|ask\(|موافق/.test(block),'no per-photo question');
   assert.ok(!/وما تنحفظ هناك/.test(block),'old wording removed');
 });
-test('version pins: 8.12.1 / sw v68',()=>{
-  assert.match(app,/const APP_VERSION="8\.12\.1";/);
-  assert.match(sw,/const VERSION = "v68";/);
+// F04 round 2: run the REAL buySheet with a fake DOM, close + reopen, pick
+// photos, and resolve readings late.
+function buyHarness(){
+  const sheetSrc=app.slice(app.indexOf('let sheetClose=null;'),app.indexOf('$("sheetX").onclick=closeSheet;'));
+  const buySrc=app.slice(app.indexOf('function buySheet'),app.indexOf('/* Prefill for «فشلت الطبعة»'));
+  // Minimal elements: inputs by name, data-o nodes, .in boxes.
+  function makeBody(){
+    const nodes={};let html='';
+    const box=()=>({cls:new Set(),classList:{add(c){this._s.add(c)},remove(c){this._s.delete(c)},contains(c){return this._s.has(c)},_s:null}});
+    const el=(extra={})=>{const b=box();b.classList._s=b.cls;const l={};return Object.assign({value:'',hidden:false,textContent:'',files:[],_l:l,addEventListener(t,f){(l[t]=l[t]||[]).push(f)},fire(t){(l[t]||[]).forEach(f=>f({type:t}))},closest:()=>b.classList.contains?b:null,_box:b},extra)};
+    const body={
+      get innerHTML(){return html},
+      set innerHTML(v){html=v;for(const k of Object.keys(nodes))delete nodes[k];if(!v)return;
+        for(const n of ['mat','color','n','size','price'])nodes['name='+n]=el();
+        const m=v.match(/<option selected>([^<]+)</);nodes['name=mat'].value=m?m[1]:'PLA';
+        nodes['name=size'].value='1000';nodes['name=n'].value='1';nodes['name=price'].value=(v.match(/name="price"[^>]*value="([^"]*)"/)||[])[1]||'';
+        for(const o of ['spoolPhoto','spoolPreview','spoolHint','spoolText','parseSpool','res','ok','spoolAINote'])nodes['o='+o]=el();
+        nodes['o=spoolAINote'].textContent=(v.match(/data-o="spoolAINote">([^<]*)</)||[])[1]||'';
+        for(const n of ['mat','color','size','price']){const b=nodes['name='+n]._box;nodes['name='+n].closest=()=>b;}
+      },
+      querySelector(sel){let m=sel.match(/name="([^"]+)"/);if(m)return nodes['name='+m[1]]||null;m=sel.match(/data-o="([^"]+)"/);if(m)return nodes['o='+m[1]]||null;return null},
+      querySelectorAll(sel){return sel==='.aiFilled'?Object.values(nodes).filter(n=>n._box.cls.has('aiFilled')).map(n=>n._box):[]},
+      isConnected:true,
+    };
+    return body;
+  }
+  const body=makeBody();
+  const els={sheet:{hidden:true},sheetTitle:{textContent:''},sheetBody:body};
+  const readers=[];const reads=[];
+  const ctx={
+    $:id=>els[id],matchMedia:()=>({matches:false}),
+    mats:[{n:'PLA',p:120},{n:'ABS',p:90},{n:'PETG',p:95}],S:{cur:'درهم',emptyG:250},
+    esc:v=>String(v),fmt:(v,dp)=>Number(v).toFixed(dp),num:(v,d)=>{const x=Number(v);return Number.isFinite(x)&&String(v).trim()!==''?x:d},
+    matSelect:(name,sel)=>`<select name="${name}"><option selected>${sel}</option></select>`,
+    SPOOL_AI_NOTE:'NOTE-TEXT',
+    FileReader:class{readAsDataURL(f){readers.push(this);this.f=f}},
+    spoolPhotoRead:(f,body,hint,c)=>{reads.push({f,c});},
+    spools:[],shop:[],addLog(){},writeLS(){},saveStock(){},refreshAll(){},renderParts(){},renderMats(){},toast(){},uid:()=>'id',today:()=>'2026-12-28',
+  };
+  ctx.matByName=n=>ctx.mats.find(m=>m.n===n);
+  vm.runInNewContext(sheetSrc+'\n'+buySrc+';this.buySheet=buySheet;this.closeSheet=closeSheet;',ctx);
+  const pick=(name,size=1000)=>{const ph=body.querySelector('[data-o="spoolPhoto"]');ph.files=[{name,size}];ph.onchange();};
+  return {ctx,body,readers,reads,pick,f:k=>body.querySelector(`[name="${k}"]`)};
+}
+test('F04: reply A after close + reopen does not touch the new sheet (his color and price stay)',()=>{
+  const h=buyHarness();
+  h.ctx.buySheet();h.pick('A.jpg');
+  const a=h.reads[0];
+  assert.equal(h.body.querySelector('[data-o="spoolAINote"]').textContent,'NOTE-TEXT','note shown at open');
+  h.ctx.closeSheet();h.ctx.buySheet();
+  h.f('color').value='أحمر';h.f('color').fire('input');h.f('price').value='77';h.f('price').fire('input');
+  assert.equal(a.c.isCurrent(),false,'old reading is stale after close + reopen');
+  // A stale preview is dropped too.
+  h.readers[0].result='data:A';h.readers[0].onload();
+  assert.notEqual(h.body.querySelector('[data-o="spoolPreview"]').src,'data:A');
+  assert.deepEqual([h.f('color').value,h.f('price').value],['أحمر','77']);
+});
+test('F04: a newer pick, even one refused as too big, makes the older reading stale',()=>{
+  const h=buyHarness();h.ctx.buySheet();
+  h.pick('A.jpg');const a=h.reads[0];
+  h.pick('B-huge.jpg',25*1024*1024);
+  assert.equal(h.reads.length,1,'huge photo not read');
+  assert.equal(a.c.isCurrent(),false,'A is stale once B was picked');
+  h.readers[0].result='data:A';h.readers[0].onload();
+  assert.notEqual(h.body.querySelector('[data-o="spoolPreview"]').src,'data:A','A preview not shown over B');
+  h.pick('C.jpg');const c=h.reads[1];
+  assert.equal(c.c.isCurrent(),true);
+  h.readers[1].result='data:C';h.readers[1].onload();
+  assert.equal(h.body.querySelector('[data-o="spoolPreview"]').src,'data:C');
+});
+test('version pins: 8.12.2 / sw v69',()=>{
+  assert.match(app,/const APP_VERSION="8\.12\.2";/);
+  assert.match(sw,/const VERSION = "v69";/);
 });

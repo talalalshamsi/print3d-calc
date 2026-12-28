@@ -73,6 +73,10 @@ const LABEL={isSpoolLabel:true,material:"ABS",brand:null,product:"Hyper ABS",col
   let s=setup(env);let tok=await s.login("آيفون طلال");
   provider=()=>msg(LABEL);
   let {w,canvas}=s.open({p3dcalc_pro_device_v1:tok});await sleep(250);
+  w.document.getElementById("buyBtn").click();
+  const noteNow=w.document.querySelector('#sheetBody [data-o="spoolAINote"]');
+  ok(noteNow&&!noteNow.hidden&&/Anthropic ممكن تحتفظ فيها لين 30 يوم/.test(noteNow.textContent)&&!s.urls.includes("POST /pro/label-read"),"A line shown at open, before any photo (F03)");
+  w.document.getElementById("sheetX").click();
   let d=await pickPhoto(w);
   const hint=()=>d.querySelector('[data-o="spoolHint"]').textContent;
   ok(await until(()=>/عبّيت/.test(hint())),"A hint reports the filled fields");
@@ -105,7 +109,7 @@ const LABEL={isSpoolLabel:true,material:"ABS",brand:null,product:"Hyper ABS",col
   ok(await until(()=>/أقرأ الصورة|تعذّرت|ما قدرت/.test(hint())),"B on-device reading starts");
   ok(!s.urls.includes("POST /pro/label-read")&&sent.length===0&&canvas.length===0,"B no upload while off");
   ok(field(d,"mat").value==="PLA"&&d.querySelectorAll("#sheetBody .aiFilled").length===0,"B fields untouched by AI");
-  ok(d.querySelector('[data-o="spoolAINote"]').hidden,"B no AI line while off");
+  ok(!d.querySelector('[data-o="spoolAINote"]').hidden&&/^إذا كانت/.test(d.querySelector('[data-o="spoolAINote"]').textContent),"B line is conditional and always visible");
   w.close();
 
   // C. Not signed in to «أجهزتي»: same as off, no Worker call at all.
@@ -150,6 +154,19 @@ const LABEL={isSpoolLabel:true,material:"ABS",brand:null,product:"Hyper ABS",col
   ok(await until(()=>/عبّيت/.test(hint())),"E read finished");
   ok(field(d,"color").value==="أبيض حليبي"&&field(d,"mat").value==="ABS","E his edit kept, other fields filled");
   ok(/خليت اللي عدّلته بنفسك: اللون/.test(hint()),"E hint says his edit was kept");
+  w.close();
+
+  // E2. F04 round 2: reply A arrives after close + reopen; his colour and price stay.
+  let relA;const gA=new Promise(r=>relA=r);sent.length=0;
+  provider=async()=>{await gA;return msg({...LABEL,colorAr:"أحمر",netWeightG:500})};
+  ({w}=s.open({p3dcalc_pro_device_v1:tok}));await sleep(250);
+  d=await pickPhoto(w);await until(()=>sent.length===1);
+  d.getElementById("sheetX").click();await sleep(20);
+  d.getElementById("buyBtn").click();await sleep(30);
+  field(d,"color").value="أزرق";field(d,"color").dispatchEvent(new w.Event("input"));
+  field(d,"price").value="77";field(d,"price").dispatchEvent(new w.Event("input"));
+  relA();await sleep(300);
+  ok(field(d,"color").value==="أزرق"&&field(d,"price").value==="77"&&field(d,"mat").value==="PLA"&&d.querySelectorAll("#sheetBody .aiFilled").length===0,"E2 reply A after close+reopen fills nothing in the new sheet");
   w.close();
 
   // F. F05: 500 g ABS label -> price for 500 g, per-kg reference unchanged.
