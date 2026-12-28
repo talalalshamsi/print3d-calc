@@ -1178,6 +1178,7 @@ async function renderProDevices(msg){
    device working on its own data exactly as before. */
 const LEDGER_LS="p3dcalc_ledger_v1",LEDGER_ON_LS="p3dcalc_ledger_on_v1",LEDGER_JOURNAL_LS="p3dcalc_ledger_journal_v1";
 const LG=typeof IncLedger!=="undefined"?IncLedger:null;
+let ledgerEnableStep=0; // 0 off, 1 asked to turn on, 2 backup done
 let ledger=null,ledgerSecondary=false,ledgerBusy=false,ledgerAgain=false,ledgerTimer=0,ledgerApplying=false,ledgerMsg="",ledgerBlockedAt=0;
 // The last ledger state that is really on the device (F14): after any
 // failed save the sync goes back to it, so no cursor or version moves ahead
@@ -1441,8 +1442,28 @@ function renderLedger(){
   if(ledgerSecondary){box.innerHTML='<p class="note bad">التطبيق مفتوح في نافذة ثانية على هالجهاز. كمّل هناك.</p>';return}
   if(!proDeviceToken()){box.innerHTML='<p class="note">ادخل هالجهاز من «أجهزتي» فوق أول.</p>'+(ledger.on?'<p class="note">الدفتر الواحد شغّال على هالجهاز، وبيكمل أول ما تدخل.</p>':'');return}
   if(!ledger.on){
-    box.innerHTML=owner?'<p class="note">قبل التشغيل بنزّل لك نسخة احتياطية كاملة، وبعدها أرفع بيانات هالجهاز للدفتر مرة وحدة. ما ينمسح شي من هالجهاز.</p><div class="btnrow"><button type="button" class="btn" id="ledgerOn">شغّل الدفتر الواحد على هالجهاز</button></div>':'<p class="note">تشغيل الدفتر الواحد للمالك بس.</p>';
-    const b=document.getElementById("ledgerOn");if(b)b.onclick=()=>ledgerEnable();
+    if(!owner){box.innerHTML='<p class="note">تشغيل الدفتر الواحد للمالك بس.</p>';return}
+    // V8.11.1: the steps are buttons in this card, not a confirm() box (an
+    // installed iPhone app can show nothing for it), and the backup is its
+    // own tap, so the share sheet opens straight from that tap.
+    if(ledgerEnableStep===0){
+      box.innerHTML='<p class="note">قبل التشغيل بنزّل لك نسخة احتياطية كاملة، وبعدها أرفع بيانات هالجهاز للدفتر مرة وحدة. ما ينمسح شي من هالجهاز.</p><div class="btnrow"><button type="button" class="btn2 pri2" id="ledgerOn">شغّل الدفتر الواحد على هالجهاز</button></div>';
+      document.getElementById("ledgerOn").onclick=()=>{ledgerEnableStep=1;renderLedger()};
+      return;
+    }
+    const steps='<ol class="note"><li>أول شي تنزّل نسخة احتياطية كاملة وتحفظها.</li><li>بعدها أرفع طلبات هالجهاز ومخزونه وملاحظات العملاء للدفتر مرة وحدة.</li></ol><p class="note">ما ينمسح شي من هالجهاز، وتقدر تطفيه من هنا متى ما بغيت. الفواتير والسندات والمصاريف تظل على هالجهاز لين المرحلة الجاية، فأصدرها من جهاز واحد بس.</p>';
+    if(ledgerEnableStep===1){
+      box.innerHTML=steps+'<div class="btnrow"><button type="button" class="btn2 pri2" id="ledgerBackup">١. نزّل النسخة الاحتياطية</button><button type="button" class="btn2" id="ledgerCancel">لا، خلّه مطفي</button></div>';
+      document.getElementById("ledgerBackup").onclick=async()=>{
+        const ok=await $("expJson").onclick(); // straight from the tap
+        if(!ok){toast("النسخة الاحتياطية ما اكتملت، فما شغّلت شي");return}
+        ledgerEnableStep=2;renderLedger();
+      };
+    }else{
+      box.innerHTML='<p class="note good">النسخة الاحتياطية جاهزة. تأكد إنك حفظتها (مثلًا في iCloud Drive).</p>'+steps+'<div class="btnrow"><button type="button" class="btn2 pri2" id="ledgerGo">٢. ارفع بيانات هالجهاز وشغّله</button><button type="button" class="btn2" id="ledgerCancel">لا، خلّه مطفي</button></div>';
+      document.getElementById("ledgerGo").onclick=()=>ledgerEnable();
+    }
+    document.getElementById("ledgerCancel").onclick=()=>{ledgerEnableStep=0;renderLedger()};
     return;
   }
   let pending=0;try{pending=LG.diff(JSON.parse(JSON.stringify(ledger)),ledgerCols).ops.length}catch(e){}
@@ -1470,13 +1491,13 @@ function renderLedger(){
   box.querySelectorAll("[data-ledger-mine]").forEach(b=>b.onclick=()=>{if(LG.restoreMine(ledger,ledgerCols,b.dataset.ledgerMine)){ledgerPersist(LG.KINDS);ledgerSave();refreshAll();ledgerSync();toast("رجّعت نسخة هالجهاز، وبترتفع للدفتر")}});
   box.querySelectorAll("[data-ledger-ok]").forEach(b=>b.onclick=()=>{const c=ledger.conflicts.find(x=>x.id===b.dataset.ledgerOk);if(c){c.resolved=true;c.seen=true;ledgerSave();renderLedger()}});
 }
+// Turns the ledger on only after step 1 (the backup) is done in this card.
 async function ledgerEnable(fetchImpl){
   if(!LG||!ledger||ledger.on)return {ok:false};
   if(typeof curRole==="function"&&curRole()!=="owner"){toast("تشغيل الدفتر الواحد للمالك بس");return {ok:false}}
   if(!proDeviceToken()){toast("ادخل هالجهاز من «أجهزتي» أول");return {ok:false}}
-  if(!confirm("بشغّل الدفتر الواحد على هالجهاز.\n\n1. أول شي بنزّل لك نسخة احتياطية كاملة، احفظها.\n2. بعدها أرفع طلبات هالجهاز ومخزونه وملاحظات العملاء للدفتر مرة وحدة.\n\nما ينمسح شي من هالجهاز، وتقدر تطفيه من هنا متى ما بغيت.\nالفواتير والسندات والمصاريف تظل على هالجهاز لين المرحلة الجاية، فأصدرها من جهاز واحد بس."))return {ok:false};
-  const backed=await $("expJson").onclick();
-  if(!backed){toast("ما شغّلته: النسخة الاحتياطية ما اكتملت");return {ok:false,reason:"backup"}}
+  if(ledgerEnableStep!==2){toast("نزّل النسخة الاحتياطية أول");ledgerEnableStep=1;renderLedger();return {ok:false,reason:"backup"}}
+  ledgerEnableStep=0;
   const keep=ledger.conflicts;
   ledger=LG.emptyState();ledger.conflicts=keep;ledger.on=true;ledger.initial=true;
   ledgerSave();renderLedger();

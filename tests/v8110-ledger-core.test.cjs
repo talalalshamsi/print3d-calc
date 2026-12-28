@@ -267,8 +267,11 @@ test("app: off by default, owner turns it on, a backup comes first",()=>{
   assert.match(block,/async function ledgerEnable\(/);
   const en=block.slice(block.indexOf("async function ledgerEnable("),block.indexOf("function ledgerDisable("));
   assert.match(en,/curRole\(\)!=="owner"/);
-  assert.ok(en.indexOf('await $("expJson").onclick()')>0&&en.indexOf('await $("expJson").onclick()')<en.indexOf("ledger.on=true"),"backup before turning on");
-  assert.match(en,/if\(!backed\)\{toast/);
+  assert.ok(en.indexOf("if(ledgerEnableStep!==2)")>0&&en.indexOf("if(ledgerEnableStep!==2)")<en.indexOf("ledger.on=true"),"the backup step is done before turning on");
+  assert.doesNotMatch(en,/confirm\(/,"V8.11.1: no confirm box (an installed iPhone app may not show one)");
+  const r=block.slice(block.indexOf("function renderLedger("),block.indexOf("async function ledgerEnable("));
+  assert.match(r,/id="ledgerBackup"[\s\S]*?const ok=await \$\("expJson"\)\.onclick\(\); \/\/ straight from the tap[\s\S]*?if\(!ok\)\{toast/,"the backup is its own tap and must succeed");
+  assert.match(r,/class="btn2 pri2" id="ledgerOn"/,"V8.11.1: the button has the Settings style, not the dark panel style");
   assert.match(app,/\$\("expJson"\)\.onclick=async\(\)=>\{[\s\S]*?return ok;\n\};/);
   const off=block.slice(block.indexOf("function ledgerDisable("),block.indexOf("function ledgerStart("));
   assert.ok(!/removeItem\((K\.|"p3dcalc_(jobs|spools|log|shop|pro))/.test(off),"turning off deletes nothing");
