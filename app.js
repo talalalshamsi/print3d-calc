@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.11.4";
+const APP_VERSION="8.11.6";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -2467,7 +2467,7 @@ function jobCard(j){
     <div class="o-h"><b>${esc(j.name)}${j.phone?`<small>${esc(j.phone)}</small>`:""}</b><span class="num">${esc(fmt(R.total,2))} ${esc(R.cur)}</span></div>
     <div class="o-p">${R.items.map(it=>`<div>${esc(it.name||"قطعة")} <span>· ${esc(it.mat)} × ${esc(it.q)}</span></div>`).join("")}</div>
     <div class="o-m"><span class="num">${esc(j.date)}</span><span class="num">${esc(fmt(R.w,0))}g · ${esc(hm(R.h))}</span><span>ربح <b class="num">${esc(fmt(R.total-R.totalCost,2))}</b>${R.h>0?` · <b class="num ${num(S.targetPH)&&pphOf(R)<num(S.targetPH)?"bad":""}">${esc(fmt(pphOf(R),1))}</b>/ساعة`:""}</span>${dueChip(j)}${payChip(j)}${invChip(j)}${shortChip(j)}</div>
-    <div class="o-n"><select class="st" data-s="${j.st}" aria-label="حالة الطلب">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}"${k===j.st?" selected":""}>${v}</option>`).join("")}</select>${nx?`<button type="button" class="next" data-act="next">${nx[1]} ←</button>`:""}${unpaid?`<button type="button" class="next alt" data-act="paid">استلمت الباقي</button>`:""}</div>
+    <div class="o-n"><select class="st" data-s="${j.st}" aria-label="حالة الطلب">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}"${k===j.st?" selected":""}>${v}</option>`).join("")}</select>${nx?`<button type="button" class="next" data-act="next">${nx[1]} ←</button>`:""}${unpaid?`<button type="button" class="next alt" data-act="paid">استلمت الباقي</button>`:""}${j.st==="printing"||j.st==="ready"?`<button type="button" class="next alt" data-act="fail">فشلت الطبعة</button>`:""}</div>
     <div class="o-f"><span class="gap1"></span>
       <button type="button" class="ib" data-act="open" aria-label="فتح وتعديل">${ICON.open}</button>
       <button type="button" class="ib" data-act="wa" aria-label="إرسال واتساب">${ICON.wa}</button>
@@ -2693,6 +2693,21 @@ function setStatus(j,st,opts={}){
     });
     return;
   }
+  if(move==="use"&&!opts.zeroOk){
+    // Owner rule (8.11.6): a part with no weight would slip through production
+    // silently undeducted. Warn BEFORE any deduction, name the parts, and let
+    // the owner choose — never block silently, never pass silently.
+    const zeroParts=(j.d&&j.d.parts||[]).map((p,i)=>({p,i})).filter(({p})=>!(num(p.w)*Math.max(1,Math.round(num(p.qty,1))||1)>0));
+    if(zeroParts.length){
+      const names=zeroParts.map(({p,i})=>`${String(p.name||"").trim()||"قطعة "+(i+1)} (${(mats[p.mat]||mats[0]).n})`).join("، ");
+      sheet("قطع بلا وزن — ما بينخصم فلامنتها",`<p class="note">الطلب «${esc(j.name)}» فيه قطع بلا وزن: ${esc(names)}. لو كمّلنا الحين تمر هالقطع بالإنتاج بلا أي خصم من المخزون. عبّي وزنها من «فتح وتعديل» بالطلب، أو كمّل وبيتخصم بس للقطع الموزونة.</p>
+        <div class="btnrow"><button type="button" class="btn2" data-o="fill">أعبّي الوزن أولًا</button><button type="button" class="btn2 warn" data-o="cont">كمّل — بلا خصم لهالقطع</button></div>`,body=>{
+        body.querySelector('[data-o="fill"]').onclick=()=>{closeSheet()};
+        body.querySelector('[data-o="cont"]').onclick=()=>{closeSheet();setStatus(j,st,Object.assign({},opts,{zeroOk:true}))};
+      });
+      return;
+    }
+  }
   const before=clone({job:j,spools,log,audit});
   let short=[];
   try{
@@ -2792,6 +2807,7 @@ function jobAction(j,act){
   if(act==="img")shareImage(j);
   if(act==="inv")invSheet(j);
   if(act==="hist")histSheet(j);
+  if(act==="fail")failSheet(jobFailPref(j));
   if(act==="del"){if(!allowed("delete.order","حذف الطلب"))return;const i=jobs.indexOf(j);jobs.splice(i,1);saveJobs();try{audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),job:j.id,text:`${j.name}: حذف الطلب`});writeLS(K.audit,audit)}catch(e){}refreshAll();toast("انحذف الطلب","تراجع",()=>{jobs.splice(i,0,j);saveJobs();refreshAll()})}
 }
 function onJobClick(e){
@@ -2911,14 +2927,36 @@ function buySheet(mat,n){
     };
   });
 }
+/* Prefill for «فشلت الطبعة» opened from an order (8.11.6): the spool the
+   order's filament actually came from and the grams at stake, so logging a
+   failed print from the order is one tap — still the same failSheet below. */
+function jobFailPref(j){
+  const ded=(j.ded||[]).filter(d=>d.g>0);
+  if(j.used&&ded.length){
+    const by={};for(const d of ded)by[d.id]=(by[d.id]||0)+d.g;
+    const id=Object.keys(by).sort((a,b)=>by[b]-by[a])[0];
+    return {spool:id,g:+by[id].toFixed(1),job:j.id};
+  }
+  let g=purgeOf(j.d),spool="";
+  for(const p of (j.d&&j.d.parts)||[]){
+    const m=mats[p.mat]||mats[0],pg=num(p.w)*Math.max(1,Math.round(num(p.qty,1))||1);
+    if(pg>0){g+=pg;if(!spool&&p.spool&&spools.some(s=>s.id===p.spool&&s.mat===m.n))spool=p.spool}
+  }
+  if(!spool){
+    const p0=(j.d&&j.d.parts||[])[0],m0=p0?(mats[p0.mat]||mats[0]):mats[0],s0=spools.find(x=>x.mat===m0.n);
+    if(s0)spool=s0.id;
+  }
+  return {spool,g:+g.toFixed(1),job:j.id};
+}
 function failSheet(pref){
   if(!spools.length){toast("سجّل بكراتك أول");return}
+  const pf=pref&&typeof pref==="object"?pref:{spool:pref};
   const printing=jobs.filter(isOpen);
   sheet("طبعة فشلت",`<p class="note">سجّل الفلامنت اللي راح، عشان يكون المخزون صحيح وتعرف نسبة الفشل الحقيقية عندك.</p>
     <div class="grid">
-      <div class="full"><label>من أي بكرة</label><div class="in"><select name="sp">${spools.map(s=>`<option value="${esc(s.id)}"${s.id===pref?" selected":""}>${esc(spoolLabel(s))}</option>`).join("")}</select></div></div>
-      <div><label>الفلامنت اللي راح</label><div class="in"><input name="g" type="number" inputmode="decimal" min="0" step="any" placeholder="0"><span>غرام</span></div></div>
-      <div><label>لأي طلب (اختياري)</label><div class="in"><select name="job"><option value="">بدون</option>${printing.map(j=>`<option value="${esc(j.id)}">${esc(j.name)}</option>`).join("")}</select></div></div>
+      <div class="full"><label>من أي بكرة</label><div class="in"><select name="sp">${spools.map(s=>`<option value="${esc(s.id)}"${s.id===pf.spool?" selected":""}>${esc(spoolLabel(s))}</option>`).join("")}</select></div></div>
+      <div><label>الفلامنت اللي راح</label><div class="in"><input name="g" type="number" inputmode="decimal" min="0" step="any" placeholder="0"${pf.g>0?` value="${+pf.g.toFixed(1)}"`:""}><span>غرام</span></div></div>
+      <div><label>لأي طلب (اختياري)</label><div class="in"><select name="job"><option value="">بدون</option>${printing.map(j=>`<option value="${esc(j.id)}"${j.id===pf.job?" selected":""}>${esc(j.name)}</option>`).join("")}</select></div></div>
       <div class="full"><label>السبب (اختياري)</label><div class="in"><input name="note" type="text" placeholder="مثلاً: انفكت من السطح"></div></div>
     </div><button type="button" class="btn2 pri2 full" data-o="ok">تسجيل</button>`,body=>{
     const g=k=>body.querySelector(`[name="${k}"]`);
@@ -4483,7 +4521,7 @@ $("queue").addEventListener("click",e=>{
   const a=b.dataset.q;
   if(a==="start")setStatus(j,"printing");
   if(a==="ok")printResultSheet(j);
-  if(a==="fail"){const sp=(j.ded||[])[0];failSheet(sp&&sp.id)}
+  if(a==="fail")failSheet(jobFailPref(j));
   if(a==="prio"){if(!allowed("status.production","الأولوية"))return;const order=["normal","high","low"],before=clone(j);
     try{j.prio=order[(order.indexOf(j.prio||"normal")+1)%3];histAdd(j,`الأولوية: ${PRIOT[j.prio]}`);persistEntries([[K.jobs,jobs],[K.audit,audit]])}
     catch(err){Object.assign(j,before);return}renderQueue()}
