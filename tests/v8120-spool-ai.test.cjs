@@ -1,0 +1,175 @@
+// 8.12.0: spool label reading through the Worker (Claude vision).
+// Runs the REAL block from app.js (from its comment marker to buySheet) with
+// the REAL proDeviceCall, against a fake fetch. No network.
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const vm=require('node:vm');
+const root=path.join(__dirname,'..');
+const app=fs.readFileSync(path.join(root,'app.js'),'utf8');
+const sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
+const css=fs.readFileSync(path.join(root,'styles.css'),'utf8');
+
+const start=app.indexOf('/* قراءة ملصق البكرة بالذكاء الاصطناعي');
+const end=app.indexOf('function buySheet');
+assert.ok(start>0&&end>start,'AI block found');
+const block=app.slice(start,end);
+const callSrc=app.slice(app.indexOf('async function proDeviceCall('),app.indexOf('async function proDeviceLogin('));
+const API='https://incira-orders-api.almazaji-ad.workers.dev';
+const TOKEN='pd1.AAAAAAAAAAAAAAAA.'+'B'.repeat(43);
+const GOOD={isSpoolLabel:true,material:'ABS',brand:null,product:'Hyper ABS',colorEn:'White',colorAr:'أبيض',netWeightG:1000,diameterMm:1.75,printTempMinC:230,printTempMaxC:270,confidence:{material:'high',color:'high',netWeight:'high',diameter:'high',printTemp:'high'}};
+const res=(status,obj)=>({status,ok:status>=200&&status<300,json:async()=>obj});
+
+function harness({token=TOKEN}={}){
+  const calls=[];const state={token,ocr:0};
+  const ctx={
+    console,URL,setTimeout,clearTimeout,AbortController,Date,Math,Promise,JSON,Event:class{constructor(t){this.type=t}},
+    WEB_SYNC_API_DEFAULT:API,
+    proDeviceToken:()=>state.token,
+    setProDeviceToken:v=>{state.token=v},
+    spoolPhotoOCR:(file,body,hint)=>{state.ocr++;hint.ocrStarted=true},
+  };
+  vm.runInNewContext(callSrc+'\n'+block+'\n;this.__x={spoolAIEnabled,spoolAIRead,spoolApplyAI,spoolPhotoRead,spoolColorAr,spoolMatchMat,get spoolAIState(){return spoolAIState}};',ctx);
+  const fetchFor=route=>async(url,o={})=>{calls.push({url,method:o.method||'GET',headers:o.headers||{},body:o.body?JSON.parse(o.body):undefined,signal:o.signal,credentials:o.credentials,redirect:o.redirect});return route(url,o)};
+  return {x:ctx.__x,calls,state,fetchFor};
+}
+function form(){
+  const els={};const marked=new Set();
+  const mk=(k,v)=>{const ev=[];els[k]={value:v,dispatched:ev,dispatchEvent(e){ev.push(e.type)}}};
+  mk('mat','PLA');mk('color','');mk('size','1000');
+  let updates=0;
+  return {els,marked,ctx:{g:k=>els[k],upd:()=>{updates++},mark:k=>marked.add(k),list:[{n:'PLA'},{n:'PETG'},{n:'ABS'},{n:'TPU'}]},updates:()=>updates};
+}
+
+test('status: no device key -> off, no network',async()=>{
+  const h=harness({token:''});
+  const f=h.fetchFor(()=>res(200,{ok:true,enabled:true}));
+  assert.equal(await h.x.spoolAIEnabled(f),false);
+  assert.equal(h.calls.length,0);
+});
+test('status: asks the Worker with the device key, caches 10 minutes',async()=>{
+  const h=harness();
+  const f=h.fetchFor(()=>res(200,{ok:true,enabled:true}));
+  assert.equal(await h.x.spoolAIEnabled(f),true);
+  assert.equal(await h.x.spoolAIEnabled(f),true);
+  assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0].url,API+'/pro/label-read');
+  assert.equal(h.calls[0].headers.Authorization,'Bearer '+TOKEN);
+  assert.equal(h.calls[0].credentials,'omit');
+});
+test('status: Worker says off -> off; 401 signs the device out',async()=>{
+  let h=harness();
+  assert.equal(await h.x.spoolAIEnabled(h.fetchFor(()=>res(200,{ok:true,enabled:false}))),false);
+  h=harness();
+  assert.equal(await h.x.spoolAIEnabled(h.fetchFor(()=>res(401,{error:'unauthorized'}))),false);
+  assert.equal(h.state.token,'');
+});
+test('read: posts the downscaled base64 once, 45 s timeout, returns fields',async()=>{
+  const h=harness();
+  const f=h.fetchFor(()=>res(200,{ok:true,fields:GOOD,model:'claude-opus-5-6'}));
+  let asked=[];
+  const r=await h.x.spoolAIRead({name:'IMG.jpg'},f,async(file,edge=1568,q=0.85)=>{asked.push([edge,q]);return '/9j/AAAA'});
+  assert.equal(r.ok,true);assert.equal(r.fields.material,'ABS');
+  assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0].method,'POST');
+  assert.deepEqual(h.calls[0].body,{image:'/9j/AAAA'},'only the image is sent: no file name, no device data');
+  assert.deepEqual(asked,[[1568,0.85]]);
+  assert.match(callSrc,/timeout=12000/);assert.match(block,/timeout:45000/);
+});
+test('read: too-big image is shrunk again before sending, refused if still too big',async()=>{
+  let h=harness();
+  const big='A'.repeat(1400004);
+  let sizes=[];
+  let r=await h.x.spoolAIRead({},h.fetchFor(()=>res(200,{ok:true,fields:GOOD})),async(file,edge=1568)=>{sizes.push(edge);return edge===1568?big:'/9j/'});
+  assert.equal(r.ok,true);assert.deepEqual(sizes,[1568,1024]);
+  h=harness();
+  r=await h.x.spoolAIRead({},h.fetchFor(()=>res(200,{})),async()=>big);
+  assert.deepEqual([r.ok,r.reason,h.calls.length],[false,'too large',0]);
+});
+test('read: errors map to reasons; 503 marks the feature off',async()=>{
+  const cases=[[503,{error:'disabled'},'disabled'],[429,{error:'limit'},'limit'],[502,{error:'credit'},'credit'],[422,{error:'unreadable'},'unreadable'],[500,null,'provider']];
+  for(const [st,body,reason] of cases){
+    const h=harness();
+    const r=await h.x.spoolAIRead({},h.fetchFor(()=>res(st,body)),async()=>'/9j/');
+    assert.deepEqual([r.ok,r.reason],[false,reason]);
+    if(st===503)assert.equal(h.x.spoolAIState.enabled,false);
+  }
+  const h=harness();
+  const r=await h.x.spoolAIRead({},h.fetchFor(()=>{throw new Error('offline')}),async()=>'/9j/');
+  assert.deepEqual([r.ok,r.reason],[false,'connection']);
+  const h2=harness();
+  const r2=await h2.x.spoolAIRead({},h2.fetchFor(()=>res(200,{})),async()=>{throw new Error('decode')});
+  assert.deepEqual([r2.ok,r2.reason,h2.calls.length],[false,'invalid image',0]);
+});
+test('apply: the label in the photo (Hyper ABS, white, 1 kg) fills and marks the fields',()=>{
+  const h=harness();const fm=form();
+  const msg=h.x.spoolApplyAI(GOOD,fm.ctx);
+  assert.equal(fm.els.mat.value,'ABS');
+  assert.ok(fm.els.mat.dispatched.includes('change'),'material change runs the existing price logic');
+  assert.equal(fm.els.color.value,'أبيض');
+  assert.equal(fm.els.size.value,'1000');
+  assert.deepEqual([...fm.marked].sort(),['color','mat','size']);
+  assert.ok(fm.updates()>=1);
+  assert.match(msg,/عبّيت: المادة، اللون، الوزن/);
+  assert.match(msg,/راجعها قبل الإضافة/);
+  assert.match(msg,/Hyper ABS · 1\.75 مم · 230–270°م/);
+  assert.doesNotMatch(msg,/انتبه/);
+});
+test('apply: low confidence is flagged; unknown material is left for the owner',()=>{
+  const h=harness();const fm=form();
+  const msg=h.x.spoolApplyAI({...GOOD,material:'PEEK',confidence:{...GOOD.confidence,color:'low',netWeight:'medium'}},fm.ctx);
+  assert.equal(fm.els.mat.value,'PLA','material untouched');
+  assert.ok(!fm.marked.has('mat'));
+  assert.match(msg,/«PEEK» مب في قائمة موادك/);
+  assert.match(msg,/انتبه: اللون، الوزن مب واضحة/);
+});
+test('apply: not a label -> nothing changes',()=>{
+  const h=harness();const fm=form();
+  const msg=h.x.spoolApplyAI({...GOOD,isSpoolLabel:false},fm.ctx);
+  assert.deepEqual([fm.els.mat.value,fm.els.color.value,fm.els.size.value,fm.marked.size],['PLA','','1000',0]);
+  assert.match(msg,/ما تبين ملصق بكرة/);
+});
+test('apply: nulls leave fields as they are; bad weight ignored',()=>{
+  const h=harness();const fm=form();
+  h.x.spoolApplyAI({...GOOD,material:null,colorAr:null,colorEn:null,netWeightG:-3},fm.ctx);
+  assert.deepEqual([fm.els.mat.value,fm.els.color.value,fm.els.size.value,fm.marked.size],['PLA','','1000',0]);
+});
+test('colour and material matching',()=>{
+  const h=harness();
+  assert.equal(h.x.spoolColorAr({colorAr:null,colorEn:'Silk Gold'}),'ذهبي');
+  assert.equal(h.x.spoolColorAr({colorAr:'White',colorEn:'White'}),'أبيض','Latin text in colorAr is not used as Arabic');
+  assert.equal(h.x.spoolColorAr({colorAr:null,colorEn:'Galaxy Teal'}),'Galaxy Teal');
+  const list=[{n:'PLA'},{n:'PLA+'},{n:'PETG'}];
+  assert.equal(h.x.spoolMatchMat('pla+',list).n,'PLA+');
+  assert.equal(h.x.spoolMatchMat('PETG',list).n,'PETG');
+  assert.equal(h.x.spoolMatchMat('PLA-CF',[{n:'PLA'}]).n,'PLA');
+  assert.equal(h.x.spoolMatchMat('ABS',list),null);
+});
+test('photo flow: off -> on-device OCR; failure -> OCR fallback with reason; success -> no OCR',async()=>{
+  let h=harness();let hint={textContent:''};
+  await h.x.spoolPhotoRead({},{},hint,form().ctx,h.fetchFor(()=>res(200,{ok:true,enabled:false})));
+  assert.equal(h.state.ocr,1);
+  assert.equal(h.calls.filter(c=>c.method==='POST').length,0,'no photo leaves the device while off');
+  h=harness();hint={textContent:''};
+  const f=h.fetchFor((url,o)=>o.method==='POST'?res(502,{error:'credit'}):res(200,{ok:true,enabled:true}));
+  // spoolImageB64 needs a browser; this flow only checks the fallback.
+  await h.x.spoolPhotoRead({},{},hint,form().ctx,f);
+  assert.equal(h.state.ocr,1);
+  assert.match(hint.textContent,/أقرأ الصورة على الجهاز بدالها/);
+});
+test('buySheet: texts say what really happens; nothing is added without the button',()=>{
+  const b=app.slice(app.indexOf('function buySheet'),app.indexOf('/* Prefill for «فشلت الطبعة»'));
+  assert.ok(!b.includes('يُقرأ من الصورة تلقائيًا'),'old claim removed');
+  assert.ok(b.includes('نص الملصق (يتعبّى من الصورة، أو الصقه بنفسك)'));
+  assert.ok(b.includes('وأنت تراجعها قبل الإضافة')&&b.includes('Live Text'));
+  assert.ok(b.includes('spoolPhotoRead(f,body,hint,{g,upd,mark,list:mats})'));
+  const handler=b.slice(b.indexOf('photo.onchange'),b.indexOf("body.querySelector('[data-o=\"parseSpool\"]')"));
+  assert.ok(!/spools\.push|saveStock|addLog/.test(handler),'photo handler saves nothing');
+  assert.ok(!/spools\.push|saveStock|addLog/.test(block),'AI block saves nothing');
+  assert.match(css,/\.in\.aiFilled\{/);
+});
+test('version pins: 8.12.0 / sw v67',()=>{
+  assert.match(app,/const APP_VERSION="8\.12\.0";/);
+  assert.match(sw,/const VERSION = "v67";/);
+});

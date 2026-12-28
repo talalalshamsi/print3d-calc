@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.11.7";
+const APP_VERSION="8.12.0";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -1096,11 +1096,11 @@ function proDeviceGuessName(){
   if(/iPad/.test(ua)||(/Macintosh/.test(ua)&&touch))return "آيباد";
   return "كمبيوتر";
 }
-async function proDeviceCall(path,{method="GET",body,token}={},fetchImpl=(u,o)=>fetch(u,o)){
+async function proDeviceCall(path,{method="GET",body,token,timeout=12000}={},fetchImpl=(u,o)=>fetch(u,o)){
   const headers={};
   if(token)headers.Authorization="Bearer "+token;
   if(body!==undefined)headers["Content-Type"]="application/json";
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
   try{
     const r=await fetchImpl(WEB_SYNC_API_DEFAULT+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
     let j=null;try{j=await r.json()}catch(e){}
@@ -2925,9 +2925,108 @@ function spoolPhotoOCR(file,body,hint){
     body.querySelector('[data-o="parseSpool"]').click();
   }).catch(()=>{hint.textContent="تعذّرت قراءة الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا ثم اضغط استخراج."});
 }
+/* قراءة ملصق البكرة بالذكاء الاصطناعي عن طريق الخادم (8.12.0).
+   تشتغل بس إذا الجهاز مسجّل في «أجهزتي» والخادم مفعّل فيه المفتاح
+   (GET /pro/label-read يرجّع enabled). الصورة تتصغّر على الجهاز (أطول
+   ضلع 1568 بكسل، JPEG) وتنرسل مرة وحدة للخادم اللي يرسلها لـ Claude،
+   وما تنحفظ هناك. النتيجة تعبّي الخانات وتتلوّن عشان تراجعها؛ ما ينضاف
+   شي للمخزون إلا لما تضغط «إضافة للمخزون». إذا فشلت أو الميزة مطفأة
+   يرجع التطبيق للقراءة على الجهاز (Tesseract) أو اللصق اليدوي. */
+const SPOOL_AI_MAX_EDGE=1568, SPOOL_AI_MAX_B64=1400000;
+let spoolAIState={at:0,enabled:false,token:""};
+async function spoolAIEnabled(fetchImpl){
+  const token=proDeviceToken();if(!token)return false;
+  if(spoolAIState.token===token&&Date.now()-spoolAIState.at<10*60*1000)return spoolAIState.enabled;
+  const r=await proDeviceCall("/pro/label-read",{token},fetchImpl);
+  if(r.status===401){setProDeviceToken("");return false}
+  const enabled=r.ok&&r.data.enabled===true;
+  if(r.status)spoolAIState={at:Date.now(),enabled,token};
+  return enabled;
+}
+function spoolImageB64(file,maxEdge=SPOOL_AI_MAX_EDGE,quality=0.85){
+  // <img> applies the photo's EXIF orientation itself (Safari too).
+  return new Promise((resolve,reject)=>{
+    const url=URL.createObjectURL(file),img=new Image();
+    img.onload=()=>{
+      try{
+        const w=img.naturalWidth,h=img.naturalHeight;if(!w||!h)throw new Error("size");
+        const k=Math.min(1,maxEdge/Math.max(w,h)),c=document.createElement("canvas");
+        c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));
+        const ctx=c.getContext("2d");if(!ctx)throw new Error("canvas");
+        ctx.drawImage(img,0,0,c.width,c.height);
+        const data=c.toDataURL("image/jpeg",quality);
+        const b64=String(data).split(",")[1]||"";
+        if(!b64)throw new Error("encode");
+        resolve(b64);
+      }catch(e){reject(e)}
+      finally{URL.revokeObjectURL(url)}
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("decode"))};
+    img.src=url;
+  });
+}
+const SPOOL_AI_ERR={disabled:"القراءة بالذكاء الاصطناعي مب مفعّلة",limit:"وصلت حد القراءات اليومي",key:"مفتاح الذكاء الاصطناعي غير صحيح",credit:"رصيد الذكاء الاصطناعي خلص",busy:"خدمة الذكاء الاصطناعي مشغولة الحين",unreadable:"ما قدر يقرأ الملصق",timeout:"تأخر الرد",provider:"تعذّرت القراءة",connection:"ما فيه اتصال بالخادم","too large":"الصورة كبيرة","unsupported image":"نوع الصورة غير مدعوم","invalid image":"الصورة غير صالحة"};
+async function spoolAIRead(file,fetchImpl,toB64=spoolImageB64){
+  const token=proDeviceToken();if(!token)return {ok:false,reason:"signed-out"};
+  let image;
+  try{image=await toB64(file)}catch(e){return {ok:false,reason:"invalid image"}}
+  if(image.length>SPOOL_AI_MAX_B64){try{image=await toB64(file,1024,0.75)}catch(e){return {ok:false,reason:"invalid image"}}}
+  if(image.length>SPOOL_AI_MAX_B64)return {ok:false,reason:"too large"};
+  const r=await proDeviceCall("/pro/label-read",{method:"POST",token,body:{image},timeout:45000},fetchImpl);
+  if(r.status===401){setProDeviceToken("");return {ok:false,reason:"signed-out"}}
+  if(r.status===503)spoolAIState={at:Date.now(),enabled:false,token};
+  if(!r.ok||!r.data.fields)return {ok:false,reason:r.status?String(r.data.error||"provider"):"connection"};
+  return {ok:true,fields:r.data.fields};
+}
+const SPOOL_COLOR_AR={black:"أسود",white:"أبيض",ivory:"عاجي",red:"أحمر",blue:"أزرق",green:"أخضر",yellow:"أصفر",pink:"وردي",gray:"رمادي",grey:"رمادي",silver:"فضي",gold:"ذهبي",orange:"برتقالي",purple:"بنفسجي",brown:"بني",beige:"بيج",transparent:"شفاف",clear:"شفاف",natural:"طبيعي",skin:"بيج"};
+function spoolColorAr(f){
+  const ar=typeof f.colorAr==="string"?f.colorAr.trim():"";
+  if(ar&&/[\u0600-\u06FF]/.test(ar))return ar.slice(0,40);
+  const en=typeof f.colorEn==="string"?f.colorEn.trim():"";
+  const hit=en.toLowerCase().split(/[^a-z]+/).map(w=>SPOOL_COLOR_AR[w]).find(Boolean);
+  return hit||en.slice(0,40);
+}
+function spoolMatchMat(name,list){
+  if(typeof name!=="string"||!name.trim())return null;
+  const want=name.trim().toUpperCase();
+  return list.find(x=>String(x.n).toUpperCase()===want)
+    ||list.find(x=>String(x.n).toUpperCase()===want.replace(/\+$/,""))
+    ||[...list].sort((a,b)=>String(b.n).length-String(a.n).length).find(x=>want.split(/[^A-Z0-9+]+/).includes(String(x.n).toUpperCase()))
+    ||null;
+}
+// Fills the sheet's fields from the server's reading and marks each filled
+// field for review. Returns the hint text. Never saves anything.
+function spoolApplyAI(f,{g,upd,mark,list}){
+  const filled=[],unsure=[],notes=[];
+  const low=k=>f.confidence&&f.confidence[k]!=="high";
+  if(f.isSpoolLabel===false)return "الصورة ما تبين ملصق بكرة — صوّر الملصق نفسه، أو عبّي الخانات يدويًا.";
+  const mm=spoolMatchMat(f.material,list);
+  if(mm){g("mat").value=mm.n;g("mat").dispatchEvent(new Event("change"));mark("mat");filled.push("المادة");if(low("material"))unsure.push("المادة")}
+  else if(f.material)notes.push(`المادة «${f.material}» مب في قائمة موادك — اخترها يدويًا`);
+  const color=spoolColorAr(f);
+  if(color){g("color").value=color;mark("color");filled.push("اللون");if(low("color"))unsure.push("اللون")}
+  if(typeof f.netWeightG==="number"&&f.netWeightG>0&&f.netWeightG<=20000){g("size").value=String(Math.round(f.netWeightG));g("size").dispatchEvent(new Event("input"));mark("size");filled.push("الوزن");if(low("netWeight"))unsure.push("الوزن")}
+  const extra=[f.product,typeof f.diameterMm==="number"?f.diameterMm+" مم":"",typeof f.printTempMinC==="number"?(f.printTempMinC===f.printTempMaxC||typeof f.printTempMaxC!=="number"?f.printTempMinC:f.printTempMinC+"–"+f.printTempMaxC)+"°م":""].filter(Boolean).join(" · ");
+  upd();
+  let msg=filled.length?"عبّيت: "+filled.join("، ")+" — راجعها قبل الإضافة.":"ما لقيت بيانات واضحة في الملصق — عبّي الخانات يدويًا.";
+  if(unsure.length)msg+=" انتبه: "+unsure.join("، ")+" مب واضحة في الصورة.";
+  if(notes.length)msg+=" "+notes.join(". ")+".";
+  if(extra)msg+=" (الملصق: "+extra+")";
+  return msg;
+}
+async function spoolPhotoRead(file,body,hint,ctx,fetchImpl){
+  let on=false;
+  try{on=await spoolAIEnabled(fetchImpl)}catch(e){on=false}
+  if(!on)return spoolPhotoOCR(file,body,hint);
+  hint.textContent="أقرأ الملصق بالذكاء الاصطناعي…";
+  const r=await spoolAIRead(file,fetchImpl);
+  if(r.ok){hint.textContent=spoolApplyAI(r.fields,ctx);return}
+  hint.textContent=(SPOOL_AI_ERR[r.reason]||"تعذّرت القراءة")+" — أقرأ الصورة على الجهاز بدالها…";
+  return spoolPhotoOCR(file,body,hint);
+}
 function buySheet(mat,n){
   const m=matByName(mat)||mats[0];
-  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>تصوير ملصق البكرة</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"><label>نص الملصق (يُقرأ من الصورة تلقائيًا — أو الصقه هنا يدويًا)</label><textarea data-o="spoolText" rows="3" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button><p data-o="spoolHint" role="status">صوّر الملصق وسيقرأ التطبيق نصّه ويعبّي الحقول تلقائيًا؛ راجع البيانات قبل الحفظ.</p></div>
+  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>تصوير ملصق البكرة</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"><label>نص الملصق (يتعبّى من الصورة، أو الصقه بنفسك)</label><textarea data-o="spoolText" rows="3" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button><p data-o="spoolHint" role="status">صوّر الملصق: التطبيق يقرأه ويعبّي الخانات، وأنت تراجعها قبل الإضافة. أو انسخ نص الملصق من الصورة (Live Text) والصقه واضغط استخراج.</p></div>
     <div><label>المادة</label><div class="in">${matSelect("mat",m.n)}</div></div>
     <div><label>اللون</label><div class="in"><input name="color" type="text" placeholder="مثلاً: أسود"></div></div>
     <div><label>عدد البكرات</label><div class="in"><input name="n" type="number" inputmode="numeric" min="1" step="1" value="${esc(n||1)}"></div></div>
@@ -2938,7 +3037,9 @@ function buySheet(mat,n){
     const upd=()=>{const kg=num(g("size").value)/1000||1, cnt=Math.max(1,Math.round(num(g("n").value,1)));res.innerHTML=`الإجمالي <b class="num">${esc(fmt(num(g("price").value)*cnt,2))} ${esc(S.cur)}</b> · سعر الكيلو بيصير <b class="num">${esc(fmt(num(g("price").value)/kg,2))}</b>`};
     ["n","size","price"].forEach(k=>g(k).addEventListener("input",upd));
     const photo=body.querySelector('[data-o="spoolPhoto"]'), preview=body.querySelector('[data-o="spoolPreview"]'), hint=body.querySelector('[data-o="spoolHint"]');
-    photo.onchange=()=>{const f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{preview.src=reader.result;preview.hidden=false};reader.onerror=()=>{hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f);spoolPhotoOCR(f,body,hint)};
+    const mark=k=>{const box=g(k)&&g(k).closest(".in");if(box)box.classList.add("aiFilled")}, clearMarks=()=>body.querySelectorAll(".aiFilled").forEach(x=>x.classList.remove("aiFilled"));
+    ["mat","color","size"].forEach(k=>g(k).addEventListener("input",()=>{const box=g(k).closest(".in");if(box)box.classList.remove("aiFilled")}));
+    photo.onchange=()=>{const f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{preview.src=reader.result;preview.hidden=false};reader.onerror=()=>{hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f);clearMarks();spoolPhotoRead(f,body,hint,{g,upd,mark,list:mats})};
     body.querySelector('[data-o="parseSpool"]').onclick=()=>{const t=body.querySelector('[data-o="spoolText"]').value;if(!t.trim()){hint.textContent="الصورة وحدها ما تكفي — انسخ نص الملصق من الصورة عبر Live Text والصقه هنا أولًا، بعدها اضغط استخراج";return}const found=[];const norm=t.toUpperCase();const tokens=norm.split(/[^A-Z0-9+_-]+/);const mm=[...mats].sort((a,b)=>b.n.length-a.n.length).find(x=>tokens.includes(x.n.toUpperCase())||tokens.some(tk=>{const hi=tk.lastIndexOf("-");return hi>0&&tk.slice(hi+1)===x.n.toUpperCase()}));if(mm){g("mat").value=mm.n;found.push("المادة")}const net=t.match(/(?:net\s*(?:weight|wt\.?)?|filament\s*weight|الوزن\s*الصافي)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(kg|grams?|g|كغ|غرام)(?![a-z])/i);const weights=[...t.matchAll(/(?:^|[\s:])(\d+(?:[.,]\d+)?)\s*(kg|grams?|g|كغ|غرام)(?![a-z])/gi)];const w=net||(!/gross|package|shipping|تغليف|إجمالي/i.test(t)&&weights.length===1?weights[0]:null);if(w){const v=Number(w[1].replace(",","."))*(/kg|كغ/i.test(w[2])?1000:1);if(v>0&&v<=20000){g("size").value=String(v);found.push("الوزن")}}const c=t.match(/\b(black|white|ivory|red|blue|green|yellow|pink|gray|grey|orange|purple|brown|beige)\b/i);if(c){g("color").value=c[1];found.push("اللون")}upd();hint.textContent=(found.length?"تم اقتراح: "+found.join("، "):"لم يتم التعرف على بيانات")+(weights.length&&!w?" — الوزن غير واضح، أدخل الوزن الصافي يدوياً.":"")};
 
     g("mat").addEventListener("change",()=>{const mm=matByName(g("mat").value);if(mm)g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"");upd()});

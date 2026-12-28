@@ -509,3 +509,6 @@ input.field-err,select.field-err,textarea.field-err{outline:2px solid var(--red)
 /* V8.7 inbox */
 #inboxCard .badge{display:inline-block;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--acc);color:#fff;font-size:12px;font-style:normal;line-height:20px;text-align:center;vertical-align:middle}
 #inboxList .linkrow{display:block;width:100%;text-align:start;background:none;border:0;padding:8px 0;font:inherit;color:inherit;cursor:pointer}
+
+/* 8.12.0: a field the label reader filled, to review before adding */
+.in.aiFilled{border-color:#F2C4AA;box-shadow:0 0 0 2px rgba(242,196,170,.45)}
