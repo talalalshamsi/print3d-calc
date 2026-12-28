@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.11.1","version shows v8.11.1");
+ok($("ver").textContent==="v8.11.2","version shows v8.11.2");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -211,12 +211,15 @@ ok(jobs().length===jobsBefore+1,"print order saves after the correction");
 // v8.6.0: website-order sync — CSP allows exactly the orders Worker origin,
 // the sync sheet renders unconfigured (no token anywhere), the sync entry
 // point sits next to manual import, and the manual fallback still opens.
+// V8.11.1 moved the doors: sync/import now open from the «وارد الموقع» sheet
+// (home inbox card → «عرض الكل»), and service drafts from #svcDraftsBtn in
+// the orders tab — the sheets behind the doors are unchanged.
 ok(/connect-src[^"]*https:\/\/incira-orders-api\.almazaji-ad\.workers\.dev/.test(d.querySelector('meta[http-equiv="Content-Security-Policy"]').content),"CSP connect-src allows the orders Worker origin");
 nav("home");
 await new Promise(r=>setTimeout(r,50)); // flush jsdom's native hashchange (see above)
-$("startNew").click();
-ok(!!d.querySelector('#sheetBody [data-web-sync]'),"smart order sheet offers website-order sync next to manual import");
-d.querySelector('#sheetBody [data-web-sync]').click();
+$("inboxAll").click();
+ok(!!d.querySelector('#sheetBody [data-inbox-sync]')&&!!d.querySelector('#sheetBody [data-inbox-import]'),"website inbox sheet offers website-order sync next to manual import");
+d.querySelector('#sheetBody [data-inbox-sync]').click();
 ok(!!d.querySelector('#sheetBody [data-sync-token]')&&!!d.querySelector('#sheetBody [data-sync-now]')&&!!d.querySelector('#sheetBody [data-sync-api]'),"sync sheet renders key field, endpoint field and sync button");
 ok(!w.localStorage.getItem("p3dcalc_websync_v1"),"no sync state stored or shipped by default (the key itself is memory-only)");
 d.querySelector('#sheetBody [data-sync-now]').click();
@@ -229,7 +232,7 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
   w.localStorage.setItem("p3dcalc_pro_device_v1",DEV_SMOKE);
   w.fetch=async(url,opts)=>{seen.push({url,opts});return {ok:true,status:200,json:async()=>({ok:true,scope:"inbox:read",requests:[],nextCursor:null})}};
   if(!$("sheet").hidden)$("sheetX").click();
-  $("startNew").click();d.querySelector('#sheetBody [data-web-sync]').click();
+  $("inboxAll").click();d.querySelector('#sheetBody [data-inbox-sync]').click();
   ok(/هالجهاز داخل «أجهزتي»/.test($("sheetBody").textContent),"sync sheet says a signed-in device needs no read key");
   d.querySelector('#sheetBody [data-sync-now]').click();
   await new Promise(r=>setTimeout(r,60));
@@ -247,7 +250,7 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
     {id:"bbbbbbbb-2222-4222-8222-222222222222",name:"زبون طباعة",phone:"0502222222",service:"طباعة ثلاثية الأبعاد",occasion:"",delivery:"",emirate:"دبي",quantity:"24",details:"تفاصيل",status:"new",meta:{v:1,kind:"print3d",quantity:24,emirate:"دبي",area:"البرشاء",address:"شارع 1"}}
   ];
   w.fetch=async()=>({ok:true,status:200,json:async()=>({ok:true,scope:"inbox:read",requests:inboxRows,nextCursor:null})});
-  $("startNew").click();d.querySelector('#sheetBody [data-web-sync]').click();
+  $("inboxAll").click();d.querySelector('#sheetBody [data-inbox-sync]').click();
   d.querySelector('#sheetBody [data-sync-token]').value=RO_SMOKE;
   ok(!!d.querySelector('#sheetBody [data-sync-remember]')&&!d.querySelector('#sheetBody [data-sync-remember]').checked,"remember-key option exists and is off by default");
   d.querySelector('#sheetBody [data-sync-remember]').checked=true;
@@ -297,7 +300,7 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
     const cfgRaw=w.localStorage.getItem("p3dcalc_websync_v1:"+encodeURIComponent(pro().cur))||"";
     ok(cfgRaw.includes(AREF),"the deleted order's reference is kept so the sync skips it");
     if(!$("sheet").hidden)$("sheetX").click();
-    $("startNew").click();d.querySelector('#sheetBody [data-web-sync]').click();
+    $("inboxAll").click();d.querySelector('#sheetBody [data-inbox-sync]').click();
     d.querySelector('#sheetBody [data-sync-token]').value=RO_SMOKE;
     d.querySelector('#sheetBody [data-sync-now]').click();await new Promise(r=>setTimeout(r,60));
     ok(!qRec(),"a new sync does not bring the deleted order back");
@@ -328,13 +331,13 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
 }
 // V8.7.6: an order with an invoice cannot be deleted, only cancelled with a reason.
 {
-  nav("home");await new Promise(r=>setTimeout(r,50));
-  $("startNew").click();d.querySelector('#sheetBody [data-service-drafts]').click();
+  nav("orders");await new Promise(r=>setTimeout(r,50));
+  $("svcDraftsBtn").click();
   d.querySelector('#sheetBody [data-summary-service="'+savedSvc.id+'"]').click();
   const invBtn=d.querySelector('#sheetBody [data-svc-inv]');if(invBtn)invBtn.click();
   await new Promise(r=>setTimeout(r,30));
   if(!$("sheet").hidden)$("sheetX").click();
-  $("startNew").click();d.querySelector('#sheetBody [data-service-drafts]').click();
+  $("svcDraftsBtn").click();
   ok(!d.querySelector('#sheetBody [data-svc-del="'+savedSvc.id+'"]')&&!!d.querySelector('#sheetBody [data-svc-cancel="'+savedSvc.id+'"]'),"an order with an invoice offers cancel only, never delete");
   d.querySelector('#sheetBody [data-svc-cancel="'+savedSvc.id+'"]').click();
   d.querySelector('#sheetBody [data-svc-cancel-yes]').click();
