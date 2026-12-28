@@ -14,7 +14,6 @@ const plain=o=>JSON.parse(JSON.stringify(o));
 const app=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8');
 const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 const sw=fs.readFileSync(path.join(__dirname,'../sw.js'),'utf8');
-const modelSrc=fs.readFileSync(path.join(__dirname,'../ideas-model.js'),'utf8');
 const core=app.slice(app.indexOf('/* BEGIN IDEAS CORE */'),app.indexOf('/* END IDEAS CORE */'));
 const sync=app.slice(app.indexOf('/* BEGIN IDEAS SYNC */'),app.indexOf('/* END IDEAS SYNC */'));
 assert.ok(core.length>500&&sync.length>500,'ideas blocks present');
@@ -54,7 +53,8 @@ function fakeWorker(){
 test('version 8.9.0 or later with service worker v57 or later and the ideas view wired',()=>{
   const v=app.match(/const APP_VERSION="(\d+)\.(\d+)\.(\d+)";/);assert.ok(v&&(+v[1]>8||+v[1]===8&&+v[2]>=9),v&&v[0]);
   const c=sw.match(/const VERSION = "v(\d+)";/);assert.ok(c&&+c[1]>=57,c&&c[1]);
-  assert.match(sw,/"\.\/ideas-model\.js"/);
+  assert.doesNotMatch(sw,/ideas-model\.js/);
+  assert.match(sw,/"\.\/model3d\.js"/);
   assert.match(html,/data-v="ideas">أفكار الطباعة</);
   assert.match(html,/id="v-ideas"/);
   assert.match(html,/id="fromIdea"/);
@@ -101,7 +101,15 @@ test('borrow fills a calculator part from the idea and nothing else',()=>{
   assert.equal(ctx.jobs.length,1,'no order created by borrowing');
 });
 
-/* ---------- file parsers (ideas-model.js, ported from the centre) ---------- */
+/* ---------- file parsers: ONE reader (model3d.js) for both doors ----------
+   V8.11.1: the ideas file path used to load its own lightweight parser
+   (ideas-model.js, ported from the centre); that file is deleted and
+   useIdeaFile now reads through the calculator's Model3D reader. These
+   checks therefore run against model3d.js and assert the values the ideas
+   sheet receives (volume rounded to 2 dp, dimensions to 1 dp — the same
+   stored-idea contract as before). Full one-reader coverage (production
+   p:path layout, both vertex dialects, sliced files) lives in
+   tests/v8111-ideas-one-reader.test.cjs. */
 function cubeTriangles(s){
   const v=[[0,0,0],[s,0,0],[s,s,0],[0,s,0],[0,0,s],[s,0,s],[s,s,s],[0,s,s]];
   const f=[[0,3,2],[0,2,1],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[2,3,7],[2,7,6],[1,2,6],[1,6,5],[3,0,4],[3,4,7]];
@@ -109,61 +117,52 @@ function cubeTriangles(s){
   for(const t of f)for(const i of t)out.push(...v[i]);
   return out;
 }
-function loadModel(){
+function loadReader(){
   const ctx={self:{},console,TextDecoder,TextEncoder};
   ctx.self=ctx;ctx.globalThis=ctx;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../fflate.min.js'),'utf8'),ctx);
-  vm.runInContext(modelSrc,ctx);
-  return ctx.IdeasModel;
-}
-function loadModelCtx(){
-  const ctx={self:{},console,TextDecoder,TextEncoder};
-  ctx.self=ctx;ctx.globalThis=ctx;
-  vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'../fflate.min.js'),'utf8'),ctx);
-  vm.runInContext(modelSrc,ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../model3d.js'),'utf8'),ctx);
   return ctx;
 }
-test('binary STL: a 20 mm cube reads 8 cm³ and 12 triangles',()=>{
-  const M=loadModel();
+const fakeFile=(name,buf)=>({name,size:buf.byteLength,arrayBuffer:async()=>buf});
+// The parsed object useIdeaFile hands to ideaCalcSheet for a mesh result.
+const ideaParsed=r=>({kind:String(r.format||'').toLowerCase().indexOf('stl')===0?'stl':'3mf',
+  dimX:+r.size[0].toFixed(1),dimY:+r.size[1].toFixed(1),dimZ:+r.size[2].toFixed(1),volumeCm3:+r.volCm3.toFixed(2)});
+test('binary STL: a 20 mm cube reads 8 cm³ and 12 triangles',async()=>{
+  const ctx=loadReader();
   const tris=cubeTriangles(20);
   const buf=new ArrayBuffer(84+12*50);
   const dv=new DataView(buf);
   dv.setUint32(80,12,true);
   tris.forEach((n,i)=>{const tri=Math.floor(i/9),off=84+tri*50+12+(i%9)*4;dv.setFloat32(off,n,true)});
-  const m=M.parseModel(buf,'cube.stl');
+  const r=await ctx.Model3D.read(fakeFile('cube.stl',buf));
+  assert.equal(r.tris,12);
+  const m=ideaParsed(r);
   assert.equal(m.kind,'stl');
   assert.equal(m.volumeCm3,8);
-  assert.equal(m.triangles,12);
   assert.deepEqual(plain([m.dimX,m.dimY,m.dimZ]),[20,20,20]);
 });
-test('ASCII STL: the same cube reads the same numbers',()=>{
-  const M=loadModel();
+test('ASCII STL: the same cube reads the same numbers',async()=>{
+  const ctx=loadReader();
   const tris=cubeTriangles(20);
   let txt='solid cube\n';
   for(let t=0;t<12;t++){const a=tris.slice(t*9,t*9+9);txt+=' facet normal 0 0 0\n  outer loop\n';for(let v=0;v<3;v++)txt+=`   vertex ${a[v*3]} ${a[v*3+1]} ${a[v*3+2]}\n`;txt+='  endloop\n endfacet\n'}
   txt+='endsolid cube\n';
-  const m=M.parseModel(new TextEncoder().encode(txt).buffer,'cube.stl');
-  assert.equal(m.volumeCm3,8);
-  assert.equal(m.triangles,12);
+  const r=await ctx.Model3D.read(fakeFile('cube.stl',new TextEncoder().encode(txt).buffer));
+  assert.equal(r.tris,12);
+  assert.equal(ideaParsed(r).volumeCm3,8);
 });
-test('3MF: a 2 cm cube stored in centimetres reads 20 mm / 8 cm³',t=>{
-  let JSDOM;
-  try{({JSDOM}=require('jsdom'))}catch(e){
-    try{({JSDOM}=require('/home/hatch/workspace/pr31-review-v831/node_modules/jsdom'))}catch(e2){t.skip('jsdom unavailable');return}
-  }
-  const DOMParser=new JSDOM('').window.DOMParser;
-  const M=loadModel();
-  const tris=cubeTriangles(2);
+test('3MF: a 2 cm cube stored in centimetres reads 20 mm / 8 cm³',async()=>{
+  const ctx=loadReader();
   const verts=[[0,0,0],[2,0,0],[2,2,0],[0,2,0],[0,0,2],[2,0,2],[2,2,2],[0,2,2]];
   const idx=[[0,3,2],[0,2,1],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[2,3,7],[2,7,6],[1,2,6],[1,6,5],[3,0,4],[3,4,7]];
   const xml=`<?xml version="1.0" encoding="UTF-8"?><model unit="centimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices>${verts.map(v=>`<v x="${v[0]}" y="${v[1]}" z="${v[2]}"/>`).join('')}</vertices><triangles>${idx.map(t3=>`<triangle v1="${t3[0]}" v2="${t3[1]}" v3="${t3[2]}"/>`).join('')}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`;
-  const ctx=loadModelCtx();
   const VMU8=vm.runInContext('Uint8Array',ctx);
   const bytes=VMU8.from([...xml].map(c=>c.charCodeAt(0)));
   const zipped=ctx.fflate.zipSync({'3D/3dmodel.model':bytes});
-  const m=M.parseModel(zipped.buffer,'cube.3mf',{DOMParser});
+  const buf=zipped.buffer.slice(zipped.byteOffset,zipped.byteOffset+zipped.byteLength);
+  const m=ideaParsed(await ctx.Model3D.read(fakeFile('cube.3mf',buf)));
   assert.equal(m.kind,'3mf');
   assert.equal(m.volumeCm3,8);
   assert.deepEqual(plain([m.dimX,m.dimY,m.dimZ]),[20,20,20]);

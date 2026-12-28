@@ -114,7 +114,10 @@ function parseModel(xml,path,objs){
     const id=attr(m[1],"id"),body=m[2],o={type:(attr(m[1],"type")||"model").toLowerCase(),name:attr(m[1],"name")||"",unit,verts:null,tris:null,comps:[]};
     const vs=body.match(/<(?:\w+:)?vertices\b[^>]*>([\s\S]*?)<\/(?:\w+:)?vertices>/);
     if(vs){
-      const v=[];const rv=/<(?:\w+:)?vertex\b([^>]*)\/?>/g;let x;
+      // Vertex element has two dialects in the wild: <vertex> (slicers/CAD) and
+      // the short <v> (the old ideas reader's files). Accept both — one reader
+      // for every door. Triangles are <triangle v1/v2/v3> in both dialects.
+      const v=[];const rv=/<(?:\w+:)?(?:vertex|v)\b([^>]*)\/?>/g;let x;
       while((x=rv.exec(vs[1]))){const a=x[1];v.push(+attr(a,"x"),+attr(a,"y"),+attr(a,"z"))}
       const t=[];const rt=/<(?:\w+:)?triangle\b([^>]*)\/?>/g;
       while((x=rt.exec(body))){const a=x[1];t.push(+attr(a,"v1"),+attr(a,"v2"),+attr(a,"v3"))}
