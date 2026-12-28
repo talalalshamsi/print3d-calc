@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.11.0";
+const APP_VERSION="8.11.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -2124,10 +2124,7 @@ async function disableOrderPush(){
 function openSmartOrder(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const services=[["3d","طباعة ثلاثية الأبعاد"],["event","تنسيق مناسبات"],["invite","دعوات إلكترونية"],["gift","هدايا وتوزيعات"],["design","تصميم خاص"],["other","طلب آخر"]];
-  sheet("طلب جديد — اختر الخدمة",'<p class="note">اختر الخدمة؛ الخدمات غير الطباعية تحفظ كمسودات محلية.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+'>'+esc(label)+'</button>').join("")+'<button type="button" class="btn2" data-service-drafts>مسودات الخدمات</button><button type="button" class="btn2" data-web-requests>استيراد طلبات الموقع</button><button type="button" class="btn2" data-web-sync>مزامنة طلبات الموقع</button></div>',body=>{
-    body.querySelector('[data-service-drafts]').onclick=openServiceDrafts;
-    body.querySelector('[data-web-requests]').onclick=openWebRequestImport;
-    body.querySelector('[data-web-sync]').onclick=openWebSync;
+  sheet("طلب جديد — اختر الخدمة",'<p class="note">اختر الخدمة؛ الخدمات غير الطباعية تحفظ كمسودات محلية.</p><div class="btnrow" style="flex-wrap:wrap">'+services.map(([id,label])=>'<button type="button" class="btn2" data-service="'+id+'" '+'>'+esc(label)+'</button>').join("")+'</div>',body=>{
     for(const [id,label] of services)if(id!=="3d")body.querySelector('[data-service="'+id+'"]').onclick=()=>openServiceDraft(id,label);
     body.querySelector('[data-service="3d"]').onclick=()=>{
       closeSheet();
@@ -2152,6 +2149,7 @@ function openSmartOrder(){
   });
 }
 $("newOrder").onclick=openSmartOrder;
+$("svcDraftsBtn").onclick=openServiceDrafts;
 $("reprice").onclick=()=>{const q=quoteState();if(!q.existing||!q.same)return;draft.reprice=!draft.reprice;saveDraft();recalc()};
 const hasContent=d=>!!(d&&(d.name.trim()||d.parts.some(p=>num(p.w)>0||num(p.h)>0)));
 
@@ -2344,6 +2342,26 @@ function saveJob(){
         };
         return ()=>{active=false;modal.removeEventListener("keydown",trap);if(!storageBlocked)$("save").focus()};
       });
+    return;
+  }
+  if(!ex&&!draft.editId&&draft.parts.some(p=>p&&p.src&&p.src.t==="idea")){
+    // V8.11.1: a calculation holding a borrowed idea stays a trial until
+    // Talal explicitly says «order» (his call, 28 Dec 2026) — the system
+    // keeps whatever he records, so the choice is asked at save time.
+    const fingerprint=JSON.stringify(draft);
+    let active=true;
+    sheet("طلب ولا تجربة؟",'<p class="note">هالحسبة فيها قطعة من أفكارك (تجربة) — تحفظها طلب ولا تبقى تجربة؟</p><div class="btnrow"><button type="button" class="btn2" data-ask-trial>خليها تجربة</button><button type="button" class="btn2 pri2" data-ask-order>احفظ كطلب</button></div>',body=>{
+      const trial=body.querySelector('[data-ask-trial]'),order=body.querySelector('[data-ask-order]');
+      trial.onclick=()=>{if(!active)return;active=false;closeSheet();toast("بقيت تجربة — ما دخلت الطلبات")};
+      order.onclick=()=>{
+        if(!active)return;active=false;
+        const latest=quoteState();
+        closeSheet();
+        if(storageBlocked||latest.existing||JSON.stringify(draft)!==fingerprint){if(!storageBlocked)toast("تغيّرت الحسبة — راجعها واحفظ من جديد");return}
+        commitJob(latest);
+      };
+      return ()=>{active=false};
+    });
     return;
   }
   commitJob(q);
@@ -3350,11 +3368,14 @@ function relTime(ts){
 function openWebInbox(){
   if(storageBlocked||roleBlocksView("calc"))return;
   const rows=inboxRows();
-  sheet("وارد الموقع",rows.length?rows.map(x=>{
+  const tools='<div class="btnrow"><button type="button" class="btn2" data-inbox-import>استيراد طلبات الموقع</button><button type="button" class="btn2" data-inbox-sync>مزامنة طلبات الموقع</button></div>';
+  sheet("وارد الموقع",tools+(rows.length?rows.map(x=>{
     const stage=PRO.serviceStage(x);
     return '<div class="note"><b>'+esc(x.name)+'</b> · '+esc(SVC_TYPES[x.type]||"طلب موقع")+'<p>'+(webCountryLabel(x)?esc(webCountryLabel(x))+" · ":"")+esc(x.phone||"")+(x.created?' · '+esc(relTime(x.created)):"")+'</p><p>'+esc(stage==="new"?"جديد":(PRO.SERVICE_STAGES[stage]||"بانتظار تسعير"))+' · مرجع '+esc(String(x.webId||x.id).slice(0,8))+'</p><div class="btnrow">'+webWhatsAppHtml(x,"واتساب")+'<button type="button" class="btn2 pri2" data-inbox-quote="'+esc(x.id)+'">تسعير</button>'+svcRemoveActions(x)+'</div></div>';
-  }).join(""):'<p>ما فيه طلبات موقع جديدة.</p>',body=>{
+  }).join(""):'<p>ما فيه طلبات موقع جديدة.</p>'),body=>{
     body.addEventListener("click",e=>{
+      const imp=e.target.closest("[data-inbox-import]");if(imp){openWebRequestImport();return}
+      const syn=e.target.closest("[data-inbox-sync]");if(syn){openWebSync();return}
       const q=e.target.closest("[data-inbox-quote]");if(q){openWebQuote(q.dataset.inboxQuote);return}
       const del=e.target.closest("[data-svc-del]");if(del){openServiceDelete(del.dataset.svcDel);return}
       const cancel=e.target.closest("[data-svc-cancel]");if(cancel){openServiceCancel(cancel.dataset.svcCancel);return}
