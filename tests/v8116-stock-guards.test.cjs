@@ -65,9 +65,9 @@ const job=(parts,extra={})=>({id:"j1",name:"طلب تجريبي",st:"confirmed",
   R:{total:100,cur:"درهم",w:0,h:0},d:{parts,purge:""},hist:[],...extra});
 function reset(jobs,spools){ctx.jobs=jobs;ctx.spools=spools;ctx.log=[];ctx.audit=[];captured=null;closedCount=0;toasts.length=0}
 
-test('version pins: 8.11.6 / sw v65',()=>{
-  assert.match(source,/const APP_VERSION="8\.11\.6";/);
-  assert.match(sw,/const VERSION = "v65";/);
+test('version pins: 8.11.7 / sw v66',()=>{
+  assert.match(source,/const APP_VERSION="8\.11\.7";/);
+  assert.match(sw,/const VERSION = "v66";/);
 });
 
 test('zero-weight part: warning sheet appears BEFORE any deduction and names the part',()=>{
@@ -189,4 +189,28 @@ test('order card + actions wiring (source): fail button only in production state
   assert.match(source,/if\(a==="fail"\)failSheet\(jobFailPref\(j\)\);/);
   assert.ok(!source.includes("failSheet(sp&&sp.id)"),"the queue's spool-only prefill is replaced by the full order prefill");
   assert.match(source,/if\(move==="use"&&!opts\.zeroOk\)\{/);
+});
+
+
+test('print-linked order cannot pre-fill another debit; manual unrelated failure remains available',()=>{
+  const s1=spool("s1",970);
+  const j=job([],{used:true,st:"ready",ded:[{id:"s1",g:30,mat:"PLA"}],printSync:{source:"simplyprint",uid:"completed",grams:30}});
+  reset([j],[s1]);
+  ctx.failSheet(ctx.jobFailPref(j));
+  assert.equal(captured,null);assert.equal(s1.left,970);assert.equal(ctx.log.length,0);
+  ctx.setStatus(j,"printing");
+  assert.equal(j.st,"ready");assert.equal(s1.left,970);
+  ctx.failSheet();
+  assert.ok(captured);assert.ok(!captured.html.includes('value="j1"'));
+  const body=fakeBody({sp:{value:"s1"},g:{value:"5"},job:{value:""},note:{value:"additional waste"}});
+  captured.mount(body);body._btns.ok.onclick();
+  assert.equal(s1.left,965);assert.equal(ctx.log[0].type,"fail");assert.equal(ctx.log[0].job,"");
+});
+
+test('open manual failure sheet cannot debit after a concurrent SimplyPrint completion',()=>{
+  const s1=spool("s1",1000),j=job([],{used:true,st:"printing",ded:[{id:"s1",g:30,mat:"PLA"}]});
+  reset([j],[s1]);ctx.failSheet(ctx.jobFailPref(j));
+  const body=fakeBody({sp:{value:"s1"},g:{value:"30"},job:{value:"j1"},note:{value:""}});captured.mount(body);
+  j.st="ready";j.printSync={source:"simplyprint",uid:"completed",grams:30};s1.left=970;
+  body._btns.ok.onclick();assert.equal(s1.left,970);assert.equal(ctx.log.length,0);
 });

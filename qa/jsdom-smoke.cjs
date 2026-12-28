@@ -8,7 +8,7 @@ const fs=require("fs"),path=require("path");
 const root=process.argv[2];
 const errors=[];
 const vc=new VirtualConsole();vc.on("jsdomError",e=>{const m=String(e.message||e);if(/Not implemented: navigation/.test(m))return; /* download links: jsdom limit */errors.push("jsdom: "+m)});vc.on("error",e=>errors.push("console.error: "+e));
-const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link rel="stylesheet" href="styles.css">',()=>"<style>"+fs.readFileSync(path.join(root,"styles.css"),"utf8").replace(/@font-face\{[^}]*\}/g,"")+"</style>").replace(/<script src="([^"]+)"><\/script>/g,(m,src)=>`<script>${fs.readFileSync(path.join(root,src),"utf8")}<\/script>`);
+const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link rel="stylesheet" href="styles.css">',()=>"<style>"+fs.readFileSync(path.join(root,"styles.css"),"utf8").replace(/@font-face\{[^}]*\}/g,"")+"</style>").replace(/<script src="([^"]+)"><\/script>/g,(m,src)=>`<script>${(src==="app.js"?fs.readFileSync(path.join(root,src),"utf8").replace(/}\s*$/,"window.__printTestEval=code=>eval(code);\n}"):fs.readFileSync(path.join(root,src),"utf8"))}<\/script>`);
 const dom=new JSDOM(html,{url:"https://talalalshamsi.github.io/print3d-calc/#home",runScripts:"dangerously",resources:new LocalLoader(),pretendToBeVisual:true,virtualConsole:vc,
   beforeParse(w){w.scrollTo=()=>{};w.matchMedia=()=>({matches:false,addEventListener(){}});w.__draw={text:[],rects:0};w.HTMLCanvasElement.prototype.getContext=function(){const rec=w.__draw;return new Proxy({},{get(t,k){if(k==="measureText")return s=>({width:String(s).length*10});if(k==="fillText")return s=>rec.text.push(String(s));if(k==="fillRect")return ()=>{rec.rects++};if(k in t)return t[k];return ()=>{}},set(t,k,v){t[k]=v;return true}})};w.HTMLCanvasElement.prototype.toBlob=function(cb){cb({arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer})};w.document.fonts={load:async()=>[]};w.TextEncoder=TextEncoder;w.navigator.canShare=()=>false;w.URL.createObjectURL=()=>"blob:x";w.URL.revokeObjectURL=()=>{};w.open=()=>({});w.localStorage.setItem("p3dcalc_spools_v1",JSON.stringify([{id:"s1",mat:"PLA",color:"أبيض",left:1000,size:1000,empty:250,price:120}]));}});
 const w=dom.window,d=w.document,$=id=>d.getElementById(id);
@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.11.6","version shows v8.11.6");
+ok($("ver").textContent==="v8.11.7","version shows v8.11.7");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -389,6 +389,30 @@ const st=d2.querySelector("#saved select.st");ok(st&&[...st.options].some(o=>o.t
 d2.querySelector('#fChips [data-f="all"]').click();
 ok(!/[\u0600-\u06FF]/.test(d2.querySelector("#fChips").textContent),"filter chips fully English after re-render");
 ok(d2.querySelector("#saved").textContent.includes("Synthetic smoke"),"user data unchanged");
+// Print inbox: real view with a synthetic, read-only API and ledger response.
+w.__printTestEval(`jobs=[{...jobs[0],id:"print-order",name:"Synthetic print order",st:"confirmed",hist:[],R:{...jobs[0].R},d:{...jobs[0].d,parts:[{...jobs[0].d.parts[0],w:"30",qty:1,spool:"s1"}]}}];
+spools=[{id:"s1",mat:"PLA",left:100,size:1000}];
+setProDeviceToken("pd1."+ "a".repeat(16)+"."+ "b".repeat(43));
+ledger=LG.emptyState();ledger.on=true;ledgerSecondary=false;ledgerStoreFailed=false;
+ledger.ver.job={"print-order":1};ledger.ver.spool={s1:1};
+ledger.sh.job={"print-order":LG.hashOf(jobs[0])};ledger.sh.spool={s1:LG.hashOf(spools[0])};
+for(const op of LG.diff(ledger,ledgerCols).ops){if(op.op==="put"){(ledger.ver[op.kind]??={})[op.id]=1;(ledger.sh[op.kind]??={})[op.id]=LG.hashOf(op.data)}}
+window.printCalls=[];window.printApplied=false;ledgerSync=async()=>({ok:true});
+proDeviceCall=async(path,o)=>{window.printCalls.push({path,body:o.body});
+if(path.endsWith("/apply")){window.printApplied=true;return {ok:true,data:{grams:30}}}
+return {ok:true,data:{enabled:true,jobs:[{id:"test-print",snapshotHash:"a".repeat(64),filename:"<img src=x onerror=alert(1)>",ended:1798480800,grams:30,applied:window.printApplied,orderId:"print-order"}]}}};`);
+const pause=()=>new Promise(r=>setTimeout(r,30));
+nav("home");ok(! $("printInboxCard").hidden,"owner sees print inbox");
+$("printInboxOpen").click();await pause();
+ok(!!d.querySelector("[data-print-row]")&&!d.querySelector("[data-print-row] img"),"inbox renders filename as text (not markup)");
+d.querySelector("[data-print-apply]").click();await pause();
+ok(!w.printCalls.some(x=>x.path.endsWith("/apply")),"no debit without manually selecting an order");
+d.querySelector("[data-print-order]").value="print-order";
+d.querySelector("[data-print-apply]").click();await pause();
+const printPost=w.printCalls.find(x=>x.path.endsWith("/apply"));
+ok(printPost&&printPost.body.orderId==="print-order"&&printPost.body.spoolId==="s1"&&printPost.body.snapshotHash==="a".repeat(64),"one owner confirmation sends exact job, spool and snapshot");
+ok(w.printCalls.filter(x=>x.path.endsWith("/apply")).length===1&&w.__printTestEval("spools[0].left")===100,"one server apply; no direct local deduction");
+ok(d.querySelector("[data-print-row]").textContent.includes("تم الربط والخصم"),"applied print displays without another apply button");
 console.log(errors.length?"\n"+errors.join("\n"):"\nALL OK");
 process.exit(errors.length?1:0);
 })().catch(e=>{console.error(e);process.exit(1)});
