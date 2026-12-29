@@ -5,16 +5,14 @@ const vm=require('node:vm');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../app.js'),'utf8');
 // Same harness pattern as v84: run the real parseSpool onclick line in a VM.
 function parse(t){
- const line=source.split('\n').find(l=>l.includes('parseSpool')&&l.includes('.onclick='));
- assert.ok(line);
- const fields={mat:{value:''},size:{value:'1000'},color:{value:''}};
- const button={},hint={};
- const body={querySelector:s=>s.includes('parseSpool')?button:{value:t}};
- vm.runInNewContext(line,{body,mats:[{n:'PLA'},{n:'PETG'}],g:k=>fields[k],upd:()=>{},hint});
- button.onclick();
+ const fields={mat:{value:''},size:{value:'1000'},color:{value:''}},hint={};
+ const block=source.slice(source.indexOf('function spoolLabelApply('),source.indexOf('function buySheet('));
+ const ctx={IncSpoolLabel:require('../spool-label.js')};
+ vm.runInNewContext(block,ctx);
+ ctx.spoolLabelApply(t,{g:k=>fields[k],mats:[{n:'PLA'},{n:'PETG'}],hint,upd:()=>{},touched:new Set(),mark:()=>{},onMat:()=>{}});
  return {fields,hint:hint.textContent};
 }
-const EMPTY_HINT='الصورة وحدها ما تكفي — انسخ نص الملصق من الصورة عبر Live Text والصقه هنا أولًا، بعدها اضغط استخراج';
+const EMPTY_HINT='صوّر الملصق أو أدخل النص لاقتراح البيانات.';
 test('empty label text gets the specific Live Text hint, not the generic failure',()=>{
  const r=parse('');
  assert.equal(r.hint,EMPTY_HINT);
@@ -39,7 +37,7 @@ test('grams spelled out is accepted as grams',()=>{
 });
 test('extraction hint reports only what was extracted — no market-price clause',()=>{
  const r=parse('PLA 1kg Black');
- assert.equal(r.hint,'تم اقتراح: المادة، الوزن، اللون');
+ assert.equal(r.hint,'تم اقتراح: المادة، الوزن، اللون — راجع البيانات قبل الحفظ.');
  assert.ok(!/سوق/.test(r.hint));
  assert.ok(!/سعر الشراء الفعلي/.test(r.hint));
 });
@@ -51,12 +49,12 @@ test('textarea placeholder reads as an instruction, not as entered data',()=>{
 // purchase price — including when it equals the material's suggested price.
 function saveFlow(){
  const seg=source.slice(source.indexOf('function buySheet'),source.indexOf('function failSheet'));
- const m=seg.match(/body\.querySelector\('\[data-o="ok"\]'\)\.onclick=\(\)=>\{[\s\S]*?\n    \};/);
+ const m=seg.match(/save\.onclick=\(\)=>\{[\s\S]*?\n    \};/);
  assert.ok(m,'buySheet ok handler found');
  const fields={mat:{value:'PLA'},n:{value:'1'},size:{value:'1000'},price:{value:'120'},color:{value:'Black'}};
  const mats=[{n:'PLA',p:120}]; // 120 = the suggested per-kg price, prefilled in the sheet
  const spools=[],toasts=[],btn={};
- const ctx={body:{querySelector:()=>btn},g:k=>fields[k],matByName:n=>mats.find(x=>x.n===n),mats,
+ const ctx={save:btn,open:true,busy:false,saving:false,storageBlocked:false,scanned:false,body:{querySelector:()=>btn},g:k=>fields[k],matByName:n=>mats.find(x=>x.n===n),mats,
   num:(v,d=0)=>{const x=parseFloat(String(v).replace(',','.'));return isFinite(x)?x:d},
   spools,uid:()=>'t1',S:{emptyG:250,cur:'درهم'},today:()=>'2026-12-27',addLog:()=>{},
   fmt:v=>String(v),shop:[],writeLS:()=>{},K:{mats:'m',shop:'s'},

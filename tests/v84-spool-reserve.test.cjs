@@ -4,13 +4,11 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../app.js'),'utf8');
 function parse(t){
- const line=source.split('\n').find(l=>l.includes('parseSpool')&&l.includes('.onclick='));
- assert.ok(line);
- const fields={mat:{value:''},size:{value:'1000'},color:{value:''}};
- const button={},hint={};
- const body={querySelector:s=>s.includes('parseSpool')?button:{value:t}};
- vm.runInNewContext(line,{body,mats:[{n:'PLA'},{n:'PETG'}],g:k=>fields[k],upd:()=>{},hint});
- button.onclick();
+ const fields={mat:{value:''},size:{value:'1000'},color:{value:''}},hint={};
+ const block=source.slice(source.indexOf('function spoolLabelApply('),source.indexOf('function buySheet('));
+ const ctx={IncSpoolLabel:require('../spool-label.js')};
+ vm.runInNewContext(block,ctx);
+ ctx.spoolLabelApply(t,{g:k=>fields[k],mats:[{n:'PLA'},{n:'PETG'}],hint,upd:()=>{},touched:new Set(),mark:()=>{},onMat:()=>{}});
  return {fields,hint:hint.textContent};
 }
 test('net weight wins over gross weight',()=>{

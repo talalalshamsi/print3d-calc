@@ -15,6 +15,7 @@
     "حاول ثانية":"Try again","خدمة وارد الطبعات غير مفعّلة في الخادم.":"The print inbox is not enabled on the server.",
     "اختَر الطلب إذا كانت هذه الطبعة تكمل كل قطعه. سيُخصم الاستهلاك من البكرة المعيّنة أو يُسوّى الخصم السابق، ويصبح الطلب جاهزاً. إذا لم تتطابق البيانات لن يتغير شيء.":"Select an order only if this print completes all of its parts. The assigned spool will be charged (or its previous charge reconciled) and the order set to Ready. Mismatched data will not be changed."
   });
+  Object.assign(DICT,{"مسح ملصق البكرة": "Scan spool label", "تصوير الملصق": "Take label photo", "اختيار صورة": "Choose photo", "تصوير ملصق البكرة": "Photograph spool label", "اختيار صورة الملصق": "Choose label image", "صورة ملصق البكرة": "Spool label image", "صوّر الملصق؛ تُقرأ الصورة على جهازك وتُقترح البيانات تلقائيًا دون نسخ أو لصق.": "Take a photo. The app reads it on your device and suggests fields automatically, with no copy or paste.", "تقدم قراءة الملصق": "Label reading progress", "النص الذي تمت قراءته": "Recognized label text", "راجع البيانات قبل الحفظ": "Review before saving", "صوّر الملصق أو أدخل النص لاقتراح البيانات.": "Photograph the label or enter its text to suggest fields.", "اختر المادة": "Choose material", "أجهّز الصورة…": "Preparing image…", "أحمّل محرك القراءة المجاني على جهازك…": "Loading the free on-device reader…", "أقرأ الملصق…": "Reading label…", "الصورة كبيرة؛ اختر صورة أصغر.": "Image too large; choose a smaller image.", "تعذّرت القراءة؛ صوّر الملصق أقرب أو اختر صورة أوضح أو أدخل البيانات يدويًا.": "Reading failed. Take a closer photo, choose a clearer image, or enter fields manually.", "لم تُقرأ بيانات واضحة؛ أعد التصوير أو أدخل البيانات يدويًا.": "No clear data found; retake the photo or enter fields manually.", "راجع المادة واللون والوزن الصافي وأكمل الناقص قبل الحفظ.": "Review material, colour and net weight and complete missing fields before saving."});
   const UNIT={"كغ":"kg","ساعة":"h","ك.و.س":"kWh"};
   const PATTERNS=[
     [/^(.*?)\s*درهم\/(كغ|ساعة|ك\.و\.س)$/,(m,a,u)=>(a?a+" ":"")+"AED/"+UNIT[u]],
@@ -28,6 +29,9 @@
     const t=String(text??"").trim();
     if(!t||!/[\u0600-\u06FF]/.test(t))return null;
     if(Object.prototype.hasOwnProperty.call(DICT,t))return DICT[t];
+    if(t.startsWith("تم اقتراح: ")||t.startsWith("لم تُقرأ بيانات واضحة؛ اختر الحقول يدويًا أو أعد التصوير.")){
+      return t.replace("تم اقتراح: ","Suggested: ").replace("المادة، الوزن، اللون","material, weight, colour").replace(/المادة(?=،| —)/g,"material").replace(/الوزن(?=،| —)/g,"weight").replace(/اللون(?=،| —)/g,"colour").replaceAll("، ",", ").replace(" — راجع البيانات قبل الحفظ."," — review before saving.").replace("لم تُقرأ بيانات واضحة؛ اختر الحقول يدويًا أو أعد التصوير.","No clear data; enter the fields or retake the photo.").replace(" الوزن غير واضح, أدخل الوزن الصافي يدويًا."," Net weight unclear; enter it manually.").replace(/ المادة (.*?) غير موجودة في موادك؛ اخترها أو أضفها من الإعدادات\./," Material $1 is not in your catalogue; choose it or add it in Settings.").replace(" انتبه: قطر "," Caution: diameter ").replaceAll(" مم"," mm").replace("علامة مقترحة: ","Suggested brand: ").replace("القطر ","Diameter ").replace("حرارة الطباعة ","Nozzle temperature ").replace("حرارة السرير ","Bed temperature ");
+    }
     for(const [re,rep] of PATTERNS){if(re.test(t))return t.replace(re,rep).replace(/درهم/g,"AED")}
     return null;
   }
