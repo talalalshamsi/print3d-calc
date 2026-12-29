@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.5";
+const APP_VERSION="8.12.6";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -2974,7 +2974,9 @@ function spoolLabelApply(t,ctx){
   if(r.mat&&!touched.has("mat")){g("mat").value=r.mat;found.push("المادة");mark("mat")}
   if(r.grams&&!touched.has("size")){g("size").value=String(r.grams);found.push("الوزن");mark("size")}
   if(r.color&&!touched.has("color")){g("color").value=r.color;found.push("اللون");mark("color")}
-  if(found.includes("المادة")&&ctx.onMat)ctx.onMat();
+  // 8.12.6: the suggested spool price follows the material AND the weight
+  // (PLA 120/kg on a 500 g label is 60, not 120); a hand-typed price stays.
+  if((found.includes("المادة")||found.includes("الوزن"))&&ctx.onMat)ctx.onMat();
   upd();
   const extra=[];
   if(r.brand)extra.push(r.brand);
@@ -5138,7 +5140,12 @@ function route(){
   // 8.12.5 (ChatGPT review): an old #label=… link fills nothing. It is
   // only removed from the address; label text comes in by paste, «مسح النص»
   // or the shortcut's one-time return.
-  if(/^label=/.test(v)){history.replaceState(null,"","#stock");route();toast("هالرابط ما يعبّي شي. افتح «اشتريت بكرات» واضغط «لصق نص الملصق».");return}
+  // 8.12.6: and it never closes an open sheet, so nothing typed by hand is lost.
+  if(/^label=/.test(v)){
+    const open=!$("sheet").hidden, shown=Object.keys(TITLES).find(k=>!$("v-"+k).hidden);
+    history.replaceState(null,"",open&&shown?"#"+shown:"#stock");
+    if(!open)route();
+    toast("هالرابط ما يعبّي شي. افتح «اشتريت بكرات» واضغط «لصق نص الملصق».");return}
   // V8.7: a notification opens the order card itself (#order/<reference>).
   const om=v.match(/^order\/([A-Za-z0-9-]{1,64})$/);
   if(om){history.replaceState(null,"","#home");route();if(!roleBlocksView("calc"))openInboxOrder(om[1]);return}

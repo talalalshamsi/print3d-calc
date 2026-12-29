@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.12.5","version shows v8.12.5");
+ok($("ver").textContent==="v8.12.6","version shows v8.12.6");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -434,6 +434,19 @@ type(sb('[data-o="spoolText"]'),"<img src=x onerror=window.__xss=1> PLA");await 
 ok(!w.__xss&&!d.querySelector("#sheetBody img[src='x']"),"label text is never rendered as markup");
 sb('[data-o="ok"]').click();await pause();
 ok(w.__printTestEval("spools.length")===spoolsBefore+1,"add button adds one spool");
+// 8.12.6: an old link does not close an open sheet; weight alone rescales the price.
+$("buyBtn").click();
+sb('[name="mat"]').value="PLA";sb('[name="mat"]').dispatchEvent(new w.Event("change",{bubbles:true}));
+const plaKg=w.__printTestEval('matByName("PLA").p');
+type(sb('[name="color"]'),"لون كتبته بيدي");
+w.location.hash="label=PETG";await pause();
+ok(!$("sheet").hidden&&sb('[name="color"]').value==="لون كتبته بيدي","old link keeps the open sheet and the hand-typed field");
+ok(!/label=/.test(w.location.hash),"old link cleared from the address with the sheet open");
+type(sb('[data-o="spoolText"]'),"Net weight: 500g");await new Promise(r=>setTimeout(r,450));
+ok(sb('[name="size"]').value==="500"&&Math.abs(Number(sb('[name="price"]').value)-Math.round(plaKg/2))<=1,"500 g without material: price "+sb('[name="price"]').value+" = half of "+plaKg+"/kg");
+type(sb('[name="price"]'),"33");type(sb('[data-o="spoolText"]'),"Net weight: 250g");await new Promise(r=>setTimeout(r,450));
+ok(sb('[name="size"]').value==="250"&&sb('[name="price"]').value==="33","hand-typed price is kept when the weight changes");
+$("sheetX").click();
 ok(!!$("buyPasteBtn"),"stock screen has «لصق ملصق بكرة»");
 console.log(errors.length?"\n"+errors.join("\n"):"\nALL OK");
 process.exit(errors.length?1:0);
