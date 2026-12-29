@@ -15,13 +15,11 @@ assert.ok(blockStart>0&&blockEnd>blockStart,'OCR block found in app.js');
 const ocrBlock=app.slice(blockStart,blockEnd);
 
 // ---- Run the REAL parseSpool onclick line (same harness pattern as v892) ----
+// 8.11.8: the parse button now runs spoolLabelApply (spool-label.js parser).
+const H=require('./spool-label-harness.cjs');
 function runRealParse(text,fields,hint){
-  const line=app.split('\n').find(l=>l.includes('parseSpool')&&l.includes('.onclick='));
-  assert.ok(line,'parseSpool line found');
-  const button={};
-  const body={querySelector:s=>s.includes('parseSpool')?button:{value:text}};
-  vm.runInNewContext(line,{body,mats:[{n:'PLA'},{n:'PETG'}],g:k=>fields[k],upd:()=>{},hint});
-  button.onclick();
+  const ctx=H.makeCtx();
+  ctx.spoolLabelApply(text,{g:k=>fields[k],mats:[{n:'PLA'},{n:'PETG'}],hint,upd:()=>{}});
 }
 
 const flush=async()=>{for(let i=0;i<30;i++)await new Promise(r=>setTimeout(r,0))};
@@ -53,7 +51,7 @@ function makeHarness(recognizeImpl){
 }
 
 test('photo selection wires into OCR; engine is lazy (not loaded at startup)',()=>{
-  assert.ok(app.includes('spoolPhotoOCR(f,body,hint)'),'buySheet photo handler starts OCR');
+  assert.ok(app.includes('spoolPhotoOCR(f,body,hint,()=>live(id))'),'buySheet photo handler starts OCR (late results ignored)');
   assert.ok(!indexHtml.includes('tesseract'),'index.html loads no OCR script at startup');
   const hits=app.split('ocr/tesseract.min.js').length-1;
   assert.equal(hits,1,'tesseract lib referenced once — inside the lazy loader path');
@@ -101,9 +99,10 @@ test('empty OCR result asks for a closer/brighter photo or manual paste',async()
 });
 
 test('parseSpool rules are untouched by the OCR wiring (no market clause, EN-PLA logic intact)',()=>{
-  const line=app.split('\n').find(l=>l.includes('parseSpool')&&l.includes('.onclick='));
-  assert.ok(line.includes('lastIndexOf'),'EN-PLA hyphen logic still in the parse line');
-  assert.ok(!line.includes('سوق'),'no market-price wording in the parse line');
+  const parser=fs.readFileSync(path.join(root,'spool-label.js'),'utf8');
+  assert.ok(app.includes("body.querySelector('[data-o=\"parseSpool\"]').onclick=()=>apply()"),'parse button runs the shared apply');
+  assert.ok(parser.includes('tk.split("-")'),'EN-PLA hyphen logic kept in the parser');
+  assert.ok(!parser.includes('سوق')&&!app.slice(app.indexOf('const SPOOL_EMPTY_HINT'),app.indexOf('function buySheet')).includes('سوق'),'no market-price wording');
   assert.ok(app.includes('الصورة وحدها ما تكفي'),'manual empty-field guidance from #64 stays');
 });
 
@@ -117,7 +116,7 @@ test('OCR assets are bundled locally and exposed in sw.js',()=>{
     assert.ok(fs.existsSync(path.join(root,rel)),rel+' exists');
     assert.ok(sw.includes('./'+rel),'sw.js exposes '+rel);
   }
-  assert.match(sw,/const VERSION = "v66";/);
+  assert.match(sw,/const VERSION = "v72";/);
   const wrapper=fs.readFileSync(path.join(root,'ocr/ocr-worker.js'),'utf8');
   assert.ok(wrapper.includes('eng.traineddata.gz'),'wrapper answers the traineddata fetch');
   assert.ok(wrapper.includes('eng.traineddata.gz.b64'),'wrapper decodes the bundled base64 data');

@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.11.7";
+const APP_VERSION="8.12.6";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -2902,6 +2902,42 @@ function editSpoolSheet(s){
     body.querySelector('[data-o="del"]').onclick=()=>{const i=spools.indexOf(s);spools.splice(i,1);saveStock();closeSheet();refreshAll();renderParts();toast("انحذفت البكرة","تراجع",()=>{spools.splice(i,0,s);saveStock();refreshAll();renderParts()})};
   });
 }
+/* 8.12.4: Apple Vision through Talal's iPhone shortcut «INCIRA Label Scanner»
+   (launch + one-time return from PR #77 by ChatGPT, joined with the 8.11.8
+   label reader). The app starts the shortcut with a random 5-minute,
+   single-use nonce. The shortcut reads the photo on the iPhone itself and
+   copies the text. Only a return to this same open sheet with the matching
+   nonce fills the form; anything else is cleared from the address and
+   refused, and «لصق نص الملصق» is the way back in. iOS usually opens a
+   shortcut's link in Safari, not in the installed app, so the paste is the
+   path to rely on. */
+const SPOOL_VISION_SHORTCUT="INCIRA Label Scanner", SPOOL_VISION_TTL=5*60*1000;
+let spoolVisionPending=null;
+function spoolVisionLaunch(appHref,nonce){
+  const u=new URL(appHref);
+  u.search="";u.hash="vision/"+nonce+"/";
+  return "shortcuts://run-shortcut?name="+encodeURIComponent(SPOOL_VISION_SHORTCUT)+"&input=text&text="+encodeURIComponent(u.href);
+}
+function spoolVisionReturn(hash){
+  if(typeof hash!=="string"||!hash.startsWith("#vision/"))return false;
+  const p=spoolVisionPending;
+  // Remove the text from the address at once, whether it is accepted or not.
+  history.replaceState(null,"",p?p.returnHash:"#stock");
+  const match=hash.length<=12000&&hash.match(/^#vision\/([a-f0-9]{32})\/([\s\S]*)$/);
+  if(!p||!match||match[1]!==p.nonce||Date.now()>p.expires||storageBlocked){
+    if(p&&Date.now()>p.expires)spoolVisionPending=null;
+    if(!storageBlocked){
+      if($("sheet").hidden)route();
+      toast(p?"انتهت مهلة الاختصار — اضغط «لصق نص الملصق».":"النص وصل لنافذة ثانية (Safari مب التطبيق المثبت). ارجع لتطبيق INCIRA واضغط «لصق نص الملصق».");
+    }
+    return true;
+  }
+  spoolVisionPending=null; // single use: a replay never fills the form
+  let text="";
+  try{text=decodeURIComponent(match[2])}catch(e){}
+  p.apply(text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"").slice(0,IncSpoolLabel.MAX));
+  return true;
+}
 /* قراءة ملصق البكرة من الصورة نفسها (OCR على الجهاز — Tesseract.js محلي).
    المحرك وبيانات اللغة ملفات داخل التطبيق تُحمّل كسولًا عند أول صورة فقط،
    ولا يخرج أي شيء لخدمة خارجية. النص المُتعرَّف عليه يُعرض في حقل النص
@@ -2916,20 +2952,55 @@ async function spoolOCRRecognize(file){
   try{const out=await worker.recognize(file);return String(out&&out.data&&out.data.text||"")}
   finally{try{await worker.terminate()}catch(e){}}
 }
-function spoolPhotoOCR(file,body,hint){
+function spoolPhotoOCR(file,body,hint,isCurrent=()=>true){
   hint.textContent="أقرأ الصورة…";
   spoolOCRRecognize(file).then(text=>{
+    if(!isCurrent())return;
     const clean=String(text||"").trim();
     if(!clean){hint.textContent="ما قدرت أقرأ نصًا واضحًا من الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا.";return}
     body.querySelector('[data-o="spoolText"]').value=clean;
     body.querySelector('[data-o="parseSpool"]').click();
-  }).catch(()=>{hint.textContent="تعذّرت قراءة الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا ثم اضغط استخراج."});
+  }).catch(()=>{if(isCurrent())hint.textContent="تعذّرت قراءة الصورة — صوّر أقرب وبإضاءة أفضل، أو الصق النص يدويًا ثم اضغط استخراج."});
+}
+/* 8.11.8: نص الملصق يجي من قراءة آبل على الآيفون نفسه — «مسح النص» داخل
+   الخانة، أو اختصار آيفون يحط النص في الحافظة (لصق).
+   يعبّي الحقول اللي ما عدّلتها بيدك فقط، يلوّنها، وما يضيف للمخزون إلا بضغطتك. */
+const SPOOL_EMPTY_HINT="الصورة وحدها ما تكفي — اضغط في خانة النص واختر «مسح النص» (Scan Text) من الآيفون، أو الصق نص الملصق، والحقول تتعبى بنفسها";
+function spoolLabelApply(t,ctx){
+  const {g,mats,hint,upd}=ctx, touched=ctx.touched||new Set(), mark=ctx.mark||(()=>{});
+  if(!String(t||"").trim()){hint.textContent=SPOOL_EMPTY_HINT;return null}
+  const r=IncSpoolLabel.parse(t,mats.map(x=>x.n));
+  const found=[];
+  if(r.mat&&!touched.has("mat")){g("mat").value=r.mat;found.push("المادة");mark("mat")}
+  if(r.grams&&!touched.has("size")){g("size").value=String(r.grams);found.push("الوزن");mark("size")}
+  if(r.color&&!touched.has("color")){g("color").value=r.color;found.push("اللون");mark("color")}
+  // 8.12.6: the suggested spool price follows the material AND the weight
+  // (PLA 120/kg on a 500 g label is 60, not 120); a hand-typed price stays.
+  if((found.includes("المادة")||found.includes("الوزن"))&&ctx.onMat)ctx.onMat();
+  upd();
+  const extra=[];
+  if(r.brand)extra.push(r.brand);
+  if(r.diameter)extra.push("القطر "+r.diameter+" مم");
+  if(r.temp)extra.push("حرارة الطباعة "+r.temp[0]+"–"+r.temp[1]+"°");
+  if(r.bed)extra.push("السرير "+r.bed[0]+"–"+r.bed[1]+"°");
+  let msg=(found.length?"تم اقتراح: "+found.join("، "):"لم يتم التعرف على بيانات")+(r.weightUnclear?" — الوزن غير واضح، أدخل الوزن الصافي يدوياً.":"");
+  if(r.matUnknown&&!r.mat)msg+=" — المادة "+r.matUnknown+" مب موجودة في موادك، اخترها أو أضفها من الإعدادات.";
+  if(r.diameter&&r.diameter!=="1.75")msg+=" — انتبه: قطر "+r.diameter+" مم.";
+  if(extra.length)msg+=" · "+extra.join(" · ");
+  hint.textContent=msg;
+  return r;
+}
+// The Shortcut leaves the label text in the clipboard; one tap brings it in.
+function spoolPasteInto(area,hint,apply,isCurrent=()=>true){
+  const done=t=>{if(!isCurrent())return;t=String(t||"").slice(0,IncSpoolLabel.MAX);if(!t.trim()){hint.textContent="الحافظة فاضية — شغّل اختصار «ملصق بكرة» أول، أو اضغط في الخانة واختر «مسح النص».";area.focus();return}area.value=t;apply()};
+  if(navigator.clipboard&&navigator.clipboard.readText){navigator.clipboard.readText().then(done).catch(()=>{if(!isCurrent())return;hint.textContent="ما قدرت أقرأ الحافظة — اضغط مطولًا في خانة النص واختر «لصق».";area.focus()});return}
+  hint.textContent="اضغط مطولًا في خانة النص واختر «لصق».";area.focus();
 }
 function buySheet(mat,n){
   const m=matByName(mat)||mats[0];
-  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>تصوير ملصق البكرة</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"><label>نص الملصق (يُقرأ من الصورة تلقائيًا — أو الصقه هنا يدويًا)</label><textarea data-o="spoolText" rows="3" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button><p data-o="spoolHint" role="status">صوّر الملصق وسيقرأ التطبيق نصّه ويعبّي الحقول تلقائيًا؛ راجع البيانات قبل الحفظ.</p></div>
+  sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>نص الملصق</label><textarea data-o="spoolText" rows="3" maxlength="4000" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><p class="note">في الآيفون: «مسح بالاختصار» يشغّل اختصار INCIRA Label Scanner ويقرأ الملصق في الجوال نفسه، ولما ترجع هني اضغط «لصق نص الملصق». أو اضغط في الخانة واختر «مسح النص». الحقول تتعبى بنفسها.</p><div class="btnrow"><button type="button" class="btn2 pri2" data-o="visionLaunch">مسح بالاختصار (Apple Vision)</button><button type="button" class="btn2" data-o="pasteSpool">لصق نص الملصق</button><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button></div><p data-o="spoolHint" role="status">راجع البيانات قبل الحفظ.</p><label>أو صوّر الملصق (قراءة تجريبية داخل التطبيق، أبطأ وأقل دقة)</label><input type="file" accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain"></div>
     <div><label>المادة</label><div class="in">${matSelect("mat",m.n)}</div></div>
-    <div><label>اللون</label><div class="in"><input name="color" type="text" placeholder="مثلاً: أسود"></div></div>
+    <div><label>اللون</label><div class="in"><input name="color" type="text" maxlength="40" placeholder="مثلاً: أسود"></div></div>
     <div><label>عدد البكرات</label><div class="in"><input name="n" type="number" inputmode="numeric" min="1" step="1" value="${esc(n||1)}"></div></div>
     <div><label>وزن البكرة</label><div class="in"><input name="size" type="number" inputmode="decimal" min="1" step="any" value="1000"><span>غرام</span></div></div>
     <div class="full"><label>سعر البكرة الوحدة</label><div class="in"><input name="price" type="number" inputmode="decimal" min="0" step="any" value="${esc(fmt(m.p,0).replace(/,/g,""))}"><span>${esc(S.cur)}</span></div></div>
@@ -2937,11 +3008,38 @@ function buySheet(mat,n){
     const g=k=>body.querySelector(`[name="${k}"]`), res=body.querySelector('[data-o="res"]');
     const upd=()=>{const kg=num(g("size").value)/1000||1, cnt=Math.max(1,Math.round(num(g("n").value,1)));res.innerHTML=`الإجمالي <b class="num">${esc(fmt(num(g("price").value)*cnt,2))} ${esc(S.cur)}</b> · سعر الكيلو بيصير <b class="num">${esc(fmt(num(g("price").value)/kg,2))}</b>`};
     ["n","size","price"].forEach(k=>g(k).addEventListener("input",upd));
-    const photo=body.querySelector('[data-o="spoolPhoto"]'), preview=body.querySelector('[data-o="spoolPreview"]'), hint=body.querySelector('[data-o="spoolHint"]');
-    photo.onchange=()=>{const f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{preview.src=reader.result;preview.hidden=false};reader.onerror=()=>{hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f);spoolPhotoOCR(f,body,hint)};
-    body.querySelector('[data-o="parseSpool"]').onclick=()=>{const t=body.querySelector('[data-o="spoolText"]').value;if(!t.trim()){hint.textContent="الصورة وحدها ما تكفي — انسخ نص الملصق من الصورة عبر Live Text والصقه هنا أولًا، بعدها اضغط استخراج";return}const found=[];const norm=t.toUpperCase();const tokens=norm.split(/[^A-Z0-9+_-]+/);const mm=[...mats].sort((a,b)=>b.n.length-a.n.length).find(x=>tokens.includes(x.n.toUpperCase())||tokens.some(tk=>{const hi=tk.lastIndexOf("-");return hi>0&&tk.slice(hi+1)===x.n.toUpperCase()}));if(mm){g("mat").value=mm.n;found.push("المادة")}const net=t.match(/(?:net\s*(?:weight|wt\.?)?|filament\s*weight|الوزن\s*الصافي)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(kg|grams?|g|كغ|غرام)(?![a-z])/i);const weights=[...t.matchAll(/(?:^|[\s:])(\d+(?:[.,]\d+)?)\s*(kg|grams?|g|كغ|غرام)(?![a-z])/gi)];const w=net||(!/gross|package|shipping|تغليف|إجمالي/i.test(t)&&weights.length===1?weights[0]:null);if(w){const v=Number(w[1].replace(",","."))*(/kg|كغ/i.test(w[2])?1000:1);if(v>0&&v<=20000){g("size").value=String(v);found.push("الوزن")}}const c=t.match(/\b(black|white|ivory|red|blue|green|yellow|pink|gray|grey|orange|purple|brown|beige)\b/i);if(c){g("color").value=c[1];found.push("اللون")}upd();hint.textContent=(found.length?"تم اقتراح: "+found.join("، "):"لم يتم التعرف على بيانات")+(weights.length&&!w?" — الوزن غير واضح، أدخل الوزن الصافي يدوياً.":"")};
-
-    g("mat").addEventListener("change",()=>{const mm=matByName(g("mat").value);if(mm)g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"");upd()});
+    // Fields the user changed by hand keep their value; label text never overwrites them.
+    const touched=new Set();
+    const mark=k=>{const w=g(k)&&g(k).closest(".in");if(w)w.classList.add("filled")};
+    ["mat","color","size","price"].forEach(k=>{const el=g(k);const on=()=>{touched.add(k);const w=el.closest(".in");if(w)w.classList.remove("filled")};el.addEventListener("input",on);el.addEventListener("change",on)});
+    const matPrice=()=>{const mm=matByName(g("mat").value);if(mm&&!touched.has("price"))g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"")};
+    const photo=body.querySelector('[data-o="spoolPhoto"]'), preview=body.querySelector('[data-o="spoolPreview"]'), hint=body.querySelector('[data-o="spoolHint"]'), area=body.querySelector('[data-o="spoolText"]');
+    const apply=()=>spoolLabelApply(area.value,{g,mats,hint,upd,touched,mark,onMat:matPrice});
+    // A late result (photo reading, clipboard, shortcut return) never fills a closed or newer sheet.
+    let open=true, seq=0, own=null;
+    const invalidate=()=>{seq++;if(own&&spoolVisionPending===own)spoolVisionPending=null;own=null;return seq};
+    const live=id=>open&&seq===id&&!storageBlocked;
+    const pasteBtn=body.querySelector('[data-o="pasteSpool"]');
+    body.querySelector('[data-o="visionLaunch"]').onclick=()=>{
+      const id=invalidate();
+      try{
+        const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
+        const h=location.hash, returnHash=/^#[a-z]+$/.test(h)?h:"#stock";
+        own={nonce,expires:Date.now()+SPOOL_VISION_TTL,returnHash,apply:t=>{if(!live(id))return;invalidate();if(!t.trim()){hint.textContent="ما وصل نص ملصق. شغّل الاختصار مرة ثانية أو اضغط «لصق نص الملصق».";return}area.value=t;apply()}};
+        spoolVisionPending=own;
+        hint.textContent="صوّر الملصق في الاختصار. لما ترجع هني، اضغط «لصق نص الملصق».";
+        location.href=spoolVisionLaunch(location.href,nonce);
+      }catch(e){invalidate();hint.textContent="افتح اختصار INCIRA Label Scanner بنفسك، وبعدها ارجع واضغط «لصق نص الملصق»."}
+    };
+    // Back from the shortcut: the clipboard needs one tap, so point at it.
+    const onVis=()=>{if(document.visibilityState==="visible"&&open&&own&&spoolVisionPending===own){hint.textContent="رجعت من الاختصار؟ اضغط «لصق نص الملصق» والحقول تتعبى.";try{pasteBtn.focus()}catch(e){}}};
+    document.addEventListener("visibilitychange",onVis);
+    photo.onchange=()=>{const id=invalidate(),f=photo.files[0];if(!f)return;if(f.size>20*1024*1024){hint.textContent="الصورة كبيرة؛ اختر صورة أصغر.";return}const reader=new FileReader();reader.onload=()=>{if(live(id)){preview.src=reader.result;preview.hidden=false}};reader.onerror=()=>{if(live(id))hint.textContent="تعذر قراءة الصورة"};reader.readAsDataURL(f);spoolPhotoOCR(f,body,hint,()=>live(id))};
+    body.querySelector('[data-o="parseSpool"]').onclick=()=>apply();
+    // «مسح النص» or a paste lands in the field: fill the fields by themselves.
+    let autoT=0;area.addEventListener("input",()=>{invalidate();clearTimeout(autoT);if(area.value.trim())autoT=setTimeout(()=>{if(open)apply()},350)});
+    pasteBtn.onclick=()=>{const id=invalidate();spoolPasteInto(area,hint,apply,()=>live(id))};
+    g("mat").addEventListener("change",()=>{matPrice();upd()});
     upd();
     body.querySelector('[data-o="ok"]').onclick=()=>{
       const mm=matByName(g("mat").value)||mats[0], cnt=Math.max(1,Math.round(num(g("n").value,1))), size=num(g("size").value,1000)||1000, price=num(g("price").value), color=g("color").value.trim();
@@ -2951,6 +3049,7 @@ function buySheet(mat,n){
       shop.forEach(s=>{if(!s.done&&s.text.includes(mm.n))s.done=true});writeLS(K.shop,shop);
       saveStock();closeSheet();refreshAll();renderParts();renderMats();toast(`انضافت ${cnt} بكرة ${mm.n} ✓`);
     };
+    return ()=>{open=false;clearTimeout(autoT);invalidate();document.removeEventListener("visibilitychange",onVis)};
   });
 }
 /* Prefill for «فشلت الطبعة» opened from an order (8.11.6): the spool the
@@ -2998,6 +3097,7 @@ function failSheet(pref){
   });
 }
 $("buyBtn").onclick=()=>buySheet();
+$("buyPasteBtn").onclick=()=>{buySheet();const b=$("sheetBody").querySelector('[data-o="pasteSpool"]');if(b)b.click()};
 $("failBtn").onclick=()=>failSheet();
 $("shopAuto").addEventListener("click",e=>{const b=e.target.closest("button[data-buy]");if(b)buySheet(b.dataset.buy,+b.dataset.n)});
 $("shopForm").addEventListener("submit",e=>{e.preventDefault();const t=$("shopInput").value.trim();if(!t)return;shop.push({id:uid(),text:t,done:false});$("shopInput").value="";writeLS(K.shop,shop);renderStock()});
@@ -5033,9 +5133,19 @@ $("fromIdea").onclick=()=>{
 
 /* ============ routing ============ */
 function route(){
+  if(spoolVisionReturn(location.hash))return;
   if(storageBlocked)return;
   let v=location.hash.slice(1);
   if(/^s(p)?-/.test(v)){const s=codeToSpool("#"+v,{allowBareHash:true});history.replaceState(null,"","#stock");route();if(s)resolveSpoolCode(s,spoolSheet);return}
+  // 8.12.5 (ChatGPT review): an old #label=… link fills nothing. It is
+  // only removed from the address; label text comes in by paste, «مسح النص»
+  // or the shortcut's one-time return.
+  // 8.12.6: and it never closes an open sheet, so nothing typed by hand is lost.
+  if(/^label=/.test(v)){
+    const open=!$("sheet").hidden, shown=Object.keys(TITLES).find(k=>!$("v-"+k).hidden);
+    history.replaceState(null,"",open&&shown?"#"+shown:"#stock");
+    if(!open)route();
+    toast("هالرابط ما يعبّي شي. افتح «اشتريت بكرات» واضغط «لصق نص الملصق».");return}
   // V8.7: a notification opens the order card itself (#order/<reference>).
   const om=v.match(/^order\/([A-Za-z0-9-]{1,64})$/);
   if(om){history.replaceState(null,"","#home");route();if(!roleBlocksView("calc"))openInboxOrder(om[1]);return}
