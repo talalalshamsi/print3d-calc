@@ -7,7 +7,7 @@ const source=fs.readFileSync(require('node:path').join(__dirname,'../app.js'),'u
 // 8.11.8: the parser moved to spool-label.js; run it through the real app wiring.
 const H=require('./spool-label-harness.cjs');
 function parse(t){const r=H.parse(t);return {fields:r.fields,hint:r.hint}}
-const EMPTY_HINT='الصورة وحدها ما تكفي — اضغط في خانة النص واختر «مسح النص» (Scan Text) من الآيفون، أو الصق نص الملصق، والحقول تتعبى بنفسها';
+const EMPTY_HINT='صوّر الملصق أو أدخل النص لاقتراح البيانات.';
 test('empty label text gets the specific Live Text hint, not the generic failure',()=>{
  const r=parse('');
  assert.equal(r.hint,EMPTY_HINT);
@@ -44,12 +44,12 @@ test('textarea placeholder reads as an instruction, not as entered data',()=>{
 // purchase price — including when it equals the material's suggested price.
 function saveFlow(){
  const seg=source.slice(source.indexOf('function buySheet'),source.indexOf('function failSheet'));
- const m=seg.match(/body\.querySelector\('\[data-o="ok"\]'\)\.onclick=\(\)=>\{[\s\S]*?\n    \};/);
+ const m=seg.match(/save\.onclick=\(\)=>\{[\s\S]*?\n    \};/);
  assert.ok(m,'buySheet ok handler found');
  const fields={mat:{value:'PLA'},n:{value:'1'},size:{value:'1000'},price:{value:'120'},color:{value:'Black'}};
  const mats=[{n:'PLA',p:120}]; // 120 = the suggested per-kg price, prefilled in the sheet
  const spools=[],toasts=[],btn={};
- const ctx={body:{querySelector:()=>btn},g:k=>fields[k],matByName:n=>mats.find(x=>x.n===n),mats,
+ const ctx={save:btn,open:true,busy:false,saving:false,storageBlocked:false,scanned:false,body:{querySelector:()=>btn},g:k=>fields[k],matByName:n=>mats.find(x=>x.n===n),mats,
   num:(v,d=0)=>{const x=parseFloat(String(v).replace(',','.'));return isFinite(x)?x:d},
   spools,uid:()=>'t1',S:{emptyG:250,cur:'درهم'},today:()=>'2026-12-27',addLog:()=>{},
   fmt:v=>String(v),shop:[],writeLS:()=>{},K:{mats:'m',shop:'s'},

@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.12.6","version shows v8.12.6");
+ok($("ver").textContent==="v8.12.7","version shows v8.12.7");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -432,6 +432,9 @@ ok(sb('[name="color"]').value==="أبيض حليبي","hand-edited colour is kep
 ok(sb('[name="mat"]').value==="PLA"&&sb('[name="size"]').value==="750","typed/scanned text fills untouched fields by itself");
 type(sb('[data-o="spoolText"]'),"<img src=x onerror=window.__xss=1> PLA");await new Promise(r=>setTimeout(r,450));
 ok(!w.__xss&&!d.querySelector("#sheetBody img[src='x']"),"label text is never rendered as markup");
+sb('[data-o="ok"]').click();await pause();
+ok(w.__printTestEval("spools.length")===spoolsBefore,"partial scan cannot save implicit weight");
+type(sb('[name="size"]'),"750");
 sb('[data-o="ok"]').click();await pause();
 ok(w.__printTestEval("spools.length")===spoolsBefore+1,"add button adds one spool");
 // 8.12.6: an old link does not close an open sheet; weight alone rescales the price.
