@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.6";
+const APP_VERSION="8.12.7";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -546,6 +546,13 @@ $("mChips").addEventListener("click",e=>{const b=e.target.closest("button[data-m
 $("payChips").addEventListener("click",e=>{const b=e.target.closest("button[data-p]");if(!b)return;const t=quoteState().R.total,v=+b.dataset.p;draft.paid=v?String(+(t*v/100).toFixed(2)):"";$("paid").value=draft.paid;saveDraft();recalc()});
 function startNewOrder(){const prev=clone(draft);draft=newDraft();saveDraft();fillTop();renderParts();recalc();clearJobErr();location.hash="calc";if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{draft=prev;saveDraft();fillTop();renderParts();recalc()})}
 const SERVICE_FIELDS={event:["نوع المناسبة","الموقع","عدد الضيوف","الثيم"],invite:["نوع الدعوة","المناسبة","الأسماء","التاريخ"],gift:["نوع الهدية","الكمية","التغليف"],design:["نوع التصميم","المقاسات","المتطلبات"],other:["وصف الخدمة"]};
+/* Order numbers (V8.12.7, Talal 31 Dec 2026): the server assigns one
+   shared sequence to CONFIRMED service orders and print jobs, and the
+   record carries it as ordNo. The app only displays it — a record with
+   no number yet (draft, or confirmed offline and not yet synced) shows
+   nothing, never a placeholder, and the old hex reference stays
+   internal. Defined here, with the first surfaces that use it. */
+const ordLabel=r=>r&&Number.isSafeInteger(r.ordNo)&&r.ordNo>=101?"INC-"+r.ordNo:"";
 /* ============ persistent in-form validation errors (v8.5.5) ============ */
 /* A rejected save used to be signalled by the toast alone (~2.4 s, easy to
    miss, no hint which field). These helpers keep a specific message inside
@@ -737,7 +744,7 @@ function svcRowVisible(x){
   if(svcFilter.stage!=="all"&&key!==svcFilter.stage)return false;
   if(svcFilter.stage==="all"&&!svcFilter.q&&x.status==="web-pending")return false;
   if(svcFilter.q){
-    const hay=[x.name,x.phone,x.webId,x.id].filter(Boolean).join(" ").toLowerCase();
+    const hay=[x.name,x.phone,x.webId,x.id,ordLabel(x),x.ordNo||""].filter(Boolean).join(" ").toLowerCase();
     if(!hay.includes(svcFilter.q.toLowerCase()))return false;
   }
   return true;
@@ -860,7 +867,7 @@ function openServiceOrderSummary(id){
   const payHtml=['complete','cancelled'].includes(stage)||!canFin("pay")?"":'<h3>طلب دفع واتساب</h3>'+(!String(S.payInfo||"").trim()?'<p class="note bad">اكتب بيانات التحويل في الإعدادات ← الفواتير والضريبة، وبعدها تطلع الرسالة جاهزة.</p>'
     :'<div class="grid"><div><label>الدفعة</label><div class="in"><select data-pay-kind>'+payKinds.map(k=>'<option value="'+k+'"'+(k===payKind0?' selected':'')+'>'+esc(PRO.PAY_REQUEST_KINDS[k])+'</option>').join("")+'</select></div></div><div><label>المبلغ</label><div class="in"><input data-pay-amt type="number" inputmode="decimal" min="0" step="any" value="'+esc(String(payDefault(payKind0)))+'"><span>'+esc(S.cur)+'</span></div></div></div><button type="button" class="btn2" data-pay-preview>تجهيز الرسالة</button><div data-pay-box hidden><textarea data-pay-text rows="9" maxlength="1500"></textarea><button type="button" class="btn2 pri2" data-pay-send>فتح واتساب الزبون</button><p class="note">الرسالة ما تنرسل إلا لما تضغط إرسال في واتساب.</p></div>');
   docsHtml=gatesHtml+depHtml+payHtml+history+docsHtml;
-  sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p><b>المرحلة: '+esc(stageLabel)+'</b></p>'+gateNote+flowButtons+previews+'<p>مرجع الطلب: '+esc(record.webId||record.id)+'</p><p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون المطلوب ('+PRO.DEPOSIT_PCT+'%): '+esc(depReq>0?money(depReq):'يتحدد بعد السعر')+'</p><p>المستلم: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'')+docsHtml+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{
+  sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p><b>المرحلة: '+esc(stageLabel)+'</b></p>'+gateNote+flowButtons+previews+(ordLabel(record)?'<p>رقم الطلب: <span class="num">'+esc(ordLabel(record))+'</span></p>':'<p>مرجع الطلب: '+esc(record.webId||record.id)+'</p>')+'<p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون المطلوب ('+PRO.DEPOSIT_PCT+'%): '+esc(depReq>0?money(depReq):'يتحدد بعد السعر')+'</p><p>المستلم: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'')+docsHtml+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{
     const finish=body.querySelector("[data-fulfill]");if(finish)finish.onclick=()=>openServiceFulfillment(id);
     const persistRecord=next=>{const before=clone(pro);try{Object.assign(record,next);savePro();openServiceOrderSummary(id)}catch(e){pro=before;toast("تعذر حفظ المرحلة — أعد المحاولة")}};
     body.querySelectorAll("[data-svc-next]").forEach(nextBtn=>nextBtn.onclick=()=>{try{persistRecord(PRO.serviceTransition(record,nextBtn.dataset.svcNext))}catch(e){toast(e.message)}});
@@ -889,7 +896,7 @@ function openServiceOrderSummary(id){
       payKindEl.onchange=()=>{payAmt.value=String(payDefault(payKindEl.value));lockAmt();payBox.hidden=true};
       payAmt.oninput=()=>{payBox.hidden=true};
       body.querySelector("[data-pay-preview]").onclick=()=>{
-        try{payText.value=PRO.paymentRequestText({kind:payKindEl.value,amount:num(payAmt.value),cur:S.cur,name:record.name,ref:record.webId||record.id,service:SVC_TYPES[record.type]||"",payInfo:S.payInfo,price:record.price,styling:record.type==="event"});payBox.hidden=false}
+        try{payText.value=PRO.paymentRequestText({kind:payKindEl.value,amount:num(payAmt.value),cur:S.cur,name:record.name,ref:ordLabel(record)||(record.webId||record.id),service:SVC_TYPES[record.type]||"",payInfo:S.payInfo,price:record.price,styling:record.type==="event"});payBox.hidden=false}
         catch(e){payBox.hidden=true;toast(e.message)}
       };
       body.querySelector("[data-pay-send]").onclick=()=>{
@@ -963,7 +970,7 @@ function openServiceDrafts(){
   const linkedWeb=new Set((typeof jobs!=="undefined"&&Array.isArray(jobs)?jobs:[]).map(j=>j&&j.webId).filter(Boolean));
   const allRows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur&&!(x.status==="web-pending"&&linkedWeb.has(x.webId)));
   const webActions=x=>{const s=PRO.serviceStage(x),id=esc(x.id);if(s==="new")return '<button type="button" class="btn2 pri2" data-pre-stage="review" data-id="'+id+'">بدء المراجعة</button>';if(s==="information")return '<button type="button" class="btn2 pri2" data-pre-stage="review" data-id="'+id+'">استئناف المراجعة</button>';return '<button type="button" class="btn2" data-pre-stage="information" data-id="'+id+'">بانتظار معلومات</button><button type="button" class="btn2 pri2" data-quote-service="'+id+'">إعداد عرض السعر</button>'};
-  const rowHtml=x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?(PRO.SERVICE_STAGES[PRO.serviceStage(x)]||"طلب موقع — يحتاج تسعير"):x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?webActions(x):'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+svcRemoveActions(x)+'</div>';
+  const rowHtml=x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?(PRO.SERVICE_STAGES[PRO.serviceStage(x)]||"طلب موقع — يحتاج تسعير"):x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+(ordLabel(x)?' · <span class="num">'+esc(ordLabel(x))+'</span>':'')+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?webActions(x):'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+svcRemoveActions(x)+'</div>';
   const chips=[["all","الكل"],["new","جديد"],["awaiting","بانتظار تسعير"],["confirmed","مؤكد"],["complete","مكتمل"],["cancelled","ملغي"]];
   const listHtml=()=>{const rows=allRows.filter(svcRowVisible);return rows.length?rows.map(rowHtml).join(""):'<p>'+(svcFilter.stage!=="all"||svcFilter.q||svcFilter.archive?"لا نتائج مطابقة للتصفية.":"لا توجد مسودات.")+'</p>'};
   const controls='<div class="btnrow" style="flex-wrap:wrap">'+chips.map(([k,l])=>'<button type="button" class="btn2'+(svcFilter.stage===k?" pri2":"")+'" data-svc-chip="'+k+'">'+l+'</button>').join("")+'</div>'
@@ -2219,6 +2226,7 @@ function quoteText(j){
   const R=j.R, m=v=>fmt(v,2)+" "+R.cur;
   const lines=[`عرض سعر — طباعة ثلاثية الأبعاد`+(S.shopName?`\n${S.shopName}`:"")];
   if(j.name)lines.push(`الطلب: ${j.name}`);
+  if(ordLabel(j))lines.push(`رقم الطلب: ${ordLabel(j)}`);
   lines.push("");
   R.items.forEach((it,i)=>lines.push(`${R.items.length>1?(i+1)+". ":""}${it.name||"قطعة"} — ${it.mat} × ${it.q}`));
   lines.push("",`الإجمالي: ${m(R.total)}`);
@@ -2243,7 +2251,7 @@ function openWA(j){
 function openStageWA(j){
   const n=waNumber(String(j.phone||"").replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)));
   if(!/^[1-9]\d{7,14}$/.test(n)){toast("أضف رقم واتساب صحيح للعميل أولاً");return}
-  const msg=["مرحباً، معكم INCIRA", "تحديث طلبكم: "+j.name, "الحالة: "+(STATUS[j.st]||j.st), "شكراً لاختياركم INCIRA"].join("\n");
+  const msg=["مرحباً، معكم INCIRA", "تحديث طلبكم: "+j.name, ...(ordLabel(j)?["رقم الطلب: "+ordLabel(j)]:[]), "الحالة: "+(STATUS[j.st]||j.st), "شكراً لاختياركم INCIRA"].join("\n");
   sheet("إشعار حالة الطلب", '<p class="note">راجع الرسالة قبل فتح واتساب. لن يتم إرسالها تلقائياً.</p><textarea data-stage-message rows="6" style="width:100%">'+esc(msg)+'</textarea><button type="button" class="btn2" data-stage-send>فتح واتساب</button>',body=>{
     body.querySelector("[data-stage-send]").onclick=()=>{
       const value=body.querySelector("[data-stage-message]").value.trim();
@@ -2468,7 +2476,7 @@ function jobCard(j){
   return `<li data-id="${esc(j.id)}"${j.st==="cancel"?' class="cancelled"':""}>
     <div class="o-h"><b>${esc(j.name)}${j.phone?`<small>${esc(j.phone)}</small>`:""}</b><span class="num">${esc(fmt(R.total,2))} ${esc(R.cur)}</span></div>
     <div class="o-p">${R.items.map(it=>`<div>${esc(it.name||"قطعة")} <span>· ${esc(it.mat)} × ${esc(it.q)}</span></div>`).join("")}</div>
-    <div class="o-m"><span class="num">${esc(j.date)}</span><span class="num">${esc(fmt(R.w,0))}g · ${esc(hm(R.h))}</span><span>ربح <b class="num">${esc(fmt(R.total-R.totalCost,2))}</b>${R.h>0?` · <b class="num ${num(S.targetPH)&&pphOf(R)<num(S.targetPH)?"bad":""}">${esc(fmt(pphOf(R),1))}</b>/ساعة`:""}</span>${dueChip(j)}${payChip(j)}${invChip(j)}${shortChip(j)}</div>
+    <div class="o-m"><span class="num">${esc(j.date)}</span>${ordLabel(j)?`<span class="num">${esc(ordLabel(j))}</span>`:""}<span class="num">${esc(fmt(R.w,0))}g · ${esc(hm(R.h))}</span><span>ربح <b class="num">${esc(fmt(R.total-R.totalCost,2))}</b>${R.h>0?` · <b class="num ${num(S.targetPH)&&pphOf(R)<num(S.targetPH)?"bad":""}">${esc(fmt(pphOf(R),1))}</b>/ساعة`:""}</span>${dueChip(j)}${payChip(j)}${invChip(j)}${shortChip(j)}</div>
     <div class="o-n"><select class="st" data-s="${j.st}" aria-label="حالة الطلب">${Object.entries(STATUS).map(([k,v])=>`<option value="${k}"${k===j.st?" selected":""}>${v}</option>`).join("")}</select>${nx?`<button type="button" class="next" data-act="next">${nx[1]} ←</button>`:""}${unpaid?`<button type="button" class="next alt" data-act="paid">استلمت الباقي</button>`:""}${j.st==="printing"||j.st==="ready"?`<button type="button" class="next alt" data-act="fail">فشلت الطبعة</button>`:""}</div>
     <div class="o-f"><span class="gap1"></span>
       <button type="button" class="ib" data-act="open" aria-label="فتح وتعديل">${ICON.open}</button>
@@ -2482,7 +2490,7 @@ function jobCard(j){
 }
 function renderJobs(){
   const q=$("search").value.trim().toLowerCase(), cur=S.cur;
-  let list=jobs.filter(j=>(!q||j.name.toLowerCase().includes(q)||String(j.phone||"").includes(q))&&(filter==="all"||(filter==="open"?isOpen(j):filter==="pre"?PRO.isPre(j.st):filter==="unpaid"?j.st!=="cancel"&&restOf(j)>0.005:j.st===filter)));
+  let list=jobs.filter(j=>(!q||j.name.toLowerCase().includes(q)||String(j.phone||"").includes(q)||(ordLabel(j)&&(q===String(j.ordNo)||q===ordLabel(j).toLowerCase())))&&(filter==="all"||(filter==="open"?isOpen(j):filter==="pre"?PRO.isPre(j.st):filter==="unpaid"?j.st!=="cancel"&&restOf(j)>0.005:j.st===filter)));
   if(filter!=="done"&&filter!=="all")list=sortOpen(list);
   $("empty").hidden=jobs.length>0;
   $("saved").innerHTML=list.length||!jobs.length?list.map(jobCard).join(""):`<li class="empty" style="grid-column:1/-1"><b>ما فيه نتائج</b><span>جرّب بحث أو تصفية ثانية.</span></li>`;
@@ -3618,7 +3626,7 @@ async function openPrintInbox(before=0){
       if(!valid())return;
       if(!r.ok){body.innerHTML='<p class="note bad">تعذر جلب الطبعات. بياناتك الحالية ما تغيّرت.</p><button type="button" class="btn2" data-print-refresh>حاول ثانية</button>';return}
       if(!r.data.enabled){body.innerHTML='<p class="note">خدمة وارد الطبعات غير مفعّلة في الخادم.</p>';return}
-      const rows=Array.isArray(r.data.jobs)?r.data.jobs:[],options=printInboxOrders().map(j=>'<option value="'+esc(j.id)+'">'+esc(j.name)+' · '+esc(STATUS[j.st]||j.st)+'</option>').join("");
+      const rows=Array.isArray(r.data.jobs)?r.data.jobs:[],options=printInboxOrders().map(j=>'<option value="'+esc(j.id)+'">'+esc(j.name)+' · '+esc(STATUS[j.st]||j.st)+(ordLabel(j)?' · '+esc(ordLabel(j)):'')+'</option>').join("");
       const last=r.data.lastComplete?new Date(r.data.lastComplete*1000).toLocaleString("ar-AE"):"لم تكتمل أول مزامنة";
       body.innerHTML='<p class="note">'+(r.data.error?"تعذرت آخر محاولة سحب — الطبعات المحفوظة ما ضاعت. ":"")+'آخر سحب مكتمل: '+esc(last)+'</p><p class="note">اختَر الطلب إذا كانت هذه الطبعة تكمل كل قطعه. سيُخصم الاستهلاك من البكرة المعيّنة أو يُسوّى الخصم السابق، ويصبح الطلب جاهزاً. إذا لم تتطابق البيانات لن يتغير شيء.</p><button type="button" class="btn2" data-print-refresh>تحديث الوارد</button>'+
         (rows.length?rows.map(x=>'<div class="note" data-print-row="'+esc(x.id)+'" data-print-hash="'+esc(x.snapshotHash||'')+'"><b data-noi18n>'+esc(x.filename||"طبعة")+'</b><p>'+esc(new Date(x.ended*1000).toLocaleString("ar-AE"))+' · '+printInboxSlotText(x)+'</p>'+
@@ -4070,10 +4078,18 @@ function unvoidDocument(d){
   }catch(err){({invs,audit,jobs,pro,draft}=before);return false}
   return true;
 }
+/* The order number of the order a document belongs to (V8.12.7), as a
+   reference line on the document itself: the document's own number
+   (INV-/RCP-) stays primary and unchanged, and an order with no number
+   yet adds no line at all. ordLabel itself lives with the services
+   code above. */
+const docOrdRef=d=>{const rec=d&&d.job?jobs.find(x=>x.id===d.job):d&&d.svc?svcById(d.svc):null;return rec?ordLabel(rec):""};
 function docText(d){
   const m=v=>fmt(v,2)+" "+d.cur, L=[`${docTitle(d)} ${d.no}`+(S.shopName?`\n${S.shopName}`:"")];
   if(d.void)L.push("⚠️ ملغاة");
-  L.push(`التاريخ: ${d.t}`,`الزبون: ${d.name}`,"");
+  L.push(`التاريخ: ${d.t}`,`الزبون: ${d.name}`);
+  const ordRef=docOrdRef(d);if(ordRef)L.push(`مرجع الطلب: ${ordRef}`);
+  L.push("");
   if(d.kind==="rcp"){
     L.push(`استلمنا مبلغ ${m(d.amt)} (${d.for}) — ${d.method}`,`إجمالي الطلب: ${m(d.total)}`,`المدفوع لحد الحين: ${m(d.paid)}`);
     if(d.total-d.paid>0.005)L.push(`الباقي: ${m(d.total-d.paid)}`);else L.push("مدفوع بالكامل ✓");
@@ -4128,6 +4144,7 @@ T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,
   T(isR?"استلمنا من · Received from":"إلى · Bill to",W-P,y,{s:24,c:B.mut});
   T(d.name||"—",W-P,y+48,{w:700,s:38});
   if(d.phone)T(d.phone,W-P,y+92,{s:26,c:"#5f6b72",ltr:true,a:"right"});
+  const oref=docOrdRef(d);if(oref)T(`مرجع الطلب: ${oref}`,W-P,y+128,{s:24,c:"#5f6b72"});
   if(!isR&&d.due){T("موعد التسليم · Due",P,y,{s:24,c:B.mut,a:"left"});T(d.due,P,y+48,{w:600,s:30,a:"left",ltr:true})}
   y+=150;
   if(isR){

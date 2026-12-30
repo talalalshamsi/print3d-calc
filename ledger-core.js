@@ -36,7 +36,12 @@
    - The stock log is cut to 1500 rows on the device; cutting is never sent
      as a delete.
    - A record from the server that the app could not load is never stored:
-     it waits in quarantine (the server keeps it too). */
+     it waits in quarantine (the server keeps it too).
+   - A push answer may carry the server's order number for a confirmed
+     service order or print job (ordNo, shown to the customer as «INC-101»):
+     it is stamped on this device's copy, which then differs from the copy
+     that was sent, so the next round sends it up again as an ordinary
+     field and every device converges on the same number. */
 (function(root){
 "use strict";
 const KINDS=["job","svc","spool","acc","stock","shop","cust"];
@@ -345,6 +350,12 @@ function applyResult(s,cols,op,res){
     if(res.record.opId!==op.opId||res.record.version!==want)return out; // not this write's answer: stays pending
     if(op.op==="put"){delete bucket(s,"refused",kind)[id];bucket(s,"ver",kind)[id]=want;bucket(s,"sh",kind)[id]=op.h;if(AMOUNT_FIELD[kind])bucket(s,"base",kind)[id]=op.text;delete bucket(s,"pending",kind)[id]}
     else forget(s,kind,id);
+    // The order number the server assigned (or re-answered) for this
+    // record: stamp it on the live copy. Only svc/job records carry one.
+    if(op.op==="put"&&(kind==="job"||kind==="svc")&&Number.isSafeInteger(res.ordNo)&&res.ordNo>=101){
+      const rec=find(cols,kind,id);
+      if(rec&&rec.ordNo!==res.ordNo){rec.ordNo=res.ordNo;out.changed=true}
+    }
     s.heldOk=(s.heldOk||[]).filter(h=>!(h.kind===kind&&h.id===id));
     return out;
   }
