@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.7";
+const APP_VERSION="8.12.8";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -4193,7 +4193,7 @@ async function docStampQR(x,d,B,W,H,P,T){
     for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(qr.isDark(r,c))x.fillRect(qx+(c+4)*cell,qy+(r+4)*cell,cell,cell);
     T("امسح للتحقق من الرقم والمبلغ",qx+size/2,qy+size+34,{s:20,c:B.mut,a:"center"});
   }catch(e){}
-  const sx=W-P-130,r=118,lic=String(S.license||"").trim().slice(0,40);
+  const sx=W/2,r=118,lic=String(S.license||"").trim().slice(0,40);
   const st=typeof S.stamp==="string"&&S.stamp.startsWith("data:image/")?await loadImg(S.stamp):null;
   if(st){
     const size=2*r+28,ratio=st.width&&st.height?st.width/st.height:1,w=ratio>=1?size:size*ratio,h=ratio>=1?size/ratio:size;
