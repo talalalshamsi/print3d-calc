@@ -155,7 +155,7 @@ test("wiring: saves trigger a sweep, the app starts it, and the payment button b
   assert.match(app,/ref:ordLabel\(record\)\|\|\(record\.webId\|\|record\.id\)/,"offline fallback kept");
 });
 
-test("version pins: 8.12.12 / sw v78",()=>{
-  assert.match(app,/const APP_VERSION="8\.12\.12";/);
-  assert.match(sw,/const VERSION = "v78";/);
+test("version pins: 8.12.14 / sw v80",()=>{
+  assert.match(app,/const APP_VERSION="8\.12\.14";/);
+  assert.match(sw,/const VERSION = "v80";/);
 });

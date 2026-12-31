@@ -438,5 +438,66 @@
     return {W,H,per,pages};
   }
 
-  return {a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,setServiceGate,SECURITY_DEPOSIT_DEFAULT,securityDeposit,recordSecurityDeposit,DEPOSIT_PCT,depositRequired,depositMet,PAY_REQUEST_KINDS,paymentRequestText,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
+  /* Smart WhatsApp: message templates and option rules only. The customer
+     reference line is built by the guard component (whatsapp-guard.js) from
+     the official server order number (ordNo) or the pre-existing web receipt
+     reference; the duplicate-prevention journal key never appears here and
+     is never rendered into any message, list, search or payment request. */
+  function smartWAPhone(phone,internationalOnly=false){
+    const raw=String(phone||"").trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776));
+    if(!/^(?:\+)?[\d\s().-]+$/.test(raw))return null;
+    let digits=raw.replace(/\D/g,"");
+    const intl=raw.startsWith("+")||digits.startsWith("00");
+    if(digits.startsWith("00")&&!raw.startsWith("+"))digits=digits.slice(2);
+    if(!intl){
+      if(internationalOnly)return null;
+      if(/^05\d{8}$/.test(digits))digits="971"+digits.slice(1);
+      else if(/^5\d{8}$/.test(digits))digits="971"+digits;
+      else if(!/^9715\d{8}$/.test(digits))return null;
+    }
+    return /^[1-9]\d{7,14}$/.test(digits)?digits:null;
+  }
+  const WA_STAGES={
+    received:["استلام الطلب","Order received","استلمنا طلبك، وسنتواصل معك لمراجعة التفاصيل.","We have received your order and will be in touch to review the details."],
+    review:["مراجعة الطلب","Order review","نعمل على مراجعة تفاصيل طلبك.","We are reviewing your order details."],
+    information:["معلومات إضافية","More information","نحتاج بعض التفاصيل الإضافية لاستكمال طلبك. يرجى التواصل معنا.","We need a few more details to proceed. Please get in touch."],
+    quote:["عرض السعر","Quotation","جهزنا عرض السعر لطلبك. يرجى مراجعته معنا قبل التأكيد.","Your quotation is ready. Please review it with us before confirmation."],
+    awaiting:["بانتظار الموافقة","Awaiting approval","طلبك بانتظار موافقتك لاستكمال الإجراءات.","Your order is awaiting your approval before we proceed."],
+    deposit:["بانتظار العربون","Awaiting deposit","طلبك بانتظار استكمال العربون وفق الاتفاق.","Your order is awaiting the agreed deposit."],
+    depositReceived:["استلام العربون","Deposit received","نؤكد استلام العربون المسجل لطلبك.","We confirm receipt of the recorded deposit for your order."],
+    confirmed:["اعتماد الطلب","Order confirmed","تم اعتماد طلبك، وسنبقيك على اطلاع بالمراحل التالية.","Your order is confirmed. We will keep you updated on the next steps."],
+    design:["التصميم","Design","نعمل حالياً على تصميم طلبك، وسنتواصل معك لاعتماد المعاينة عند جاهزيتها.","We are working on your design and will contact you for approval when the preview is ready."],
+    preview:["اعتماد المعاينة","Preview approval","معاينة التصميم جاهزة للمراجعة. يرجى التواصل معنا لاعتمادها قبل التنفيذ.","Your design preview is ready for review. Please contact us to approve it before production."],
+    production:["بدء التنفيذ","Production","بدأنا تنفيذ طلبك.","Production of your order has started."],
+    printing:["بدء الطباعة","Printing","بدأنا طباعة طلبك.","Printing of your order has started."],
+    quality:["فحص الجودة","Quality check","طلبك في مرحلة فحص الجودة قبل التسليم.","Your order is undergoing quality checks before handover."],
+    ready:["جاهز للتسليم","Ready for handover","طلبك جاهز. يرجى التواصل معنا لترتيب الاستلام أو التسليم.","Your order is ready. Please contact us to arrange collection or delivery."],
+    delivered:["تم التسليم","Delivered","تم تسجيل تسليم طلبك. نتمنى أن ينال رضاك.","Your order has been recorded as delivered. We hope you enjoy it."],
+    aftercare:["متابعة بعد التسليم","Aftercare","نتابع طلبك بعد التسليم ويسعدنا مساعدتك.","We are following up after delivery and are happy to help."],
+    complete:["إغلاق الطلب","Order completed","تم إغلاق طلبك. يسعدنا خدمتك مجدداً.","Your order has been completed. We look forward to serving you again."],
+    cancelled:["إلغاء الطلب","Order cancelled","تم تسجيل إلغاء طلبك. يرجى التواصل معنا إذا كانت لديك أي استفسارات.","Your order has been recorded as cancelled. Please contact us with any questions."]
+  };
+  function smartWAOptions(order,kind,{receiptTotal=0,canViewPayment=false}={}){
+    const s=kind==="job"?order.st:serviceStage(order);
+    const key=kind==="job"?({new:"received",await:"awaiting",confirmed:"confirmed",design:"design",printing:"printing",ready:"ready",done:"delivered",cancel:"cancelled"})[s]:({new:"received",review:"review",information:"information",quote:"quote",deposit:"deposit",confirmed:"confirmed",design:"design",production:"production",quality:"quality",ready:"ready",delivered:"delivered",aftercare:"aftercare",complete:"complete",cancelled:"cancelled"})[s];
+    if(!key)return [];
+    const keys=[key];
+    if(kind==="service"&&s==="design"&&Array.isArray(order.previews)&&order.previews.at(-1)&&!order.previews.at(-1).approved)keys.push("preview");
+    const total=kind==="job"?Number(order.R?.total):Number(order.price);
+    const required=depositRequired({price:total});
+    if(canViewPayment&&required>0&&Number(order.paid)+0.005>=required&&receiptTotal+0.005>=required&&!["new","received","cancel","cancelled","complete","done","delivered"].includes(s))keys.push("depositReceived");
+    return keys;
+  }
+  function smartWAText({name,refLine="",stage,lang="ar",invoiceNo=""}){
+    if(!Object.hasOwn(WA_STAGES,stage))throw Error("مرحلة غير صالحة");
+    const en=lang==="en",clean=v=>String(v||"").replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g," ").trim().slice(0,120);
+    const customer=clean(name),inv=clean(invoiceNo),ref=clean(refLine);
+    return [en?"Hello"+(customer?" "+customer:"")+",":"مرحباً"+(customer?" "+customer:"")+"،",...(ref?[ref]:[]),WA_STAGES[stage][en?3:2],...(inv?[en?"Invoice: "+inv:"الفاتورة: "+inv]:[]),en?"Thank you for choosing INCIRA.":"شكراً لاختيارك INCIRA."].join("\n\n");
+  }
+  function smartWALabel(stage,lang="ar"){return Object.hasOwn(WA_STAGES,stage)?WA_STAGES[stage][lang==="en"?1:0]:""}
+  function smartWAUrl(phone,text){
+    if(!/^[1-9]\d{7,14}$/.test(phone||"")||typeof text!=="string"||!text.trim()||text.length>1500)return null;
+    try{return "https://wa.me/"+phone+"?text="+encodeURIComponent(text.trim())}catch(e){return null}
+  }
+  return {smartWAPhone,smartWAOptions,smartWAText,smartWALabel,smartWAUrl,a4LabelLayout,SERVICES_DEF,POLICY_DEF,cleanService,servicesText,SERVICE_STAGES,SERVICE_NEXT,SERVICE_GATES,serviceGates,setServiceGate,SECURITY_DEPOSIT_DEFAULT,securityDeposit,recordSecurityDeposit,DEPOSIT_PCT,depositRequired,depositMet,PAY_REQUEST_KINDS,paymentRequestText,serviceStage,serviceGate,serviceTransition,servicePreview,contentPlan,INVOICE_THEMES,invoiceQRText,OCCASIONS,PTYPES,cleanProductMeta,skuTaken,STATUS,STATUS_EN,NEXT,isOpen,isPre,consumes,stockMove,mergeFilaments,colorDistance,nearestSpool,purgeGrams,priceWarnings,productionQueue,periodRange,report,reportAll,toCSV,assistantTips,ROLES,PERMS,can,canDo,statusPerm};
 });

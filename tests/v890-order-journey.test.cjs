@@ -65,7 +65,8 @@ test('pricing sheet offers WhatsApp before saving when the number is complete',(
   const {c,sheets}=setup([web()]);
   c.openWebQuote('d1');
   const html=sheets.at(-1).html;
-  assert.match(html,/https:\/\/wa\.me\/971501234567/);
+  assert.match(html,/data-smart-wa="d1"/);
+  assert.doesNotMatch(html,/https:\/\/wa\.me/,"a preview is required before WhatsApp opens");
   assert.match(html,/تواصل واتساب/);
   assert.doesNotMatch(html,/رقم ناقص/);
 });
@@ -89,7 +90,7 @@ test('inbox lists web-pending only, newest first, with quick actions and country
   assert.ok(html.indexOf('ثانية')<html.indexOf('أولى'),'newest first');
   assert.match(html,/السعودية/);
   assert.match(html,/data-inbox-quote="d1"/);
-  assert.match(html,/https:\/\/wa\.me\/971501234567/,'WhatsApp quick action with the full number');
+  assert.match(html,/data-smart-wa="d1"/,'WhatsApp quick action opens the guarded preview');
   assert.match(html,/رقم ناقص/,'legacy number shows «رقم ناقص» instead of a dead WhatsApp button');
   assert.match(html,/data-svc-del="d1"/,'delete follows the existing rules on the card');
   assert.match(html,/جديد/);
