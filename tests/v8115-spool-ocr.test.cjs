@@ -41,7 +41,7 @@ test('exact tested OCR engine and preprocessing assets are local and service-wor
  'smart-ocr/worker.min.js':'576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d',
  'spool-label.js':'670b7171c96f8b841861875c6429510d3d760181e50fdd1e48c308157ce04907'};
  for(const [p,hash] of Object.entries(hashes)){assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(root,p))).digest('hex'),hash,p);assert.ok(sw.includes('./'+p),p+' cached')}
- assert.match(sw,/const VERSION = "v79"/);
+ assert.match(sw,/const VERSION = "v80"/);
 });
 test('preprocess worker removes broad horizontal rules and returns valid pixels',()=>{
  const n=100,w=n,h=n,gray=new Uint8Array(w*h).fill(255);for(let x=8;x<92;x++)gray[50*w+x]=0;
