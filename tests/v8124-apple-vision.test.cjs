@@ -49,8 +49,8 @@ test("other routes untouched; no network, storage or paid API in the shortcut pa
 test("route checks the shortcut return first; the sheet clears its nonce on close and ignores late results",()=>{
   const r=src.slice(src.indexOf("function route(){"));assert.ok(r.indexOf("spoolVisionReturn(location.hash)")<r.indexOf("if(storageBlocked)return;"));
   const seg=src.slice(src.indexOf("function buySheet"),src.indexOf("function failSheet"));
-  assert.ok(seg.includes('return ()=>{open=false;clearTimeout(autoT);invalidate();document.removeEventListener("visibilitychange",onVis)};'));
-  assert.ok(seg.includes("spoolPhotoOCR(f,body,hint,()=>live(id))"));
-  assert.ok(seg.includes("spoolPasteInto(area,hint,apply,()=>live(id))"));
+  assert.ok(seg.includes('return ()=>{open=false;invalidate();stop();document.removeEventListener("visibilitychange",onVis);if(photoURL)URL.revokeObjectURL(photoURL)};'));
+  assert.ok(seg.includes("if(!current(c))return;area.value=r.text;apply()"));
+  assert.ok(seg.includes("spoolPasteInto(area,hint,applyText,()=>live(id))"));
   assert.ok(seg.includes("crypto.getRandomValues(new Uint8Array(16))"));
 });

@@ -107,7 +107,7 @@ test('never adds by itself: only the «إضافة للمخزون» button writes
   const seg=app.slice(app.indexOf('const SPOOL_EMPTY_HINT'),app.indexOf('function failSheet'));
   const pushes=seg.split('spools.push(').length-1;
   assert.equal(pushes,1);
-  const okAt=seg.indexOf(`body.querySelector('[data-o="ok"]').onclick=`);
+  const okAt=seg.indexOf("save.onclick=");
   assert.ok(okAt>0&&seg.indexOf('spools.push(')>okAt,'the one write sits inside the add button');
 });
 test('typed, pasted or scanned text fills the fields by itself; the paste button reads the clipboard',()=>{
@@ -122,10 +122,10 @@ test('the misleading «يُقرأ من الصورة تلقائيًا» text is g
   assert.ok(!app.includes('صوّر الملصق وسيقرأ التطبيق نصّه ويعبّي الحقول تلقائيًا'));
   assert.ok(app.includes('«مسح النص»'));
 });
-test('spool-label.js is loaded before app.js and cached offline; version pins 8.12.12 / sw v78',()=>{
+test('spool-label.js is loaded before app.js and cached offline; version pins 8.12.13 / sw v79',()=>{
   assert.ok(indexHtml.indexOf('<script src="spool-label.js"></script>')>0);
   assert.ok(indexHtml.indexOf('spool-label.js')<indexHtml.indexOf('<script src="app.js">'));
   assert.ok(sw.includes('"./spool-label.js"'));
-  assert.match(app,/const APP_VERSION="8\.12\.12";/);
-  assert.match(sw,/const VERSION = "v78";/);
+  assert.match(app,/const APP_VERSION="8\.12\.13";/);
+  assert.match(sw,/const VERSION = "v79";/);
 });
