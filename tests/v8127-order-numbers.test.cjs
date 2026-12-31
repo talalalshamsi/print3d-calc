@@ -154,7 +154,7 @@ test("display surfaces use ordLabel and never the hex ref for a numbered order",
   assert.match(source,/ordLabel\(record\)\?'<p>رقم الطلب:/,"service summary leads with the number");
   assert.match(source,/ref:ordLabel\(record\)\|\|\(record\.webId\|\|record\.id\)/,"payment request prefers the number over the hex ref");
   assert.match(source,/رقم الطلب: \$\{ordLabel\(j\)\}/,"quote text carries the number");
-  assert.match(source,/مرجع الطلب: \$\{oref\}/,"printed document carries the reference line");
+  assert.match(source,/if\(oref\)strip\.push\(\["مرجع الطلب",oref,1\]\)/,"printed document carries the reference (info strip box, V8.12.9 layout)");
   assert.match(source,/q===String\(j\.ordNo\)\|\|q===ordLabel\(j\)\.toLowerCase\(\)/,"job search matches 101 and INC-101");
   assert.match(source,/ordLabel\(x\),x\.ordNo\|\|""/,"service search hay carries the number");
   assert.match(source,/ordLabel\(j\)\?' · '\+esc\(ordLabel\(j\)\):''/,"print-inbox picker labels the order with its number");

@@ -4124,9 +4124,7 @@ async function docCanvas(d,style="ivory"){
   try{await Promise.all([...[400,500,700].map(w=>document.fonts.load(`${w} 20px "Tajawal"`,"فاتورة")),document.fonts.load('700 20px "Amiri"',"فاتورة")])}catch(e){}
   const B=PRO.INVOICE_THEMES[style]||PRO.INVOICE_THEMES.ivory;
   const W=1240,P=90,F='"Tajawal","Plex Ar", system-ui, sans-serif',isR=d.kind==="rcp";
-  const rows=isR?0:d.lines.length*86+d.adj.length*56;
-  const H=Math.max(1754,(isR?1180:900+rows+(d.vatPct>0?120:0)+(d.paid>0?120:0))+(S.invNote?60:0)+180+300);
-  const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
+  const c=document.createElement("canvas");const x=c.getContext("2d");
   const T=(s,X,Y,o={})=>{x.font=`${o.w||400} ${o.s||26}px ${o.f||F}`;x.fillStyle=o.c||B.text;x.textAlign=o.a||"right";x.direction=o.ltr?"ltr":"rtl";const sg=o.ltr?[]:String(s).split(/(@[\w.]+)/).filter(Boolean);
     if(sg.length<2){x.fillText(String(s),X,Y);x.direction="rtl";return}
     const ws=sg.map(g=>x.measureText(g).width),tw=ws.reduce((a,b)=>a+b,0);let r=x.textAlign==="right"?X:x.textAlign==="center"?X+tw/2:X+tw;
@@ -4138,10 +4136,37 @@ async function docCanvas(d,style="ivory"){
   void mix;void tint;
   // INCIRA brand palette (spec §8, §11) whatever the logo colours are.
   const th={hd:B.hd,name:B.ink,sub:B.mut,title:B.ink,no:B.ink,dt:B.mut,box:B.box,tot:B.tot,line:B.line};
+  /* Organized Arabic layout (V8.12.9 design): zones flow top to bottom —
+     header band, info strip, buyer box, items table, totals, then the
+     stamp/QR zone right after the totals. Nothing is anchored to the
+     page bottom, so a short document has no dead void in the middle.
+     The whole plan is measured first (pure arithmetic on the content),
+     then drawn in one pass with the same numbers. */
+  const sl=sellerLine(),slN=sl?sl.split("\n").length:0;
+  const oref=docOrdRef(d),pm=isR?"":docPayMethods(d),ba=docBuyerAddr(d);
+  const hasTrn=!isR&&!!d.trn,hasDue=!isR&&!!d.due;
+  const hdExtra=slN+(hasTrn?1:0);
+  const HH=(ink&&wide?290:250)+(hdExtra?38*hdExtra+18:0);
+  const strip=[["رقم المستند",d.no,1],["التاريخ",d.t,1]];
+  if(oref)strip.push(["مرجع الطلب",oref,1]);
+  if(pm)strip.push(["طريقة الدفع",pm,0]);
+  const stripY=HH+34,buyerY=stripY+88+34;
+  const buyerH=96+(d.phone?44:0)+ba.length*36+26;
+  const tableY=buyerY+buyerH+36;
+  const tableH=isR?58+92+5*56:58+d.lines.length*86+d.adj.length*56;
+  const tableBottom=tableY+tableH;
+  const totalsH=isR?74:(d.vatPct>0?104:0)+96+(d.paid>0?106:0)+10;
+  const bottomY=(isR?tableBottom:tableBottom+40+totalsH)+56;
+  let endY=bottomY+380+6;
+  if(S.invNote)endY+=46;
+  if(S.shopLine)endY+=46;
+  endY+=58;
+  const H=endY+40;
+  c.width=W;c.height=H;
   x.fillStyle=B.bg;x.fillRect(0,0,W,H);
   if(style==="print"){x.strokeStyle=B.line;x.lineWidth=3;x.strokeRect(30,30,W-60,H-60)}
-  const sl=sellerLine(),slN=sl?sl.split("\n").length:0;
-  const HH=(ink&&wide?290:250)+(slN?38*slN+18:0);x.fillStyle=th.hd;x.fillRect(0,0,W,HH);
+  /* 1 — header band: seller identity on the right, a light document box on the left. */
+  x.fillStyle=th.hd;x.fillRect(0,0,W,HH);
   if(th.line){x.fillStyle=th.line;x.fillRect(0,HH,W,4)}
   let tx=W-P;
   if(lg){const bw=ink?330:130,bh=ink?170:130,r=Math.min(bw/lg.width,bh/lg.height),w=lg.width*r,h=lg.height*r;
@@ -4149,70 +4174,100 @@ async function docCanvas(d,style="ivory"){
     else{x.drawImage(lg,W-P-w,125-h/2,w,h);tx=W-P-w-36}}
   let hy=160;
   if(ink&&wide)hy=262;else T(S.shopName||"طباعة ثلاثية الأبعاد",tx,115,{w:700,s:44,c:th.name});
-T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,{s:24,c:th.sub});hy+=38;
+  T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,{s:24,c:th.sub});hy+=38;
   if(sl){for(const ln of sl.split("\n")){T(ln,tx,hy,{s:22,c:th.sub});hy+=38}}
-  if(!isR&&d.trn)T(`الرقم الضريبي: ${d.trn}`,tx,hy,{s:24,c:th.sub});
-  T(docTitle(d),P,115,{w:700,s:48,c:th.title,a:"left",f:'"Amiri","Tajawal",serif'});
-  T(isR?"RECEIPT VOUCHER":d.vatPct>0?"TAX INVOICE":"INVOICE",P,62,{w:600,s:20,c:th.dt,a:"left",ltr:true}); // bilingual (spec §18)
-  T(d.no,P,165,{w:600,s:30,c:th.no,a:"left",ltr:true});
-  T(d.t,P,205,{s:24,c:th.dt,a:"left",ltr:true});
-  let y=HH+80;
-  T(isR?"استلمنا من · Received from":"إلى · Bill to",W-P,y,{s:24,c:B.mut});
-  let by=y+48;
-  T(d.name||"—",W-P,by,{w:700,s:38});
-  if(d.phone){by+=44;T(d.phone,W-P,by,{s:26,c:"#5f6b72",ltr:true,a:"right"})}
-  for(const l of docBuyerAddr(d)){by+=36;T(l,W-P,by,{s:24,c:"#5f6b72"})}
-  const oref=docOrdRef(d);if(oref){by+=36;T(`مرجع الطلب: ${oref}`,W-P,by,{s:24,c:"#5f6b72"})}
-  if(!isR&&d.due){T("موعد التسليم · Due",P,y,{s:24,c:B.mut,a:"left"});T(d.due,P,y+48,{w:600,s:30,a:"left",ltr:true})}
-  y=Math.max(y+150,by+22);
+  if(hasTrn)T(`الرقم الضريبي: ${d.trn}`,tx,hy,{s:24,c:th.sub});
+  x.fillStyle=B.bg;roundRect(x,P,30,340,HH-60,16);x.fill();
+  x.strokeStyle=B.line;x.lineWidth=2;roundRect(x,P,30,340,HH-60,16);x.stroke();
+  const bc0=30+Math.round((HH-60-156)/2)+18; // the box's text block is vertically centred in the box (owner)
+  T(isR?"RECEIPT VOUCHER":d.vatPct>0?"TAX INVOICE":"INVOICE",P+24,bc0,{w:600,s:18,c:th.dt,a:"left",ltr:true}); // bilingual (spec §18)
+  T(docTitle(d),P+24,bc0+50,{w:700,s:40,c:th.title,a:"left",f:'"Amiri","Tajawal",serif'});
+  T(d.no,P+24,bc0+94,{w:600,s:28,c:th.no,a:"left",ltr:true});
+  T(d.t,P+24,bc0+132,{s:23,c:th.dt,a:"left",ltr:true});
+  /* 2 — info strip: small bordered boxes, only the ones with values. */
+  const sgap=16,sbw=(W-2*P-(strip.length-1)*sgap)/strip.length;
+  strip.forEach(([k,v,ltr],i)=>{
+    const bx=W-P-sbw-i*(sbw+sgap);
+    x.fillStyle=th.box;roundRect(x,bx,stripY,sbw,88,14);x.fill();
+    x.strokeStyle=B.line;x.lineWidth=2;roundRect(x,bx,stripY,sbw,88,14);x.stroke();
+    T(k,bx+sbw-18,stripY+34,{s:20,c:B.mut});
+    T(v,bx+sbw-18,stripY+72,{w:700,s:25,c:B.text,ltr:!!ltr});
+  });
+  /* 3 — buyer box. */
+  x.strokeStyle=B.line;x.lineWidth=2;roundRect(x,P,buyerY,W-2*P,buyerH,18);x.stroke();
+  T(isR?"استلمنا من · Received from":"إلى · Bill to",W-P-28,buyerY+42,{s:22,c:B.mut});
+  let by=buyerY+96;
+  T(d.name||"—",W-P-28,by,{w:700,s:36});
+  if(d.phone){by+=44;T(d.phone,W-P-28,by,{s:26,c:"#5f6b72",ltr:true,a:"right"})}
+  for(const l of ba){by+=36;T(l,W-P-28,by,{s:24,c:"#5f6b72"})}
+  if(hasDue){T("موعد التسليم · Due",P+28,buyerY+42,{s:22,c:B.mut,a:"left"});T(d.due,P+28,buyerY+96,{w:600,s:28,a:"left",ltr:true})}
+  /* 4 — items table: filled burgundy header, soft alternating rows. */
+  const cQ=560,cU=380;
+  x.fillStyle=B.ink;x.fillRect(P,tableY,W-2*P,58);
   if(isR){
-    x.fillStyle=th.box;roundRect(x,P,y,W-2*P,190,26);x.fill();
-    T("مبلغ وقدره · Amount",W-P-40,y+70,{s:28,c:B.mut});
-    T(M(d.amt),P+40,y+125,{w:700,s:72,c:th.tot,a:"left",ltr:true});
-    T(d.for,W-P-40,y+140,{w:600,s:32});
-    y+=260;
+    T("بيان · Details",W-P-20,tableY+40,{w:700,s:23,c:"#fff"});
+    T("المبلغ · Amount",P+20,tableY+40,{w:700,s:23,c:"#fff",a:"left"});
+    let ry=tableY+58;
+    x.fillStyle=th.box;x.fillRect(P,ry,W-2*P,92);
+    T(d.for,W-P-20,ry+58,{w:600,s:30});
+    T(M(d.amt),P+20,ry+62,{w:700,s:46,c:th.tot,a:"left",ltr:true});
+    ry+=92;hr(ry);
     const kv=[["طريقة الدفع",d.method],["عن",`طلب: ${d.name}`],["إجمالي الطلب",M(d.total)],["المدفوع لحد الحين",M(d.paid)],["الباقي",d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع بالكامل ✓"]];
-    for(const [k,v] of kv){T(k,W-P,y,{s:28,c:"#5f6b72"});T(v,P,y,{w:600,s:30,a:"left"});y+=26;hr(y);y+=54}
-    y+=70;T("التوقيع",W-P,y,{s:26,c:"#5f6b72"});x.strokeStyle="#9aa6ac";x.lineWidth=2;x.beginPath();x.moveTo(W-P-120,y+4);x.lineTo(W-P-520,y+4);x.stroke();
+    kv.forEach(([k,v],i)=>{
+      if(i%2){x.fillStyle=th.box;x.fillRect(P,ry,W-2*P,56)}
+      T(k,W-P-20,ry+38,{s:26,c:"#5f6b72"});
+      T(v,P+20,ry+38,{w:600,s:28,a:"left"});
+      ry+=56;hr(ry);
+    });
+    x.strokeStyle=B.line;x.lineWidth=2;x.strokeRect(P,tableY,W-2*P,tableH);
+    const sy=tableBottom+58;
+    T("التوقيع",W-P,sy,{s:26,c:"#5f6b72"});x.strokeStyle="#9aa6ac";x.lineWidth=2;x.beginPath();x.moveTo(W-P-120,sy+4);x.lineTo(W-P-520,sy+4);x.stroke();
   }else{
-    const cQ=560,cU=380;
-    T("الوصف · Item",W-P,y,{s:24,c:B.mut});T("الكمية · Qty",cQ,y,{s:22,c:B.mut,a:"center"});T("الوحدة · Unit",cU,y,{s:22,c:B.mut,a:"center"});T("المبلغ · Amount",P,y,{s:22,c:B.mut,a:"left"});
-    y+=24;hr(y,"#c9d1d6");
-    for(const l of d.lines){
-      y+=50;T(l.d.length>34?l.d.slice(0,33)+"…":l.d,W-P,y,{w:600,s:30});T(l.m,W-P,y+32,{s:22,c:"#5f6b72"});
-      T(l.q,cQ,y,{w:600,s:30,a:"center",ltr:true});T(fmt(l.amt/l.q,2),cU,y,{s:28,a:"center",ltr:true});T(fmt(l.amt,2),P,y,{w:600,s:30,a:"left",ltr:true});
-      y+=36;hr(y);
+    T("الوصف · Item",W-P-20,tableY+40,{w:700,s:23,c:"#fff"});T("الكمية · Qty",cQ,tableY+40,{w:700,s:22,c:"#fff",a:"center"});T("الوحدة · Unit",cU,tableY+40,{w:700,s:22,c:"#fff",a:"center"});T("المبلغ · Amount",P+20,tableY+40,{w:700,s:22,c:"#fff",a:"left"});
+    let ry=tableY+58;
+    d.lines.forEach((l,i)=>{
+      if(i%2){x.fillStyle=th.box;x.fillRect(P,ry,W-2*P,86)}
+      T(l.d.length>34?l.d.slice(0,33)+"…":l.d,W-P-20,ry+48,{w:600,s:30});T(l.m,W-P-20,ry+80,{s:22,c:"#5f6b72"});
+      T(l.q,cQ,ry+48,{w:600,s:30,a:"center",ltr:true});T(fmt(l.amt/l.q,2),cU,ry+48,{s:28,a:"center",ltr:true});T(fmt(l.amt,2),P+20,ry+48,{w:600,s:30,a:"left",ltr:true});
+      ry+=86;hr(ry);
+    });
+    for(const a of d.adj){
+      T(a.d,W-P-20,ry+38,{s:26,c:"#5f6b72"});T((a.amt<0?"− ":"+ ")+fmt(Math.abs(a.amt),2),P+20,ry+38,{s:28,a:"left",ltr:true,c:a.amt<0?"#1a8a5a":"#172026"});
+      ry+=56;hr(ry);
     }
-    for(const a of d.adj){y+=40;T(a.d,W-P,y,{s:26,c:"#5f6b72"});T((a.amt<0?"− ":"+ ")+fmt(Math.abs(a.amt),2),P,y,{s:28,a:"left",ltr:true,c:a.amt<0?"#1a8a5a":"#172026"});y+=16;hr(y)}
-    y+=60;const bx=P,bw=560;
-    if(d.vatPct>0){T("المبلغ قبل الضريبة",bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.sub,2),bx,y,{w:600,s:28,a:"left",ltr:true});y+=52;
-      T(`ضريبة القيمة المضافة ${fmt(d.vatPct,0)}%`,bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.vat,2),bx,y,{w:600,s:28,a:"left",ltr:true});y+=30}
-    x.fillStyle=th.box;roundRect(x,bx-24,y,bw+48,110,22);x.fill();
-    T(d.vatPct>0?"الإجمالي شامل الضريبة · Total incl. VAT":"الإجمالي · Total",bx+bw,y+66,{w:600,s:24});T(M(d.total),bx,y+72,{w:700,s:46,c:th.tot,a:"left",ltr:true});y+=110;
-    if(d.paid>0){y+=56;T("المدفوع",bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.paid,2),bx,y,{w:600,s:28,a:"left",ltr:true});
-      y+=52;T("الباقي",bx+bw,y,{w:600,s:28});T(d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع ✓",bx,y,{w:700,s:30,a:"left",c:d.total-d.paid>0.005?"#172026":"#1a8a5a"})}
-    const pm=docPayMethods(d);if(pm){y+=52;T("طريقة الدفع",bx+bw,y,{s:26,c:"#5f6b72"});T(pm,bx,y,{w:600,s:28,a:"left"})}
+    x.strokeStyle=B.line;x.lineWidth=2;x.strokeRect(P,tableY,W-2*P,tableH);
+    /* 5 — totals: a right-aligned stacked column, total first as a burgundy bar. */
+    let ty=tableBottom+40;const colX=W-P-560;
+    if(d.vatPct>0){T("المبلغ قبل الضريبة",W-P,ty+34,{s:26,c:"#5f6b72"});T(fmt(d.sub,2),colX,ty+34,{w:600,s:28,a:"left",ltr:true});ty+=52;
+      T(`ضريبة القيمة المضافة ${fmt(d.vatPct,0)}%`,W-P,ty+34,{s:26,c:"#5f6b72"});T(fmt(d.vat,2),colX,ty+34,{w:600,s:28,a:"left",ltr:true});ty+=52}
+    x.fillStyle=B.ink;roundRect(x,colX-24,ty,584,96,16);x.fill();
+    T(d.vatPct>0?"الإجمالي شامل الضريبة · Total incl. VAT":"الإجمالي · Total",W-P-20,ty+60,{w:600,s:24,c:"#fff"});
+    T(M(d.total),colX-4,ty+66,{w:700,s:44,c:"#fff",a:"left",ltr:true});ty+=96;
+    if(d.paid>0){ty+=54;T("المدفوع",W-P,ty,{s:26,c:"#5f6b72"});T(fmt(d.paid,2),colX,ty,{w:600,s:28,a:"left",ltr:true});
+      ty+=52;T("الباقي",W-P,ty,{w:600,s:28});T(d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع ✓",colX,ty,{w:700,s:30,a:"left",c:d.total-d.paid>0.005?"#172026":"#1a8a5a"})}
   }
-  await docStampQR(x,d,B,W,H,P,T);
+  /* 6 — stamp + QR zone, flowing right after the totals. */
+  await docStampQR(x,d,B,W,P,T,bottomY);
   if(d.void){x.save();x.translate(W/2,H/2);x.rotate(-0.35);x.strokeStyle="rgba(210,59,59,.75)";x.lineWidth=8;roundRect(x,-260,-90,520,180,24);x.stroke();T("ملغاة",0,40,{w:700,s:110,c:"rgba(210,59,59,.75)",a:"center"});x.restore()}
-  let fy=H-150;
-  if(S.invNote){T(S.invNote,W/2,fy,{s:24,c:"#5f6b72",a:"center"});fy+=46}
-  if(S.shopLine)T(S.shopLine,W/2,fy,{s:24,c:"#5f6b72",a:"center"});
-  T(isR?"شكراً لتعاملكم معنا":"شكراً لطلبكم 🙏",W/2,H-50,{s:22,c:"#9aa6ac",a:"center"});
+  let fy=bottomY+386;
+  if(S.invNote){T(S.invNote,W/2,fy+24,{s:24,c:"#5f6b72",a:"center"});fy+=46}
+  if(S.shopLine){T(S.shopLine,W/2,fy+24,{s:24,c:"#5f6b72",a:"center"});fy+=46}
+  T(isR?"شكراً لتعاملكم معنا":"شكراً لطلبكم 🙏",W/2,fy+30,{s:22,c:"#9aa6ac",a:"center"});
   return c;
 }
-// Shop stamp (the owner's uploaded image, else a drawn e-stamp) + license number + a QR with the document facts.
-async function docStampQR(x,d,B,W,H,P,T){
-  const cy=H-360,qs=220;
+// Shop stamp (the owner's uploaded image, else a drawn e-stamp) + a QR with the document facts.
+// Drawn inside the flow zone that starts at topY: QR at the left, the stamp centered (sx = W/2).
+async function docStampQR(x,d,B,W,P,T,topY){
+  const qs=220;
   try{
     await loadScript("qrcode.min.js");
     const qr=qrcode(0,"M");qr.addData(unescape(encodeURIComponent(PRO.invoiceQRText(d,S.shopName||"INCIRA"))),"Byte");qr.make(); // UTF-8 bytes, same as the test
-    const n=qr.getModuleCount(),cell=Math.floor(qs/(n+8)),size=cell*(n+8),qx=P,qy=cy-size/2;
+    const n=qr.getModuleCount(),cell=Math.floor(qs/(n+8)),size=cell*(n+8),qx=P,qy=topY;
     x.fillStyle="#fff";x.fillRect(qx,qy,size,size);x.fillStyle="#111";
     for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(qr.isDark(r,c))x.fillRect(qx+(c+4)*cell,qy+(r+4)*cell,cell,cell);
     T("امسح للتحقق من الرقم والمبلغ",qx+size/2,qy+size+34,{s:20,c:B.mut,a:"center"});
   }catch(e){}
-  const sx=W-P-130,r=118,lic=String(S.license||"").trim().slice(0,40);
+  const sx=W/2,cy=topY+150,r=118,lic=String(S.license||"").trim().slice(0,40);
   const st=typeof S.stamp==="string"&&S.stamp.startsWith("data:image/")?await loadImg(S.stamp):null;
   if(st){
     const size=2*r+28,ratio=st.width&&st.height?st.width/st.height:1,w=ratio>=1?size:size*ratio,h=ratio>=1?size/ratio:size;
