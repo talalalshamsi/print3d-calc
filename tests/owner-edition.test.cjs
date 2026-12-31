@@ -46,3 +46,43 @@ test("role checks prevent production card exposing prices, receipts or edit acti
  current="orders";const b=ctx.jobCard(rec);assert.ok(b.includes("987.65")&&b.includes("PAID-SENSITIVE")&&!b.includes("INVOICE-SENSITIVE")&&!b.includes("ربح"));
  current="owner";assert.ok(ctx.jobCard(rec).includes("INVOICE-SENSITIVE"));
 });
+
+const op=(id,type,extra={})=>({id,type,ref:"r",name:"Synthetic",date:"2027-01-01",note:"",...extra});
+test("finished stock movements are integer, nonnegative and immutable",()=>{
+  const a=C.opsAppend(undefined,op("1","stock",{delta:5,note:"Produced"})),before=JSON.stringify(a);
+  const b=C.opsAppend(a,op("2","stock",{delta:-2,note:"Delivered"}));
+  assert.equal(C.opsRead(b).stock[0].qty,3);assert.equal(JSON.stringify(a),before);
+  for(const more of [{delta:-6,note:"Oversell"},{delta:0,note:"Zero"},{delta:1.2,note:"Fraction"},{delta:1,note:""}])assert.throws(()=>C.opsAppend(a,op("bad","stock",more)));
+  assert.throws(()=>C.opsAppend(a,op("1","stock",{delta:2,note:"Duplicate"})));
+});
+test("supplier update and archival append immutable history; no contact required",()=>{
+  const a=C.opsAppend(undefined,op("1","supplier",{contact:"",category:"Packaging",archived:false}));
+  const b=C.opsAppend(a,op("2","supplier",{name:"Edited",contact:"Synthetic contact",category:"Parts",archived:true}));
+  assert.equal(C.opsRead(b).suppliers[0].name,"Edited");assert.equal(C.opsRead(b).suppliers[0].archived,true);assert.equal(b.events.length,2);assert.equal(a.events[0].name,"Synthetic");
+});
+test("maintenance reads unknown baseline, supports tenths and rejects meter/date rollback",()=>{
+  const m=(id,action,hours,extra={})=>op(id,"maintenance",{action,hours,interval:500,...extra});
+  const a=C.opsAppend(undefined,m("1","reading",4382));
+  assert.equal(C.opsRead(a).maintenance[0].nextService,null);
+  const b=C.opsAppend(a,m("2","service",5000));
+  const c=C.opsAppend(b,m("3","reading",5101));
+  assert.equal(C.opsRead(c).maintenance[0].nextService,5500);
+  assert.throws(()=>C.opsAppend(c,m("4","reading",5000)));
+  assert.throws(()=>C.opsAppend(c,m("4","reading",5200,{date:"2026-12-31"})));
+  assert.throws(()=>C.opsAppend(c,m("4","reading",5200,{interval:0})));
+});
+test("operation backup merge is idempotent, never drops newer history or merges divergent histories",()=>{
+  const a=C.opsAppend(undefined,op("1","stock",{delta:5,note:"Opening"}));
+  const b=C.opsAppend(a,op("2","stock",{delta:-2,note:"Issued"}));
+  const c=C.opsAppend(a,op("3","stock",{delta:-4,note:"Different branch"}));
+  assert.deepEqual(C.opsMerge(a,b),b);assert.deepEqual(C.opsMerge(b,a),b);assert.deepEqual(C.opsMerge(b,b),b);assert.deepEqual(C.opsMerge(undefined,b),b);
+  assert.throws(()=>C.opsMerge(b,c),/تعارض/);assert.throws(()=>C.opsRead(null));assert.throws(()=>C.opsRead({v:2,events:[]}));
+  assert.throws(()=>C.opsAppend(a,op("4","stock",{date:"2027-02-30",delta:1,note:"Bad date"})));
+});
+test("receivables use confirmed orders, delivery date buckets and explicit currency only",()=>{
+  const a=(id,st,paid,due,cur="AED")=>({...j(id,st,paid),R:{cur,total:100},due});
+  const services=[{id:"s",status:"confirmed",price:200,paid:100,cur:"AED",due:"2027-01-08"},{id:"noCurrency",status:"confirmed",price:77,paid:0,due:"2027-01-08"},{id:"cancel",status:"confirmed",workflowStage:"cancelled",price:999,paid:0,cur:"AED"}];
+  const jobs=[a("a","confirmed",45,"2026-12-31"),a("b","done",80,"2027-01-01"),a("c","printing",30,"2027-01-09"),a("d","confirmed",40,"2027-02-30"),a("e","new",0,"2027-01-01"),a("f","confirmed",0,"2027-01-01","USD"),a("a","confirmed",45,"2026-12-31")];
+  const input={jobs,services,currency:"AED",today:"2027-01-01"},before=JSON.stringify(input);
+  assert.deepEqual(C.receivablesByDelivery(input),{overdue:55,next7:120,later:70,unknown:60,total:305,unclassified:1});assert.equal(JSON.stringify(input),before);
+});

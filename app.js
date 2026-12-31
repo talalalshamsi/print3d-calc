@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="9.0.0";
+const APP_VERSION="9.0.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -3338,9 +3338,10 @@ function renderCash(mine){
   $("cashTable").innerHTML=`<div class="cash"><span class="h">الشهر</span><span class="h">القبض الموثق</span><span class="h">المشتريات والمصاريف</span><span class="h">الكاش</span>
     ${months.slice().reverse().map(m=>`<span>${esc(m.l)}</span><span class="num">${esc(fmt(m.s,0))}</span><span class="num">${esc(fmt(m.b+m.x,0))}</span><b class="num ${sign(m.c)}">${esc(fmt(m.c,0))}</b>`).join("")}</div>`;
   const list=exps.slice().sort((a,b)=>String(b.t).localeCompare(String(a.t))||num(b.ts)-num(a.ts)).slice(0,15);
-  $("spendList").innerHTML=list.length?list.map(x=>`<li data-id="${esc(x.id)}"><span class="lt">${esc(x.cat||"أخرى")}</span><span class="ln">${esc(x.title)}</span><b class="num">${esc(fmt(num(x.amt),2))} ${esc(x.cur||c0)}</b><small class="num">${esc(x.t)}</small><button type="button" class="lnk" data-act="del" aria-label="حذف ${esc(x.title)}">حذف</button></li>`).join(""):`<li class="note">سجّل هنا أي شي تصرف عليه غير الفلامنت: غراء، فوهات، تغليف، توصيل، إعلانات.</li>`;
+  $("spendList").innerHTML=list.length?list.map(x=>`<li data-id="${esc(x.id)}"><span class="lt">${esc(x.cat||"أخرى")}</span><span class="ln">${esc(x.title)}</span><b class="num">${esc(fmt(num(x.amt),2))} ${esc(x.cur||c0)}</b><small class="num">${esc(x.t)}</small>${canFin("delete.expense")?`<button type="button" class="lnk" data-act="del" aria-label="حذف ${esc(x.title)}">حذف</button>`:""}</li>`).join(""):`<li class="note">سجّل هنا أي شي تصرف عليه غير الفلامنت: غراء، فوهات، تغليف، توصيل، إعلانات.</li>`;
 }
 function expSheet(){
+  if(storageBlocked||!allowed("view.finance","تسجيل مصروف"))return;
   const pend=shop.filter(s=>!s.done&&String(s.text||"").trim()).slice(0,8);
   sheet("سجّل مصروف",`${pend.length?`<p class="note">من قائمة المشتريات:</p><div class="chips" data-o="pend">${pend.map(s=>`<button type="button" data-id="${esc(s.id)}" aria-pressed="false">${esc(s.text)}</button>`).join("")}</div>`:""}<div class="grid" style="margin-top:10px">
     <div class="full"><label>وش اشتريت؟</label><div class="in"><input name="title" type="text" maxlength="80" placeholder="مثلاً: غراء، فوهة 0.4، أكياس تغليف"></div></div>
@@ -3352,21 +3353,40 @@ function expSheet(){
     const pc=body.querySelector('[data-o="pend"]');
     if(pc)pc.addEventListener("click",e=>{const b=e.target.closest("button[data-id]");if(!b)return;const on=b.getAttribute("aria-pressed")!=="true";pc.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",x===b&&on));fromShop=on?b.dataset.id:"";if(on)g("title").value=b.textContent;g("amt").focus()});
     body.querySelector('[data-o="ok"]').onclick=()=>{
+      if(storageBlocked||!allowed("view.finance","تسجيل مصروف"))return;
       const title=g("title").value.trim(), amt=num(g("amt").value), t=/^\d{4}-\d{2}-\d{2}$/.test(g("t").value)?g("t").value:today();
       if(!title){toast("اكتب وش اشتريت");g("title").focus();return}
       if(!(amt>0)){toast("اكتب المبلغ");g("amt").focus();return}
-      exps.push({id:uid(),t,ts:Date.now(),title:title.slice(0,80),amt:+amt.toFixed(2),cat:g("cat").value,cur:S.cur});saveExps();
-      if(fromShop){const s=shop.find(x=>x.id===fromShop);if(s){s.done=true;writeLS(K.shop,shop)}}
+      const before=clone({exps,shop,audit}), entry={id:uid(),t,ts:Date.now(),title:title.slice(0,80),amt:+amt.toFixed(2),cat:g("cat").value,cur:S.cur};
+      if(!(entry.amt>0)){toast("المبلغ أصغر من أصغر وحدة نقدية.");return}
+      try{
+        exps.push(entry);if(fromShop){const item=shop.find(x=>x.id===fromShop);if(item)item.done=true}
+        audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`مصروف: ${entry.title} · ${entry.amt} ${entry.cur}`,expense:entry.id});
+        if(audit.length>1000)audit.length=1000;
+        if(!persistEntries([[K.exp,exps],[K.shop,shop],[K.audit,audit]]))throw Error("الحفظ لم ينفذ.");
+      }catch(e){({exps,shop,audit}=before);if(!storageBlocked)toast("لم يُحفظ المصروف، بقيت البيانات السابقة.");return}
       closeSheet();refreshAll();toast(`انحفظ المصروف: ${fmt(amt,2)} ${S.cur} ✓`);
     };
   });
 }
 $("spendAdd").onclick=expSheet;
 $("spendList").addEventListener("click",e=>{
-  const b=e.target.closest("button[data-act=del]");if(!b)return;
+  const b=e.target.closest("button[data-act=del]");if(!b||storageBlocked||!allowed("delete.expense","حذف مصروف"))return;
   const i=exps.findIndex(x=>x.id===b.closest("li").dataset.id);if(i<0)return;
-  const x=exps[i];exps.splice(i,1);saveExps();refreshAll();
-  toast("انحذف المصروف","تراجع",()=>{exps.splice(i,0,x);saveExps();refreshAll()});
+  const x=exps[i];if(!confirm("حذف هذا المصروف؟ سيبقى أثره في سجل العمليات."))return;
+  const change=restore=>{
+    if(storageBlocked||!allowed("delete.expense","تعديل مصروف"))return false;
+    const before=clone({exps,audit});
+    try{
+      if(restore){if(exps.some(e=>e.id===x.id))return false;exps.splice(Math.min(i,exps.length),0,x)}
+      else {const ix=exps.findIndex(e=>e.id===x.id);if(ix<0)return false;exps.splice(ix,1)}
+      audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),expense:x.id,text:`${restore?"استعادة":"حذف"} مصروف: ${x.title} · ${x.amt} ${x.cur}`});
+      if(audit.length>1000)audit.length=1000;
+      if(!persistEntries([[K.exp,exps],[K.audit,audit]]))throw Error("الحفظ لم ينفذ.");
+    }catch(e){({exps,audit}=before);if(!storageBlocked)toast("تعذر تعديل المصروف — بقي كما هو.");return false}
+    refreshAll();return true;
+  };
+  if(change(false))toast("انحذف المصروف","تراجع",()=>change(true));
 });
 function setStatus(j,st,opts={}){
   if(storageBlocked)return;
@@ -3515,7 +3535,117 @@ $("ownerServices").addEventListener("click",e=>{const b=e.target.closest("[data-
 $("save").onclick=saveJob;
 
 /* ============ stock page ============ */
+/* Optional manual owner operations: persisted inside the existing profile backup. */
+function renderOwnerOps(){
+  const card=$("ownerOpsCard"),isOwner=canFin("edit.settings");
+  card.hidden=!isOwner;
+  const ids=["opsStock","opsSuppliers","opsMaintenance","opsHistory","ownerOpsError"];
+  for(const id of ids)$(id).textContent="";
+  for(const id of ["opsStockAdd","opsSupplierAdd","opsMaintenanceAdd"])$(id).disabled=!isOwner;
+  if(!isOwner)return;
+  try{
+    const a=IncOwnerCore.opsRead(pro.ownerOps);
+    const empty=t=>'<p class="note">'+esc(t)+'</p>';
+    $("opsStock").innerHTML=a.stock.length?a.stock.map(x=>`<div class="srow"><div><b data-noi18n>${esc(x.name)}</b>${prods.some(p=>p.id===x.ref)?"":'<small>لم يعد في الكتالوج</small>'}</div><b class="num">${x.qty} حبة</b></div>`).join(""):empty("لا توجد حركات كمية مسجلة.");
+    $("opsSuppliers").innerHTML=a.suppliers.length?a.suppliers.map(x=>`<div class="srow"><div><b data-noi18n>${esc(x.name)}</b><small data-noi18n>${esc([x.category,x.contact,x.note].filter(Boolean).join(" · "))}</small></div><span>${x.archived?"مؤرشف":"نشط"}</span></div>`).join(""):empty("لا يوجد موردون مسجلون.");
+    $("opsMaintenance").innerHTML=a.maintenance.length?a.maintenance.map(x=>`<div class="srow"><div><b data-noi18n>${esc(x.name)}</b><small>آخر قراءة ${esc(x.date)} · ${fmt(x.hours/10,1)} ساعة</small><small>${x.nextService===null?"آخر صيانة غير معروفة":x.hours>=x.nextService?"موعد الصيانة المسجل حلّ":"متبقٍ "+fmt((x.nextService-x.hours)/10,1)+" ساعة"}</small></div></div>`).join(""):empty("لا توجد قراءات يدوية. سجّل قراءة العداد الفعلية.");
+    $("opsHistory").innerHTML=a.state.events.slice(-20).reverse().map(x=>`<li><span class="lt">${esc({stock:"كمية",supplier:"مورد",maintenance:"صيانة"}[x.type])}</span><span class="ln" data-noi18n>${esc(x.name)}${x.note?" · "+esc(x.note):""}</span><small>${esc(x.date)}</small></li>`).join("")||'<li class="note">لا توجد حركات.</li>';
+  }catch(e){
+    $("ownerOpsError").textContent="تعذر فتح سجل التشغيل. احتفظ بنسخة احتياطية؛ لن نعيد تهيئته أو نكتب فوقه.";
+    for(const id of ["opsStockAdd","opsSupplierAdd","opsMaintenanceAdd"])$(id).disabled=true;
+  }
+}
+function ownerOpsSheet(type){
+  if(storageBlocked||!allowed("edit.settings","تعديل سجل التشغيل"))return;
+  let state,rawPro,rawAudit;
+  try{state=IncOwnerCore.opsRead(pro.ownerOps);rawPro=localStorage.getItem(K.pro);rawAudit=localStorage.getItem(K.audit)}catch(e){toast("تعذر فتح سجل التشغيل.");return}
+  const opts=(arr)=>arr.map(x=>`<option data-user value="${esc(x.ref)}">${esc(x.name)}</option>`).join("");
+  const field=(name,label,content)=>`<div class="full"><label for="ops-${name}">${label}</label><div class="in">${content}</div></div>`;
+  const input=(n,attrs)=>`<input id="ops-${n}" name="${n}" ${attrs}>`;
+  const select=(n,options)=>`<select id="ops-${n}" name="${n}">${options}</select>`;
+  let title,fields;
+  if(type==="stock"){
+    const list=new Map(state.stock.map(x=>[x.ref,{ref:x.ref,name:x.name}]));
+    for(const p of prods)list.set(p.id,{ref:p.id,name:p.name});
+    if(!list.size){toast("احفظ منتجًا في الكتالوج أولًا.");return}
+    title="حركة كمية جاهزة";
+    fields=field("ref","المنتج",select("ref",opts([...list.values()])))+
+      field("direction","نوع الحركة",select("direction",'<option value="in">إضافة إنتاج جاهز</option><option value="out">صرف / تصحيح نقص</option>'))+
+      field("qty","عدد الحبات",input("qty",'type="number" inputmode="numeric" min="1" max="1000000" step="1"'))+
+      field("note","سبب الحركة",input("note",'type="text" maxlength="300" required'));
+  }else if(type==="supplier"){
+    title="بيانات المورد";
+    fields=field("ref","المورد",select("ref",'<option value="">مورد جديد</option>'+opts(state.suppliers)))+
+      field("name","اسم المورد",input("name",'type="text" maxlength="160"'))+
+      field("contact","وسيلة التواصل",input("contact",'type="text" maxlength="120"'))+
+      field("category","نوع التوريد",input("category",'type="text" maxlength="80"'))+
+      field("archived","الحالة",select("archived",'<option value="0">نشط</option><option value="1">مؤرشف</option>'))+
+      field("note","ملاحظات",input("note",'type="text" maxlength="300"'));
+  }else{
+    const list=new Map(state.maintenance.map(x=>[x.ref,{ref:x.ref,name:x.name}]));
+    for(const p of printers)list.set(p.id,{ref:p.id,name:p.name});
+    if(!list.size){toast("سجّل طابعة أولًا.");return}
+    title="قراءة عداد أو صيانة";
+    fields=field("ref","الطابعة",select("ref",opts([...list.values()])))+
+      field("action","العملية",select("action",'<option value="reading">قراءة عداد فقط</option><option value="service">صيانة منفذة فعليًا الآن</option>'))+
+      field("hours","إجمالي ساعات العداد",input("hours",'type="number" inputmode="decimal" min="0" max="10000000" step="0.1"'))+
+      field("interval","الفترة بين الصيانات (ساعة، تحددها أنت)",input("interval",'type="number" inputmode="decimal" min="0.1" max="100000" step="0.1"'))+
+      field("note","ملاحظات الصيانة",input("note",'type="text" maxlength="300"'));
+  }
+  sheet(title,`<div class="grid">${fields}</div><p class="note">الحفظ بتاريخ الجهاز اليوم. لا يرسل أو يخصم أي دفعة.</p><button type="button" class="btn2 pri2 full" data-ops-save>حفظ الحركة</button>`,body=>{
+    const el=n=>body.querySelector('[name="'+n+'"]'),v=n=>el(n).value.trim();
+    const sync=()=>{
+      const ref=v("ref");
+      if(type==="supplier"){const x=state.suppliers.find(a=>a.ref===ref);for(const n of ["name","contact","category","note"])el(n).value=x?.[n]||"";el("archived").value=x?.archived?"1":"0"}
+      if(type==="maintenance"){const x=state.maintenance.find(a=>a.ref===ref);el("hours").value=x?x.hours/10:"";el("interval").value=x?x.interval/10:""}
+    };
+    if(type!=="stock"){el("ref").addEventListener("change",sync);sync()}
+    const save=body.querySelector("[data-ops-save]");
+    save.onclick=()=>{
+      if(storageBlocked||!allowed("edit.settings","تعديل سجل التشغيل"))return;
+      const before=clone({pro,audit});
+      save.disabled=true;
+      try{
+        if(localStorage.getItem(K.pro)!==rawPro||localStorage.getItem(K.audit)!==rawAudit)throw Error("تغيرت البيانات أثناء فتح البطاقة. أعد فتحها قبل الحفظ.");
+        // A second tab may hold an older memory snapshot. Never overwrite a newer profile.
+        if(rawPro!==null&&Object.entries(JSON.parse(rawPro)).some(([k,value])=>JSON.stringify(value)!==JSON.stringify(pro[k])))throw Error("البيانات المحلية الأحدث مختلفة. أعد تحميل التطبيق.");
+        if(rawAudit!==null&&JSON.stringify(JSON.parse(rawAudit))!==JSON.stringify(audit))throw Error("سجل العمليات تغير. أعد تحميل التطبيق.");
+        if(typeof ledgerWriteBlocked==="function"&&ledgerWriteBlocked())throw Error("الحفظ متوقف حاليًا لحماية البيانات.");
+        const ref=v("ref"),event={id:uid(),type,ref,name:"",date:today(),note:v("note")};
+        if(type==="stock"){
+          event.name=(prods.find(p=>p.id===ref)||state.stock.find(x=>x.ref===ref)||{}).name||"";
+          if(!v("qty")||!el("qty").checkValidity())throw Error("أدخل عددًا صحيحًا موجبًا.");
+          event.delta=Number(v("qty"))*(v("direction")==="out"?-1:1);
+        }else if(type==="supplier"){
+          if(!ref)event.ref=uid();
+          else if(!state.suppliers.some(x=>x.ref===ref))throw Error("المورد غير موجود.");
+          Object.assign(event,{name:v("name"),contact:v("contact"),category:v("category"),archived:v("archived")==="1"});
+        }else{
+          event.name=(printers.find(p=>p.id===ref)||state.maintenance.find(x=>x.ref===ref)||{}).name||"";
+          if(!v("hours")||!v("interval")||!el("hours").checkValidity()||!el("interval").checkValidity())throw Error("أدخل القراءة والفترة بالساعات.");
+          Object.assign(event,{action:v("action"),hours:Math.round(Number(v("hours"))*10),interval:Math.round(Number(v("interval"))*10)});
+        }
+        pro.ownerOps=IncOwnerCore.opsAppend(pro.ownerOps,event);
+        audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:"سجل تشغيل: "+event.type+" · "+event.name});
+        if(audit.length>1000)audit.length=1000;
+        if(!persistEntries([[K.pro,pro],[K.audit,audit]]))throw Error("الحفظ لم ينفذ.");
+      }catch(e){({pro,audit}=before);if(!storageBlocked)toast(e.message||"تعذر الحفظ.");save.disabled=false;return}
+      closeSheet();renderOwnerOps();toast("تم حفظ الحركة.");
+    };
+  });
+}
+$("opsStockAdd").onclick=()=>ownerOpsSheet("stock");
+$("opsSupplierAdd").onclick=()=>ownerOpsSheet("supplier");
+$("opsMaintenanceAdd").onclick=()=>ownerOpsSheet("maintenance");
+function renderOwnerForecast(){
+  const show=canFin("view.finance");$("ownerForecastCard").hidden=!show;$("ownerForecast").textContent="";
+  if(!show)return;
+  const x=IncOwnerCore.receivablesByDelivery({jobs,services:pro.serviceDrafts||[],currency:S.cur,today:today()});
+  $("ownerForecast").innerHTML='<div class="kgrid">'+[["تسليم متأخر",x.overdue],["من اليوم إلى ٧ أيام",x.next7],["لاحقًا",x.later],["بلا موعد صالح",x.unknown]].map(([l,v])=>`<div><small>${esc(l)}</small><b class="num">${esc(fmt(v,2))}</b><span>${esc(S.cur)}</span></div>`).join("")+'</div>'+ `<p class="note">إجمالي المتبقي: <b class="num">${esc(fmt(x.total,2))} ${esc(S.cur)}</b>${x.unclassified?" · "+x.unclassified+" طلب بلا عملة محددة، لم يُضمّن.":""}</p>`;
+}
+
 function renderStock(){
+  renderOwnerOps();
   const st=stockByMat(), fc=forecast(), auto=shopAuto(), {u,fail,used}=usage(30);
   const total=spools.reduce((a,s)=>a+num(s.left),0), use30=Object.values(u).reduce((a,b)=>a+b,0);
   const realFail=used+fail>0?fail/(used+fail)*100:null;
@@ -4148,7 +4278,7 @@ async function corpBlob(){
   x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام @incira.ae",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
-$("corpBtn").onclick=()=>{if(!globalThis.CatalogPricing){toast("أعد فتح التطبيق لتحميل وحدة التسعير");return}if(!prods.length){toast("احفظ منتجاتك أول");return}shopGate(async()=>{try{shareBlob(await corpBlob(),`corporate-offer-${today()}.png`)}catch(e){toast("ما قدرت أسوي العرض")}})};
+$("corpBtn").onclick=()=>{if(!allowed("view.finance","مشاركة عرض الشركات"))return;if(!globalThis.CatalogPricing){toast("أعد فتح التطبيق لتحميل وحدة التسعير");return}if(!prods.length){toast("احفظ منتجاتك أول");return}shopGate(async()=>{if(!canFin("view.finance"))return;try{shareBlob(await corpBlob(),`corporate-offer-${today()}.png`)}catch(e){toast("ما قدرت أسوي العرض")}})};
 
 /* social content: "how much does it really cost to print X?" */
 async function contentBlob(){
@@ -4207,8 +4337,8 @@ function renderHome(){
   $("homePrinting").innerHTML=pr.map(j=>`<div class="hrow" data-id="${esc(j.id)}"><b>${esc(j.name)}</b><span class="num">${esc(hm(j.R.h))}</span><button type="button" class="btn2 sm" data-act="next">جاهز</button></div>`).join("");
   // month
   const mo=today().slice(0,7);
-  const bk=backupReminder({jobs,spools,exps,invs,serviceDrafts:pro&&pro.serviceDrafts,lastBackup:S.lastBackup,now:Date.now()}), ago=bk.ago;
-  $("backupCard").hidden=!bk.show;
+  const bk=backupReminder({jobs,spools,exps,invs,serviceDrafts:pro&&pro.serviceDrafts,ownerOps:pro&&pro.ownerOps,lastBackup:S.lastBackup,now:Date.now()}), ago=bk.ago;
+  $("backupCard").hidden=!bk.show||!canFin("export.backup");
   $("backupMsg").textContent=ago==null?"ما خذت نسخة احتياطية أبد. بياناتك موجودة في هالجوال بس، فلو ضاع أو تغيّر تروح كلها.":`آخر نسخة احتياطية قبل ${ago} يوم. خذ وحدة جديدة واحفظها في الملفات أو أرسلها لنفسك.`;
   const idle=(canFin("view.customers")?customers():[]).filter(c=>c.idle>=60&&c.phone).sort((a,b)=>b.spent-a.spent).slice(0,3);
   $("winCard").hidden=!idle.length;
@@ -4526,7 +4656,7 @@ async function priceListBlob(){
   x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام @incira.ae",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
-$("priceListBtn").onclick=async()=>{try{shareBlob(await priceListBlob(),`price-list-${today()}.png`)}catch(e){toast("ما قدرت أسوي الصورة")}};
+$("priceListBtn").onclick=()=>{if(!allowed("view.finance","مشاركة قائمة الأسعار"))return;shopGate(async()=>{if(!canFin("view.finance"))return;try{shareBlob(await priceListBlob(),`price-list-${today()}.png`)}catch(e){toast("ما قدرت أسوي الصورة")}})};
 $("prodList").addEventListener("click",e=>{const b=e.target.closest("button[data-act=prodMeta]");if(!b)return;const p=prods.find(x=>x.id===b.closest("li").dataset.id);if(p)prodMetaSheet(p)});
 // Small JPEG thumbnail (max 240 px) so a photo costs ~15–25 KB of the device's storage, not megabytes.
 async function thumbData(file){
@@ -5133,6 +5263,7 @@ async function deliver(name,type,text){
   return true;
 }
 $("expJson").onclick=async()=>{
+  if(!allowed("export.backup","تصدير نسخة احتياطية كاملة"))return false;
   const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined,ideas:typeof collectIdeasBackup==="function"?collectIdeasBackup():undefined,shopifySync:typeof collectShopifySyncBackup==="function"?collectShopifySyncBackup():undefined}));
   if(ok){S.lastBackup=Date.now();writeLS(K.set,S);renderLastBk();renderHome();toast("تمام، أخذت نسخة احتياطية ✓")}
   return ok;
@@ -5142,15 +5273,16 @@ $("expJson").onclick=async()=>{
    styling, website/WhatsApp/Shopify drafts) and financial documents count
    as data too — before this, a device holding only service orders never
    showed the reminder. Pure: no DOM, no storage. */
-function backupReminder({jobs,spools,exps,invs,serviceDrafts,lastBackup,now}){
+function backupReminder({jobs,spools,exps,invs,serviceDrafts,ownerOps,lastBackup,now}){
   const n=a=>Array.isArray(a)?a.length:0;
-  const hasData=n(jobs)+n(spools)+n(exps)+n(invs)+n(serviceDrafts)>0;
+  const hasData=n(jobs)+n(spools)+n(exps)+n(invs)+n(serviceDrafts)+n(ownerOps?.events)>0;
   const lb=Number(lastBackup)>0?Number(lastBackup):0;
   const ago=lb?Math.max(0,Math.floor((now-lb)/864e5)):null;
   return {show:hasData&&(ago==null||ago>=7),ago};
 }
 function renderLastBk(){const lb=num(S.lastBackup);$("lastBk").textContent=lb?`آخر نسخة: ${ymd(new Date(lb))}.`:"ما خذت نسخة للحين."}
 $("expCsv").onclick=()=>{
+  if(!allowed("view.finance","تصدير بيانات الطلبات المالية"))return;
   if(!jobs.length){toast("ما فيه طلبات للتصدير");return}
   const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
   const rows=[["التاريخ","الطلب","الجوال","الحالة","موعد التسليم","القطع","عدد القطع","الوزن (g)","الوقت (ساعة)","التكلفة","السعر","الربح","المدفوع","الباقي","العملة"]]
@@ -5180,6 +5312,7 @@ function inspectBackup(d){
   if(owns("jobs")&&!d.jobs.every(j=>j.id&&record(j.R)))fail("بيانات الطلبات غير صالحة");
   if(owns("invs")&&!d.invs.every(x=>x.id&&x.no&&(x.kind==="inv"||x.kind==="rcp")))fail("بيانات المستندات غير صالحة");
   if(owns("pro")&&(!record(d.pro)||d.pro.users!=null&&(!Array.isArray(d.pro.users)||!d.pro.users.every(u=>record(u)&&u.id&&typeof u.name==="string"))||d.pro.tasks!=null&&(!Array.isArray(d.pro.tasks)||!d.pro.tasks.every(t=>record(t)&&t.id))||d.pro.acc!=null&&(!Array.isArray(d.pro.acc)||!d.pro.acc.every(a=>record(a)&&a.id&&typeof a.name==="string"))))fail("بيانات المستخدمين أو المهام غير صالحة");
+  if(owns("pro")&&d.pro.ownerOps!==undefined)IncOwnerCore.opsMerge(pro.ownerOps,d.pro.ownerOps);
   if(owns("audit")&&(!Array.isArray(d.audit)||!d.audit.every(a=>record(a)&&a.id)))fail("سجل العمليات غير صالح");
   if(owns("webSync")&&d.webSync!=null){
     if(!record(d.webSync)||!record(d.webSync.users))fail("بيانات مزامنة طلبات الموقع غير صالحة");
@@ -5196,6 +5329,7 @@ function inspectBackup(d){
   if(owns("pro")&&d.pro.serviceDrafts!=null&&(!Array.isArray(d.pro.serviceDrafts)||!d.pro.serviceDrafts.every(x=>record(x)&&typeof x.id==="string"&&typeof x.name==="string"&&typeof x.user==="string"&&["event","invite","gift","design","other"].includes(x.type)&&Number.isFinite(x.price)&&Number.isFinite(x.paid)&&x.price>=0&&x.paid>=0&&x.paid<=x.price&&(x.cost==null||Number.isFinite(x.cost)&&x.cost>=0)&&Array.isArray(x.fields)&&x.fields.every(f=>record(f)&&typeof f.label==="string"&&typeof f.value==="string"))))fail("مسودات الخدمات غير صالحة");
   if(owns("pro")&&Array.isArray(d.pro.acc)&&d.pro.acc.length)replaces.push("الإكسسوارات ("+d.pro.acc.length+")");
   if(owns("pro")&&Array.isArray(d.pro.tasks)&&d.pro.tasks.length)merges.push("المهام ("+d.pro.tasks.length+")");
+  if(owns("pro")&&d.pro.ownerOps!==undefined)merges.push("سجل تشغيل الورشة");
   if(owns("webSync")&&record(d.webSync)&&record(d.webSync.users)){const n=Object.values(d.webSync.users).reduce((s,u)=>s+(record(u)&&Array.isArray(u.refs)?u.refs.length:0),0);if(n)merges.push("مراجع طلبات الموقع ("+n+")")}
   if(!replaces.length&&!merges.length)fail("ملف النسخة ما يحتوي أقسام قابلة للاستعادة");
   return {version:v,replaces,merges};
@@ -5409,6 +5543,7 @@ function applyImportedBackup(d,fxRate){
       // local void + backup active: the local cancellation stands.
     }invs.sort((a,b)=>num(b.ts)-num(a.ts))}
     if(d.pro&&typeof d.pro==="object"){
+      if(d.pro.ownerOps!==undefined)pro.ownerOps=IncOwnerCore.opsMerge(pro.ownerOps,d.pro.ownerOps);
       if(Array.isArray(d.pro.users)&&d.pro.users.length){pro.users=d.pro.users.map(u=>({id:String(u.id),name:String(u.name).slice(0,40),role:Object.hasOwn(PRO.ROLES,u.role)?u.role:"orders"}));if(!pro.users.some(u=>u.id===pro.cur))pro.cur=(pro.users.find(u=>u.role==="owner")||{}).id||""}
       if(isRecord(d.pro.cust)){for(const [k,v] of Object.entries(d.pro.cust))if(isRecord(v))pro.cust[String(k).slice(0,80)]={notes:String(v.notes||"").slice(0,300),prefs:String(v.prefs||"").slice(0,300),t:num(v.t)}}
       if(Array.isArray(d.pro.svc))pro.svc=d.pro.svc.filter(isRecord).map(PRO.cleanService);
@@ -5507,6 +5642,7 @@ $("impFile").addEventListener("change",async e=>{
     body.querySelector('[data-o="cancel"]').onclick=closeSheet;
     const apply=body.querySelector('[data-o="apply"]');
     apply.onclick=()=>{
+      if(!allowed("restore.backup","استعادة نسخة احتياطية"))return;
       const fxEl=body.querySelector('[data-o="fx"]');
       const fxRate=fxEl?parseFloat(fxEl.value):undefined;
       if(fxMismatch&&!(fxRate>0)){toast(`حدّد سعر تحويل صحيح من ${bCur} إلى ${S.cur} قبل الاستعادة`);return}
@@ -5597,6 +5733,7 @@ const svcRepRows=()=>{const ymd=ms=>{const d=new Date(ms||0);return d.getFullYea
   return (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(r=>IncOwnerCore.committedService(r)).map(r=>({date:ymd(r.confirmedAt||r.created),total:num(r.price),cost:(r.cost==null?0:num(r.cost))+num(r.stockCost),costKnown:r.cost!=null,paid:num(r.paid),cur:r.cur||S.cur,name:r.name,type:r.type}))};
 function repData(kind){const r=PRO.periodRange(kind,Date.now()),sv=svcRepRows();return {r,sv,cur:PRO.reportAll(jobs.filter(IncOwnerCore.committed),sv,exps,r.from,r.to,S.cur),prev:PRO.reportAll(jobs.filter(IncOwnerCore.committed),sv,exps,r.prevFrom,r.prevTo,S.cur)}}
 function renderRep(){
+  renderOwnerForecast();
   if(!canFin("view.finance")){$("repStats").innerHTML="";$("repBest").innerHTML="";return}
   const {cur:R,prev:P}=repData(repKind);
   const delta=(a,b)=>b>0.005?` <em class="${a>=b?"good":"bad"} num">${a>=b?"+":""}${Math.round((a-b)/b*100)}%</em>`:"";
