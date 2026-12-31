@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.9";
+const APP_VERSION="8.12.10";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -50,6 +50,7 @@ function writeLS(k,v){
   try{localStorage.setItem(k,JSON.stringify(v))}
   catch(e){blockStorage("تعذر حفظ التغيير. لا تعتمد على التغييرات الأخيرة؛ احتفظ ببيانات جهازك قبل إعادة المحاولة.");throw e}
   if(typeof ledgerSoon==="function")ledgerSoon();
+  if(typeof ordNoSoon==="function")ordNoSoon();
 }
 function blockStorage(message){
   storageBlocked=true;
@@ -896,7 +897,8 @@ function openServiceOrderSummary(id){
       const lockAmt=()=>{payAmt.readOnly=payKindEl.value==="security"};lockAmt();
       payKindEl.onchange=()=>{payAmt.value=String(payDefault(payKindEl.value));lockAmt();payBox.hidden=true};
       payAmt.oninput=()=>{payBox.hidden=true};
-      body.querySelector("[data-pay-preview]").onclick=()=>{
+      body.querySelector("[data-pay-preview]").onclick=async()=>{
+        if(!ordLabel(record))await ordNoEnsure("svc",record);
         try{payText.value=PRO.paymentRequestText({kind:payKindEl.value,amount:num(payAmt.value),cur:S.cur,name:record.name,ref:ordLabel(record)||(record.webId||record.id),service:SVC_TYPES[record.type]||"",payInfo:S.payInfo,price:record.price,styling:record.type==="event"});payBox.hidden=false}
         catch(e){payBox.hidden=true;toast(e.message)}
       };
@@ -1528,6 +1530,109 @@ function ledgerStart(){
   window.addEventListener("online",()=>ledgerSync());
 }
 /* END LEDGER */
+/* BEGIN ORDNO */
+/* Order numbers WITHOUT «الدفتر الواحد» (V8.12.10, Talal 31 Dec 2026:
+   «صلّح»). Numbers used to come only from a ledger push, and the ledger is
+   off by default, so new orders got no INC number and the payment text fell
+   back to the hex reference. Now a device signed in under «أجهزتي» asks the
+   Worker's /pro/ordno, by itself and in the background, for every
+   confirmed service order and print job that has no number: on opening,
+   every minute while the app is shown, when the net comes back, right
+   after a save, and before a payment text is made. Only the few state
+   fields the server's rule reads go up (never the name, phone or prices).
+   The number comes from the same server sequence as the ledger's, so it is
+   unique and never repeats, and the ledger gives back the same one if it is
+   turned on later. It is stamped on the record exactly like the ledger's.
+   With the ledger on, the ledger does this and this stays quiet. */
+const ORDNO_JOB_ST=["confirmed","design","printing","ready","done"];
+const ORDNO_MAX=10; // asks per round
+const ordNoTs=v=>{const n=Number(v);return Number.isFinite(n)&&n>0?Math.min(Math.floor(n),Number.MAX_SAFE_INTEGER):0};
+// The state fields to send for a confirmed order with no number yet, or null.
+function ordNoState(kind,r){
+  if(!r||typeof r!=="object"||typeof r.id!=="string"||!r.id)return null;
+  if(Number.isSafeInteger(r.ordNo)&&r.ordNo>=101)return null;
+  if(kind==="svc"){
+    if(r.status!=="confirmed"&&!ordNoTs(r.confirmedAt))return null;
+    return {status:typeof r.status==="string"?r.status.slice(0,40):"",confirmedAt:ordNoTs(r.confirmedAt)};
+  }
+  if(kind==="job"){
+    const ded=Array.isArray(r.ded)&&r.ded.length>0,printSync=!!r.printSync;
+    const evidence=ordNoTs(r.startedAt)||ordNoTs(r.doneAt)||ded||printSync;
+    if(!ORDNO_JOB_ST.includes(r.st)&&!(r.st==="cancel"&&evidence))return null;
+    return {st:r.st,startedAt:ordNoTs(r.startedAt),doneAt:ordNoTs(r.doneAt),ded,printSync};
+  }
+  return null;
+}
+const ordNoList=kind=>kind==="job"?(Array.isArray(jobs)?jobs:[]):(pro&&Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]);
+let ordNoBusy=false,ordNoTimer=0,ordNoWaitUntil=0;
+const ordNoNone=new Set(); // asked this session and the server said "no number" for exactly this state
+const ordNoQuiet=()=>!!(typeof ledger!=="undefined"&&ledger&&ledger.on)||!proDeviceToken()||(typeof storageBlocked!=="undefined"&&storageBlocked);
+function ordNoPending(){
+  const out=[];
+  for(const kind of ["svc","job"])for(const r of ordNoList(kind)){
+    const state=ordNoState(kind,r);
+    if(state&&!ordNoNone.has(kind+"|"+r.id+"|"+JSON.stringify(state)))out.push({kind,id:r.id,state});
+  }
+  return out;
+}
+// One ask. Returns the number, 0 for "no number", or -1 when the server could not be reached.
+async function ordNoAsk(t,fetchImpl){
+  const r=await proDeviceCall("/pro/ordno",{method:"POST",token:proDeviceToken(),body:t},fetchImpl);
+  if(!r.ok){ordNoWaitUntil=Date.now()+(r.status===401?600000:60000);return -1}
+  const n=r.data.ordNo;
+  if(r.data.kind!==t.kind||r.data.id!==t.id)return -1;
+  if(!Number.isSafeInteger(n)||n<101){ordNoNone.add(t.kind+"|"+t.id+"|"+JSON.stringify(t.state));return 0}
+  return n;
+}
+// Stamp the number on the live record (the one in jobs / pro.serviceDrafts now).
+function ordNoStamp(kind,id,n){
+  const rec=ordNoList(kind).find(x=>x&&x.id===id);
+  if(!rec||(Number.isSafeInteger(rec.ordNo)&&rec.ordNo>=101))return false;
+  rec.ordNo=n;return true;
+}
+function ordNoSave(kinds){
+  const seen=new Set(),entries=[];
+  for(const k of kinds){const e=LEDGER_SAVE_KEYS[k]&&LEDGER_SAVE_KEYS[k]();if(e&&!seen.has(e[0])){seen.add(e[0]);entries.push(e)}}
+  try{if(entries.length)persistEntries(entries)}catch(e){} // not saved: the next round asks again and gets the same number
+}
+async function ordNoSweep(fetchImpl){
+  if(ordNoBusy||ordNoQuiet()||Date.now()<ordNoWaitUntil)return {ok:false,stamped:0};
+  const todo=ordNoPending().slice(0,ORDNO_MAX);
+  if(!todo.length)return {ok:true,stamped:0};
+  ordNoBusy=true;const changed=new Set();let stamped=0;
+  try{
+    for(const t of todo){
+      const n=await ordNoAsk(t,fetchImpl);
+      if(n<0)break;
+      if(ordNoQuiet())break; // the ledger was turned on meanwhile: it takes over
+      if(n&&ordNoStamp(t.kind,t.id,n)){changed.add(t.kind);stamped++}
+    }
+    if(changed.size){ordNoSave(changed);if(typeof refreshAll==="function")refreshAll()}
+  }finally{ordNoBusy=false}
+  return {ok:true,stamped};
+}
+// Before a payment text: get this order's number now if it can be had.
+async function ordNoEnsure(kind,record,fetchImpl){
+  if(!record||ordNoQuiet())return 0;
+  const state=ordNoState(kind,record);if(!state)return 0;
+  const n=await ordNoAsk({kind,id:record.id,state},fetchImpl);
+  if(n<=0||ordNoQuiet())return 0;
+  const live=ordNoStamp(kind,record.id,n);
+  if(!(Number.isSafeInteger(record.ordNo)&&record.ordNo>=101))record.ordNo=n;
+  if(live){ordNoSave([kind]);if(typeof refreshAll==="function")refreshAll()}
+  return n;
+}
+function ordNoSoon(){
+  if(ordNoBusy||ordNoQuiet())return;
+  clearTimeout(ordNoTimer);ordNoTimer=setTimeout(()=>{ordNoSweep()},1500);
+}
+function ordNoStart(){
+  setTimeout(()=>{ordNoSweep()},3000);
+  setInterval(()=>{if(document.visibilityState==="visible")ordNoSweep()},60000);
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")ordNoSweep()});
+  window.addEventListener("online",()=>ordNoSweep());
+}
+/* END ORDNO */
 /* BEGIN IDEAS CORE */
 /* INCIRA PRO ideas (V8.9.0, shared-ledger plan): «أفكار الطباعة» moved into
    the app from the standalone print centre. An idea is NOT an order: idea
@@ -4558,6 +4663,7 @@ function persistEntries(entries){
   try{out=commitBackupStorage(localStorage,entries)}
   catch(e){if(e.rollbackFailed)blockStorage("تعذر الحفظ واستعادة بعض القيم السابقة. احتفظ بنسخة إنقاذ الآن.");throw e}
   if(typeof ledgerSoon==="function")ledgerSoon();
+  if(typeof ordNoSoon==="function")ordNoSoon();
   return out;
 }
 /* END BACKUP SAFETY HELPERS */
@@ -5275,6 +5381,7 @@ try{
   // New website orders arrive by themselves while the app is open (owner, key in memory or remembered).
   setTimeout(()=>autoSyncInbox(false),1500);
   ledgerStart();
+  ordNoStart();
   setInterval(()=>{if(document.visibilityState==="visible")autoSyncInbox(false)},180000);
   clearIconBadge();
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){clearIconBadge();autoSyncInbox(false)}});
