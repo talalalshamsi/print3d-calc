@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.10";
+const APP_VERSION="8.12.11";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -946,6 +946,7 @@ function openServiceDelete(id){
       const gone=pro.serviceDrafts[i],before=clone(pro);
       try{pro.serviceDrafts.splice(i,1);savePro()}catch(e){pro=before;toast("تعذر الحذف — ما تغيّر شي");return}
       if(gone.webId)addWebSyncRefs([gone.webId]);
+      if(gone.shopifyId)addShopifySyncRefs([gone.shopifyId]);
       try{audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:(gone.name||"طلب")+": حذف طلب تجربة"});writeLS(K.audit,audit)}catch(e){}
       closeSheet();if(typeof refreshAll==="function")refreshAll();openServiceDrafts();toast("انحذف الطلب");
     };
@@ -1082,6 +1083,378 @@ function openWebRequestImport(){
     };
   });
 }
+/* BEGIN SHOPIFY ORDER SYNC */
+/* Automatic sync of Shopify orders (shop.incira.ae → INCIRA PRO), phase 1
+   of the approved INCIRA full-link plan (owner-approved 2026-12-25).
+   Same guarantees as the website sync below, by construction (this block
+   sits before it so the push module's slice stays push-only):
+   - READ-ONLY: only GET /admin/shopify-orders on the SAME pinned Worker,
+     with the SAME credential the website sync uses (webSyncCredential():
+     the dedicated read-only key the owner enters for website orders —
+     held in the same memory variable, its persisted "remember" copy
+     shared too — or, on current main, a signed-in device's key on the
+     same read-only routes). No new credential is asked for, stored, or
+     logged by this section.
+   - Identity/dedupe: the numeric Shopify order id (shopifyId) is the
+     identity, with its own tombstone ref set under SHOPIFY_SYNC_KEY
+     (refs + the updated_at high-water mark + timestamps — never a key).
+     The refs ride along in backups exactly like the website refs, and a
+     locally deleted Shopify order is tombstoned at deletion time, so it
+     never resurrects.
+   - Atomicity/resume: rows are validated one by one (parseShopifyOrder)
+     so one malformed row cannot block the rest; the batch persists with
+     ONE savePro() in the same clone/rollback pattern, and the tombstones
+     and the since mark advance only after the drafts are saved. The
+     Worker's updated_at window plus the high-water mark make a re-run
+     land exactly the missing orders.
+   - Landing rule (owner-approved): a digital order paid in full lands
+     CONFIRMED (price = Shopify total, paid = the money actually received
+     after refunds, deposit gate met by that payment). "Paid in full" needs
+     every amount known, no review reason from the Worker, all items read
+     and nothing refunded (shopifyCanConfirm). Everything else — partial/manual deposit,
+     coordination, 3D, unpaid — lands as a web-pending draft for the
+     owner's review; the mandatory gates are never bypassed and no
+     inventory or cost moves here. Shopify test orders always land as
+     flagged drafts (isTest) and are never auto-confirmed, so they stay
+     out of sales reports unless the owner deliberately confirms one.
+     Cancelled Shopify orders are never imported; their ids are
+     tombstoned so they cannot surface later.
+   - Delivery: the Worker already zeroes the delivery fee for non-physical
+     orders; this client asserts the same rule again (a digital-only order
+     is stored with deliveryFee 0) — digital work is delivered
+     electronically and never carries a delivery fee. */
+const SHOPIFY_SYNC_KEY="p3dcalc_shopifysync_v1";
+const SHOPIFY_SERVICE_TYPE={digital:"invite",print3d:"print3d",coordination:"event",other:"other"};
+const SHOPIFY_SERVICE_LABEL={digital:"دعوة رقمية",print3d:"طباعة ثلاثية الأبعاد",coordination:"تنسيق مناسبة",other:"طلب آخر"};
+function shopifySyncConfig(){
+  const empty={refs:[],lastSince:"",lastSyncAt:0,lastOkAt:0};
+  try{
+    const raw=localStorage.getItem(SHOPIFY_SYNC_KEY+":"+encodeURIComponent(pro.cur));
+    if(!raw)return empty;
+    const c=JSON.parse(raw);
+    if(!c||typeof c!=="object"||Array.isArray(c))return empty;
+    return {refs:Array.isArray(c.refs)?[...new Set(c.refs.filter(x=>typeof x==="string"&&x))]:[],lastSince:typeof c.lastSince==="string"?c.lastSince:"",lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)};
+  }catch(e){return empty}
+}
+function saveShopifySyncConfig(cfg){
+  try{localStorage.setItem(SHOPIFY_SYNC_KEY+":"+encodeURIComponent(pro.cur),JSON.stringify({refs:[...new Set(cfg.refs||[])],lastSince:cfg.lastSince||"",lastSyncAt:cfg.lastSyncAt||0,lastOkAt:cfg.lastOkAt||0}))}catch(e){/* resume aid only; the drafts' own shopifyIds still dedupe */}
+}
+function addShopifySyncRefs(ids){
+  const cfg=shopifySyncConfig();
+  const refs=[...new Set([...cfg.refs,...(ids||[]).filter(x=>typeof x==="string"&&x)])];
+  if(refs.length===cfg.refs.length)return;
+  saveShopifySyncConfig({...cfg,refs});
+}
+function collectShopifySyncBackup(){
+  const users={};
+  const ids=new Set([...(Array.isArray(pro.users)?pro.users.map(u=>u&&u.id):[]),pro.cur].filter(x=>typeof x==="string"&&x));
+  for(const id of ids){
+    let c=null;
+    try{const raw=localStorage.getItem(SHOPIFY_SYNC_KEY+":"+encodeURIComponent(id));if(raw)c=JSON.parse(raw)}catch(e){}
+    if(!c||typeof c!=="object"||Array.isArray(c))continue;
+    const refs=Array.isArray(c.refs)?[...new Set(c.refs.filter(x=>typeof x==="string"&&x))]:[];
+    if(!refs.length)continue;
+    users[id]={refs,lastSince:typeof c.lastSince==="string"?c.lastSince:"",lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)};
+  }
+  return Object.keys(users).length?{users}:undefined;
+}
+function mergeShopifySyncBackup(section){
+  if(!section||typeof section!=="object"||Array.isArray(section)||!section.users||typeof section.users!=="object"||Array.isArray(section.users))return;
+  for(const [user,u] of Object.entries(section.users)){
+    if(!u||typeof u!=="object"||Array.isArray(u)||!Array.isArray(u.refs))continue;
+    const key=SHOPIFY_SYNC_KEY+":"+encodeURIComponent(user);
+    let cur={refs:[],lastSince:"",lastSyncAt:0,lastOkAt:0};
+    try{const raw=localStorage.getItem(key);if(raw){const c=JSON.parse(raw);if(c&&typeof c==="object"&&!Array.isArray(c))cur={refs:Array.isArray(c.refs)?c.refs.filter(x=>typeof x==="string"&&x):[],lastSince:typeof c.lastSince==="string"?c.lastSince:"",lastSyncAt:num(c.lastSyncAt),lastOkAt:num(c.lastOkAt)}}}catch(e){}
+    const refs=[...new Set([...cur.refs,...u.refs.filter(x=>typeof x==="string"&&x)])];
+    const lastSince=String(u.lastSince||"")>cur.lastSince?String(u.lastSince||""):cur.lastSince;
+    try{localStorage.setItem(key,JSON.stringify({refs,lastSince,lastSyncAt:Math.max(cur.lastSyncAt,num(u.lastSyncAt)),lastOkAt:Math.max(cur.lastOkAt,num(u.lastOkAt))}))}catch(e){/* resume aid only; never fail over it */}
+  }
+}
+function parseShopifyOrder(row){
+  if(!row||typeof row!=="object"||Array.isArray(row))throw Error("بيانات طلب غير صالحة");
+  const str=(v,n)=>typeof v==="string"&&v.length<=n?v:"";
+  // null = the Worker could not read that amount (missing, malformed, not
+  // AED). It is kept as unknown, never turned into a real zero. Any other
+  // non-number makes the row invalid.
+  const money=v=>v===null?null:typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=1000000?v:-1;
+  if(typeof row.shopifyId!=="string"||!/^\d{1,24}$/.test(row.shopifyId))throw Error("بيانات طلب غير صالحة");
+  if(typeof row.ref!=="string"||!/^SHOP-\d{1,12}$/.test(row.ref))throw Error("بيانات طلب غير صالحة");
+  if(!Object.hasOwn(SHOPIFY_SERVICE_TYPE,row.serviceType))throw Error("بيانات طلب غير صالحة");
+  const total=money(row.total),received=money(row.totalReceived);
+  const refunded=Object.hasOwn(row,"totalRefunded")?money(row.totalRefunded):null;
+  const net=Object.hasOwn(row,"netReceived")?money(row.netReceived):null;
+  if(total===-1||received===-1||refunded===-1||net===-1)throw Error("بيانات طلب غير صالحة");
+  // Why the Worker says this order needs the owner's review. A missing list
+  // (an older Worker) or missing item completeness counts as a reason too.
+  const reviewReasons=[];
+  if(Array.isArray(row.reviewReasons)){
+    for(const r of row.reviewReasons.slice(0,20))reviewReasons.push(typeof r==="string"&&/^[a-z-]{1,40}$/.test(r)?r:"unknown");
+  }else reviewReasons.push("review-missing");
+  const itemsComplete=row.itemsComplete===true;
+  if(!itemsComplete&&!reviewReasons.includes("items-incomplete"))reviewReasons.push("items-incomplete");
+  // The amounts must agree: net = received − refunded. If they don't, or a
+  // refund is larger than what came in, nothing about the money is trusted.
+  let netOk=net;
+  if(received!==null&&refunded!==null){
+    if(refunded>received+0.005){netOk=null;if(!reviewReasons.includes("refund-exceeds-received"))reviewReasons.push("refund-exceeds-received")}
+    else if(net!==null&&Math.abs(net-Math.max(0,received-refunded))>0.005){netOk=null;reviewReasons.push("amount-mismatch")}
+  }else if(net!==null){netOk=null;reviewReasons.push("amount-mismatch")}
+  if(typeof row.updatedAt!=="string"||!Number.isFinite(Date.parse(row.updatedAt)))throw Error("بيانات طلب غير صالحة");
+  if(!Array.isArray(row.items)||row.items.length>50)throw Error("بيانات طلب غير صالحة");
+  const items=row.items.map(li=>{
+    if(!li||typeof li!=="object"||typeof li.title!=="string"||li.title.length>300||!Object.hasOwn(SHOPIFY_SERVICE_TYPE,li.serviceType))throw Error("بيانات طلب غير صالحة");
+    if(!Number.isInteger(li.quantity)||li.quantity<1||li.quantity>100000)throw Error("بيانات طلب غير صالحة");
+    return {title:li.title,quantity:li.quantity,requiresShipping:li.requiresShipping===true,serviceType:li.serviceType};
+  });
+  let deliveryFee=money(row.deliveryFee);if(deliveryFee===null||deliveryFee<0)deliveryFee=0;
+  // A digital-only order never carries a delivery fee. An order with more
+  // than one kind of item, or anything to ship, keeps its real fee and goes
+  // to the owner for review (it can never be confirmed by itself).
+  const mixed=new Set(items.map(i=>i.serviceType)).size>1||items.some(i=>i.requiresShipping);
+  if(mixed&&row.serviceType==="digital"&&!reviewReasons.includes("mixed-items"))reviewReasons.push("mixed-items");
+  if(row.serviceType==="digital"&&!mixed)deliveryFee=0;
+  return {
+    shopifyId:row.shopifyId,ref:row.ref,
+    name:str(row.name,300),phone:str(row.phone,60),email:str(row.email,200),
+    serviceType:row.serviceType,items,itemsComplete,total,totalReceived:received,totalRefunded:refunded,netReceived:netOk,reviewReasons,deliveryFee,
+    financialStatus:str(row.financialStatus,40),gateway:str(row.gateway,200),
+    test:row.test===true,cancelled:row.cancelled===true,
+    createdAt:str(row.createdAt,40),updatedAt:row.updatedAt
+  };
+}
+const SHOPIFY_REVIEW_LABEL={currency:"عملة غير الدرهم","amount-unknown":"مبلغ غير معروف","paid-mismatch":"Shopify يقول مدفوع والمستلم أقل من السعر","refund-unknown":"المسترد غير معروف","refund-exceeds-received":"المسترد أكثر من المستلم","items-incomplete":"بنود الطلب ما وصلت كاملة","review-missing":"الخادم ما أرسل أسباب المراجعة","mixed-items":"طلب فيه أكثر من نوع أو شي يحتاج شحن","amount-mismatch":"المبالغ ما تتطابق",unknown:"سبب غير معروف"};
+/* Confirmed only when every money fact is known and agrees: digital, PAID,
+   no review reason, all items read, nothing refunded, and the money actually
+   received (after refunds) covers the price. paid is always the money
+   actually received, never the price. Anything else is a draft for review. */
+function shopifyCanConfirm(o){
+  return o.serviceType==="digital"&&o.financialStatus==="PAID"&&!o.cancelled&&!o.test&&o.itemsComplete===true&&
+    o.items.length>0&&o.items.every(i=>i.serviceType==="digital"&&!i.requiresShipping)&&o.deliveryFee===0&&
+    o.reviewReasons.length===0&&o.total!==null&&o.total>0&&o.totalReceived!==null&&o.totalRefunded===0&&
+    o.netReceived!==null&&o.netReceived+0.005>=o.total;
+}
+function shopifyOrderDraft(o,owner){
+  const fields=[{label:"المصدر",value:"متجر Shopify · "+o.ref},{label:"الخدمة المطلوبة",value:SHOPIFY_SERVICE_LABEL[o.serviceType]||"طلب آخر"}];
+  for(const it of o.items)fields.push({label:"بند من المتجر",value:it.title+(it.quantity>1?" × "+it.quantity:"")});
+  fields.push({label:"حالة الدفع في Shopify",value:o.financialStatus||"—",internal:true});
+  if(o.gateway)fields.push({label:"بوابة الدفع",value:o.gateway,internal:true});
+  if(o.deliveryFee>0)fields.push({label:"التوصيل",value:String(o.deliveryFee)});
+  if(o.test)fields.push({label:"نوع الطلب",value:"طلب تجربة — لا يدخل المبيعات"});
+  if(o.total===null)fields.push({label:"السعر",value:"غير معروف — راجعه في Shopify"});
+  if(o.netReceived===null)fields.push({label:"المستلم",value:"غير معروف — راجعه في Shopify"});
+  else if(o.totalRefunded)fields.push({label:"المسترد في Shopify",value:String(o.totalRefunded)});
+  if(o.reviewReasons.length)fields.push({label:"يحتاج مراجعة",value:o.reviewReasons.map(r=>SHOPIFY_REVIEW_LABEL[r]||SHOPIFY_REVIEW_LABEL.unknown).join("، ")});
+  // An unknown amount is stored as 0 with the note above, never guessed.
+  const base={id:uid(),shopifyId:o.shopifyId,shopifyRef:o.ref,source:"shopify",type:SHOPIFY_SERVICE_TYPE[o.serviceType]||"other",name:o.name||"عميل Shopify",phone:o.phone||"",due:"",price:o.total===null?0:o.total,paid:o.netReceived===null?0:o.netReceived,deliveryFee:o.deliveryFee,fields,created:Date.now(),user:owner};
+  if(o.reviewReasons.length)base.shopifyReview=o.reviewReasons.slice();
+  if(o.test){base.status="web-pending";base.isTest=true;return base}
+  if(shopifyCanConfirm(o)){
+    const now=Date.now();
+    return {...base,status:"confirmed",paid:o.netReceived,confirmedAt:now,clientApprovedAt:now,workflowStage:"confirmed",workflowHistory:[{from:"new",to:"confirmed",at:now,reason:"طلب Shopify رقمي مدفوع كاملًا"}]};
+  }
+  base.status="web-pending";
+  return base;
+}
+async function shopifySyncFetchOrders(fetchImpl,base,token,since){
+  if(base!==WEB_SYNC_API_DEFAULT)throw new Error("connection");
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),12000);
+  try{
+    const rows=[],seenCursors=new Set();
+    let cursor=null;
+    for(let page=0;page<100;page++){
+      const qs=new URLSearchParams();
+      if(since)qs.set("since",since);
+      if(cursor!==null)qs.set("cursor",cursor);
+      const url=base+"/admin/shopify-orders"+(qs.toString()?"?"+qs.toString():"");
+      const r=await fetchImpl(url,{method:"GET",headers:{Authorization:"Bearer "+token,"X-INCIRA-SYNC":"1"},cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
+      if(r.status===401||r.status===403){
+        let code="";
+        try{const j=await r.json();code=j&&typeof j.error==="string"?j.error:""}catch(e){}
+        // Same rule as the website inbox fetch: only the Worker's own
+        // HTTP 401 {error:"device"} means this device was signed out.
+        if(r.status===401&&code==="device")throw webSyncDeviceRejected();
+        throw new Error(code==="expired"?"expired":"unauthorized");
+      }
+      if(!r.ok)throw new Error("connection");
+      const j=await r.json();
+      if(!j||j.ok!==true||!Array.isArray(j.orders))throw new Error("connection");
+      if(j.scope!=="shopify:read")throw new Error("unauthorized");
+      if(j.orders.length>100)throw new Error("connection");
+      rows.push(...j.orders);
+      if(j.nextCursor===null)return rows;
+      if(typeof j.nextCursor!=="string"||!j.nextCursor||j.nextCursor.length>2048||seenCursors.has(j.nextCursor)||j.orders.length===0)throw new Error("connection");
+      seenCursors.add(j.nextCursor);cursor=j.nextCursor;
+    }
+    throw new Error("connection");
+  }finally{clearTimeout(timer)}
+}
+/* Post-import changes (V8.7.7 fix, reworked after the second review):
+   an order already pulled into PRO that Shopify later cancels or refunds
+   must not stay "paid" in PRO, and the sync must never lose money records.
+   - The card is matched by shopifyId on the LATEST saved state (re-read
+     from storage, with the latest invoices/receipts), so a second open
+     window's price, payment or receipt is never overwritten.
+   - The sync only writes a patch: the Shopify payment field, the owner-only
+     alert field (internal: never printed on customer documents), the
+     shopifyChange record and, when it cancels, the workflow cancellation
+     fields. It never writes price, paid, invoices or receipts.
+   - Auto-cancel (stays in the log, leaves sales) only when ALL hold:
+     cancelled / fully refunded / voided, not partially refunded; no
+     invoice or receipt; no styling deposit held or awaiting refund; not
+     closed; and no money is left: nothing received in PRO or Shopify, or
+     a full refund proven by Shopify's totalRefunded covering everything
+     received. Anything else is flagged «راجع الطلب» for the owner.
+   - Each distinct Shopify state (cancel flag, payment status, received,
+     refunded) is recorded once; a repeat of the same state changes nothing. */
+const SHOPIFY_ALERT_LABEL="تنبيه من Shopify";
+const SHOPIFY_INTERNAL_LABELS=new Set([SHOPIFY_ALERT_LABEL,"حالة الدفع في Shopify","بوابة الدفع"]);
+const SHOPIFY_CHANGE_LABEL={cancelled:"أُلغي في Shopify",refunded:"انرد المبلغ كامل في Shopify",voided:"انلغى الدفع في Shopify",partial:"انرد جزء من المبلغ في Shopify"};
+function shopifyChangeKind(o){
+  if(o.cancelled)return "cancelled";
+  if(o.financialStatus==="REFUNDED")return "refunded";
+  if(o.financialStatus==="VOIDED")return "voided";
+  if(o.financialStatus==="PARTIALLY_REFUNDED")return "partial";
+  return null;
+}
+function shopifyChangeSig(o){return [o.cancelled?1:0,o.financialStatus,o.totalReceived,o.totalRefunded==null?"":o.totalRefunded].join("|")}
+function shopifyLatestState(){
+  // Latest saved PRO state and documents (another window may have saved since this one loaded).
+  const out={pro:null,invs:typeof invs!=="undefined"&&Array.isArray(invs)?invs:[],rawPro:null,rawInv:null,stored:false};
+  if(typeof localStorage==="undefined"||typeof K==="undefined")return out;
+  out.stored=true;
+  try{const raw=localStorage.getItem(K.pro);out.rawPro=raw;if(raw){const p=JSON.parse(raw);if(p&&typeof p==="object"&&!Array.isArray(p)&&Array.isArray(p.serviceDrafts))out.pro=p}}catch(e){out.bad=true}
+  try{const raw=localStorage.getItem(K.inv);out.rawInv=raw;if(raw){const d=JSON.parse(raw);if(Array.isArray(d))out.invs=d}}catch(e){out.bad=true}
+  return out;
+}
+// Compare-and-set guard: true when the saved orders and documents are still
+// exactly what this sync planned on. Checked immediately before the write.
+function shopifyStateUnchanged(latest){
+  if(!latest.stored)return true;
+  try{return localStorage.getItem(K.pro)===latest.rawPro&&localStorage.getItem(K.inv)===latest.rawInv}catch(e){return false}
+}
+function shopifyDepositOpen(card){
+  if(typeof PRO==="undefined"||!PRO||typeof PRO.securityDeposit!=="function")return !!(card&&card.securityDeposit);
+  const st=PRO.securityDeposit(card).state;
+  return st==="held"||st==="returned";
+}
+function shopifyChangePlan(card,o,docs,at){
+  const kind=shopifyChangeKind(o);if(!kind)return null;
+  const sig=shopifyChangeSig(o),prev=card.shopifyChange;
+  if(prev&&prev.sig===sig)return null;
+  const label=SHOPIFY_CHANGE_LABEL[kind];
+  const stage=typeof PRO!=="undefined"&&PRO&&typeof PRO.serviceStage==="function"?PRO.serviceStage(card):null;
+  // An unknown received or refunded amount (null) proves nothing: the card
+  // goes to review instead of being cancelled by itself.
+  const known=o.totalReceived!==null;
+  const paidInPro=num(card.paid),received=known?Math.max(paidInPro,o.totalReceived):paidInPro;
+  const refundProven=known&&o.totalRefunded!=null&&o.totalRefunded+0.005>=received;
+  const nothingReceived=known&&paidInPro<=0.005&&o.totalReceived<=0.005;
+  const hasDocs=(docs||[]).some(d=>d&&d.svc===card.id);
+  const reasons=[];
+  if(kind==="partial"||o.financialStatus==="PARTIALLY_REFUNDED")reasons.push("partial");
+  if(hasDocs)reasons.push("documents");
+  if(shopifyDepositOpen(card))reasons.push("deposit");
+  if(!(nothingReceived||refundProven))reasons.push("money");
+  if(!stage||stage==="complete"||stage==="cancelled")reasons.push("closed");
+  let patch={},action="review";
+  if(stage==="cancelled")action="noted";
+  else if(!reasons.length&&typeof PRO.serviceTransition==="function"){
+    try{const t=PRO.serviceTransition(card,"cancelled",{at,reason:label});patch={cancelledAt:t.cancelledAt,cancelReason:t.cancelReason,workflowStage:t.workflowStage,workflowHistory:t.workflowHistory};action="cancelled"}catch(e){patch={};action="review"}
+  }
+  const fields=(Array.isArray(card.fields)?card.fields:[]).filter(f=>f&&f.label!==SHOPIFY_ALERT_LABEL).map(f=>f.label==="حالة الدفع في Shopify"?{...f,value:o.financialStatus||"—",internal:true}:f);
+  fields.push({label:SHOPIFY_ALERT_LABEL,value:label+(action==="cancelled"?" · انلغى الطلب تلقائيًا":action==="review"?" · راجع الطلب":""),internal:true});
+  patch.fields=fields;
+  patch.shopifyChange={kind,sig,financialStatus:o.financialStatus,cancelled:o.cancelled,received:o.totalReceived,refunded:o.totalRefunded,updatedAt:o.updatedAt,at,action,reasons:action==="review"?reasons:[]};
+  return {id:card.id,patch,kind,action,label,ref:card.shopifyRef||card.name||"طلب"};
+}
+async function syncShopifyOrders(fetchImpl){
+  if(!canSyncWebOrders())return {ok:false,reason:"permission"};
+  // Credential model follows current main's website sync (V8.8.1, owner:
+  // «أجهزتي تكفي»): webSyncCredential() — the read key when one is held,
+  // otherwise this device's «أجهزتي» key on the same read-only routes.
+  const owner=pro.cur,cfg=shopifySyncConfig(),cred=webSyncCredential();
+  if(!cred)return {ok:false,reason:"unconfigured"};
+  const token=cred.token;
+  let rows;
+  try{rows=await shopifySyncFetchOrders(fetchImpl,webSyncApiBase(),token,cfg.lastSince)}catch(e){
+    const m=e&&e.message,deviceRefused=!!(e&&e.webSyncDevice401===true);
+    if(cred.kind==="device"){
+      // Only the Worker's own 401 "device" answer signs this device out; any
+      // other refusal (an older Worker, a blocked origin) or a network error
+      // keeps the key — exactly as the website sync treats it.
+      if(deviceRefused){webSyncForgetDevice(token);return {ok:false,reason:"device"}}
+      return {ok:false,reason:m==="unauthorized"||m==="expired"?"unsupported":"connection"};
+    }
+    const reason=m==="expired"?"expired":m==="unauthorized"||deviceRefused?"unauthorized":"connection";
+    if(reason!=="connection"&&webSyncOwner===owner&&webSyncToken===token)forgetWebSyncKey();
+    return {ok:false,reason};
+  }
+  const still=webSyncCredential();
+  if(pro.cur!==owner||!still||still.token!==token)return {ok:false,reason:"permission"};
+  // From here on everything is synchronous (no await): plan on the latest
+  // saved state, then write only if that state is still exactly what was
+  // read. If another window saved in between, plan again on its data
+  // (up to 3 times); never write over it.
+  let latest,existing,added,newRefs,changed,cancelled,review,invalid,skipped,maxSince,changeAt,written=false;
+  for(let attempt=0;attempt<3&&!written;attempt++){
+    latest=shopifyLatestState();
+    if(latest.bad)return {ok:false,reason:"storage"};
+    if(latest.pro)pro=latest.pro;
+    if(pro.cur!==owner)return {ok:false,reason:"permission"};
+    const docs=latest.invs;
+    existing=Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[];
+    const seen=new Set([...existing.filter(x=>x.user===owner).map(x=>x.shopifyId).filter(Boolean),...cfg.refs]);
+    const mine=new Map(existing.filter(x=>x&&x.user===owner&&x.shopifyId).map(x=>[x.shopifyId,x]));
+    added=[];newRefs=[];invalid=0;skipped=0;maxSince=cfg.lastSince;changeAt=Date.now();
+    const changes=new Map();let maxSinceMs=Date.parse(cfg.lastSince)||0;
+    for(const row of rows){
+      let o;
+      try{o=parseShopifyOrder(row)}catch(e){invalid++;continue}
+      const ms=Date.parse(o.updatedAt);
+      if(ms>maxSinceMs){maxSinceMs=ms;maxSince=o.updatedAt}
+      const card=mine.get(o.shopifyId);
+      if(card){
+        const prior=changes.get(card.id),base=prior?{...card,...prior.patch}:card;
+        const ch=shopifyChangePlan(base,o,docs,changeAt);
+        if(ch)changes.set(card.id,prior?{...ch,patch:{...prior.patch,...ch.patch}}:ch);
+        skipped++;continue;
+      }
+      if(o.cancelled){if(!seen.has(o.shopifyId))newRefs.push(o.shopifyId);seen.add(o.shopifyId);skipped++;continue}
+      if(seen.has(o.shopifyId)){skipped++;continue}
+      seen.add(o.shopifyId);
+      added.push(shopifyOrderDraft(o,owner));
+    }
+    changed=[...changes.values()];cancelled=changed.filter(x=>x.action==="cancelled").length;review=changed.filter(x=>x.action==="review").length;
+    if(!added.length&&!changed.length){
+      cfg.lastSyncAt=Date.now();cfg.lastSince=maxSince;
+      cfg.refs=[...new Set([...cfg.refs,...newRefs])];
+      saveShopifySyncConfig(cfg);
+      return {ok:true,added:0,changed:0,cancelled:0,review:0,skipped,invalid,total:rows.length};
+    }
+    if(!shopifyStateUnchanged(latest))continue;
+    const before=clone(pro);
+    try{
+      // Patch only the sync's own fields onto the latest card; price, paid and documents stay as saved.
+      pro.serviceDrafts=[...existing.map(x=>{const c=x&&x.user===owner?changes.get(x.id):null;return c?{...x,...c.patch}:x}),...added];
+      savePro();
+    }catch(e){pro=before;return {ok:false,reason:"storage"}}
+    written=true;
+  }
+  if(!written)return {ok:false,reason:"busy"};
+  // The since mark advances only after the save, so a failed save re-reads the same changes.
+  cfg.lastSyncAt=Date.now();cfg.lastSince=maxSince;
+  cfg.refs=[...new Set([...cfg.refs,...newRefs,...added.map(d=>d.shopifyId)])];cfg.lastOkAt=Date.now();saveShopifySyncConfig(cfg);
+  if(changed.length&&typeof audit!=="undefined"&&Array.isArray(audit)){
+    try{
+      for(const x of changed)audit.unshift({id:uid(),t:changeAt,by:(typeof curUser==="function"&&curUser()||{}).name||"",role:typeof curRole==="function"?curRole():"",text:x.ref+": "+x.label+(x.action==="cancelled"?" · انلغى تلقائيًا":x.action==="review"?" · يحتاج مراجعة":"")});
+      if(audit.length>1000)audit.length=1000;
+      if(typeof writeLS==="function"&&typeof K!=="undefined")writeLS(K.audit,audit);
+    }catch(e){/* the change itself is saved on the card; the log entry is best-effort like other audit writes */}
+  }
+  return {ok:true,added:added.length,changed:changed.length,cancelled,review,skipped,invalid,total:rows.length};
+}
+/* END SHOPIFY ORDER SYNC */
 /* BEGIN PRO DEVICES */
 /* INCIRA PRO devices (V8.8.0, shared-ledger plan stage 1).
    The owner signs in each of their devices (iPhone, iPad, computer) with the
@@ -2171,7 +2544,7 @@ async function syncWebOrders(fetchImpl){
 function openWebSync(){
   if(!canSyncWebOrders())return;
   const owner=pro.cur,cfg=webSyncConfig();
-  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p>'+(webSyncDeviceToken()?'<p class="note">هالجهاز داخل «أجهزتي»، فالمزامنة تشتغل بدون مفتاح القراءة.</p>':"")+'<label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><label class="ck sm"><input type="checkbox" data-sync-remember'+(webSyncRemembered(owner)?" checked":"")+'><span>تذكّر المفتاح على هذا الجهاز (الطلبات الجديدة تدخل «الوارد» تلقائيًا)</span></label><p class="note">بدون التذكّر يبقى المفتاح في ذاكرة هذه الجلسة فقط ويُطلب عند كل فتح. مع التذكّر يُحفظ على هذا الجهاز وحده، ولا يدخل أي نسخة احتياطية أو سجل، و«نسيان المفتاح» يمسحه.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()||webSyncRemembered(owner)?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
+  sheet("مزامنة طلبات الموقع",'<p class="note">تجلب المزامنة طلبات الموقع الجديدة تلقائيًا عبر اتصال آمن وبمفتاح قراءة فقط، وتحفظها كطلبات موقع بانتظار التسعير — دون تسعير أو مدفوعات أو خصم مخزون. الاستيراد اليدوي بالملف يبقى متاحًا كخيار احتياطي.</p>'+(webSyncDeviceToken()?'<p class="note">هالجهاز داخل «أجهزتي»، فالمزامنة تشتغل بدون مفتاح القراءة.</p>':"")+'<label>مفتاح القراءة المخصص لطلبات الموقع<input type="password" data-sync-token autocomplete="off" placeholder="'+(webSyncHasToken()?"مدخل في هذه الجلسة":"أدخل مفتاح القراءة")+'"></label><label class="ck sm"><input type="checkbox" data-sync-remember'+(webSyncRemembered(owner)?" checked":"")+'><span>تذكّر المفتاح على هذا الجهاز (الطلبات الجديدة تدخل «الوارد» تلقائيًا)</span></label><p class="note">بدون التذكّر يبقى المفتاح في ذاكرة هذه الجلسة فقط ويُطلب عند كل فتح. مع التذكّر يُحفظ على هذا الجهاز وحده، ولا يدخل أي نسخة احتياطية أو سجل، و«نسيان المفتاح» يمسحه.</p><label>رابط خدمة الطلبات<input type="text" readonly data-sync-api dir="ltr" value="'+esc(webSyncApiBase())+'"></label>'+(cfg.lastOkAt?'<p class="note">آخر مزامنة ناجحة: '+esc(new Date(cfg.lastOkAt).toLocaleString("ar-AE"))+'</p>':"")+'<button type="button" class="btn2 pri2" data-sync-now>مزامنة الآن</button><button type="button" class="btn2" data-sync-shopify>مزامنة طلبات المتجر (Shopify)</button><button type="button" class="btn2" data-sync-manual>الاستيراد اليدوي بالملف</button>'+(webSyncHasToken()||webSyncRemembered(owner)?'<button type="button" class="btn2" data-sync-clear>نسيان المفتاح</button>':""),body=>{
     body.querySelector("[data-sync-manual]").onclick=()=>openWebRequestImport();
     const clear=body.querySelector("[data-sync-clear]");
     if(clear)clear.onclick=()=>{forgetWebSyncKey();closeSheet();renderInbox();toast("نُسي المفتاح من الذاكرة ومن هذا الجهاز")};
@@ -2191,6 +2564,23 @@ function openWebSync(){
       if(!res.ok){toast(res.reason==="device"?WEB_SYNC_DEVICE_MSG.device:res.reason==="unsupported"?WEB_SYNC_DEVICE_MSG.unsupported:res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
       closeSheet();refreshAll();
       toast(res.added?"تمت مزامنة "+res.added+" طلب جديد للمراجعة":"لا توجد طلبات جديدة");
+    };
+    const shopBtn=body.querySelector("[data-sync-shopify]");
+    if(shopBtn)shopBtn.onclick=async()=>{
+      if(!canSyncWebOrders()||pro.cur!==owner)return;
+      const typed=body.querySelector("[data-sync-token]").value.trim();
+      if(typed)setWebSyncToken(typed);
+      if(!webSyncCredential()){toast("ادخل «أجهزتي» من الإعدادات، أو أدخل مفتاح القراءة");return}
+      body.querySelector("[data-sync-token]").value="";
+      const remember=body.querySelector("[data-sync-remember]");
+      if(remember)rememberWebSyncKey(remember.checked);
+      shopBtn.disabled=true;
+      let res;
+      try{res=await syncShopifyOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
+      shopBtn.disabled=false;
+      if(!res.ok){toast(res.reason==="device"?WEB_SYNC_DEVICE_MSG.device:res.reason==="unsupported"?WEB_SYNC_DEVICE_MSG.unsupported:res.reason==="expired"?"انتهت صلاحية المفتاح — أدخله من جديد":res.reason==="unauthorized"?"المفتاح غير مقبول — تحقق منه وأعد الإدخال":res.reason==="permission"?"الصلاحية الحالية لا تسمح بالمزامنة":res.reason==="busy"?"البيانات تغيّرت من نافذة ثانية — جرّب المزامنة مرة ثانية":res.reason==="storage"?"تعذر حفظ الطلبات المستوردة":"تعذر الاتصال بخادم الطلبات — تحقق من الإنترنت وحاول مجددًا");return}
+      closeSheet();refreshAll();
+      toast((res.added?"تمت مزامنة "+res.added+" طلب من المتجر":"لا توجد طلبات متجر جديدة")+(res.changed?" · "+res.changed+" طلب تغيّر في Shopify"+(res.review?" ("+res.review+" يحتاج مراجعتك)":""):""));
     };
   });
 }
@@ -3615,8 +4005,8 @@ function renderHome(){
   // month
   const mo=today().slice(0,7), mine=jobs.filter(j=>j.R.cur===S.cur), thisMo=mine.filter(j=>String(j.date).startsWith(mo));
   const sum=(a,f)=>a.reduce((s,j)=>s+f(j),0);
-  const hasData=jobs.length||spools.length||exps.length, lb=num(S.lastBackup), ago=lb?Math.floor((Date.now()-lb)/864e5):null;
-  $("backupCard").hidden=!hasData||(ago!=null&&ago<7);
+  const bk=backupReminder({jobs,spools,exps,invs,serviceDrafts:pro&&pro.serviceDrafts,lastBackup:S.lastBackup,now:Date.now()}), ago=bk.ago;
+  $("backupCard").hidden=!bk.show;
   $("backupMsg").textContent=ago==null?"ما خذت نسخة احتياطية أبد. بياناتك موجودة في هالجوال بس، فلو ضاع أو تغيّر تروح كلها.":`آخر نسخة احتياطية قبل ${ago} يوم. خذ وحدة جديدة واحفظها في الملفات أو أرسلها لنفسك.`;
   const idle=customers().filter(c=>c.idle>=60&&c.phone).sort((a,b)=>b.spent-a.spent).slice(0,3);
   $("winCard").hidden=!idle.length;
@@ -3810,8 +4200,10 @@ async function autoSyncInbox(manual){
   if(!restoreWebSyncKey()){if(manual)openWebSync();return}
   inboxSyncing=true;let res;
   try{res=await syncWebOrders((u,o)=>fetch(u,o))}catch(e){res={ok:false,reason:"connection"}}
+  let shopRes=null;
+  if(res&&res.ok){try{shopRes=await syncShopifyOrders((u,o)=>fetch(u,o))}catch(e){shopRes=null}}
   inboxSyncing=false;
-  if(res.ok){inboxRejectedShown=false;if(res.added){refreshAll();toast("وصل "+res.added+" طلب جديد في «الوارد»","افتح",()=>{location.hash="home"})}else{renderInbox();if(manual)toast("لا توجد طلبات جديدة")}return}
+  if(res.ok){inboxRejectedShown=false;const addedTotal=res.added+(shopRes&&shopRes.ok?shopRes.added:0),shopChanged=shopRes&&shopRes.ok?shopRes.changed||0:0,shopReview=shopRes&&shopRes.ok?shopRes.review||0:0;if(shopChanged&&!addedTotal){refreshAll();toast(shopChanged+" طلب تغيّر في Shopify بعد السحب"+(shopReview?" · "+shopReview+" يحتاج مراجعتك":""),"افتح",()=>{location.hash="home"});return}if(addedTotal){if(shopChanged)setTimeout(()=>toast(shopChanged+" طلب تغيّر في Shopify بعد السحب"+(shopReview?" · "+shopReview+" يحتاج مراجعتك":"")),3500);refreshAll();toast("وصل "+addedTotal+" طلب جديد في «الوارد»","افتح",()=>{location.hash="home"})}else{renderInbox();if(manual)toast("لا توجد طلبات جديدة")}return}
   if((res.reason==="device"||res.reason==="unsupported")&&!inboxRejectedShown){inboxRejectedShown=true;toast(WEB_SYNC_DEVICE_MSG[res.reason]);renderInbox();return}
   if((res.reason==="unauthorized"||res.reason==="expired")&&!inboxRejectedShown){inboxRejectedShown=true;toast(res.reason==="expired"?"انتهت صلاحية مفتاح القراءة — أدخله من جديد":"مفتاح القراءة غير مقبول — أدخله من جديد");renderInbox();return}
   if(manual)toast("تعذر الاتصال — جرّب بعد شوي");
@@ -4077,7 +4469,8 @@ function issueSvcInv(r){
   const existing=activeSvcInv(r);if(existing)return existing;
   const tot=+num(r.price).toFixed(2), v=vatPct(), vat=v?+(tot-tot/(1+v/100)).toFixed(2):0;
   const label=SVC_TYPES[r.type]||"خدمة";
-  const detail=(r.fields||[]).map(f=>f.value).filter(Boolean).join(" · ").slice(0,120);
+  // Owner-only fields (Shopify payment status, gateway, sync alerts) never reach a customer document.
+  const detail=(r.fields||[]).filter(f=>f&&!f.internal&&!(typeof SHOPIFY_INTERNAL_LABELS!=="undefined"&&SHOPIFY_INTERNAL_LABELS.has(f.label))).map(f=>f.value).filter(Boolean).join(" · ").slice(0,120);
   const d={id:uid(),kind:"inv",svc:r.id,svcType:r.type,no:nextNo("inv"),t:today(),ts:Date.now(),name:r.name,phone:r.phone||"",
     lines:[{d:detail?`${label} — ${detail}`:label,m:"",q:1,amt:tot}],adj:[],total:tot,vatPct:v,vat,sub:+(tot-vat).toFixed(2),
     paid:+Math.min(num(r.paid),tot).toFixed(2),cur:S.cur,trn:v?String(S.trn||"").trim():"",due:r.due||""};
@@ -4518,10 +4911,22 @@ async function deliver(name,type,text){
   return true;
 }
 $("expJson").onclick=async()=>{
-  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined,ideas:typeof collectIdeasBackup==="function"?collectIdeasBackup():undefined}));
+  const ok=await deliver(`print3d-backup-${today()}.json`,"application/json",JSON.stringify({app:"print3d-calc",v:7,S,mats,printers,spools,logo,draft,jobs,log,shop,prods,exps,invs,pro,audit,webSync:typeof collectWebSyncBackup==="function"?collectWebSyncBackup():undefined,ideas:typeof collectIdeasBackup==="function"?collectIdeasBackup():undefined,shopifySync:typeof collectShopifySyncBackup==="function"?collectShopifySyncBackup():undefined}));
   if(ok){S.lastBackup=Date.now();writeLS(K.set,S);renderLastBk();renderHome();toast("تمام، أخذت نسخة احتياطية ✓")}
   return ok;
 };
+/* Weekly backup reminder (V8.7.7): shown when there is anything worth
+   losing and no backup in the last 7 days. Service orders (invitations,
+   styling, website/WhatsApp/Shopify drafts) and financial documents count
+   as data too — before this, a device holding only service orders never
+   showed the reminder. Pure: no DOM, no storage. */
+function backupReminder({jobs,spools,exps,invs,serviceDrafts,lastBackup,now}){
+  const n=a=>Array.isArray(a)?a.length:0;
+  const hasData=n(jobs)+n(spools)+n(exps)+n(invs)+n(serviceDrafts)>0;
+  const lb=Number(lastBackup)>0?Number(lastBackup):0;
+  const ago=lb?Math.max(0,Math.floor((now-lb)/864e5)):null;
+  return {show:hasData&&(ago==null||ago>=7),ago};
+}
 function renderLastBk(){const lb=num(S.lastBackup);$("lastBk").textContent=lb?`آخر نسخة: ${ymd(new Date(lb))}.`:"ما خذت نسخة للحين."}
 $("expCsv").onclick=()=>{
   if(!jobs.length){toast("ما فيه طلبات للتصدير");return}
@@ -4847,6 +5252,7 @@ function applyImportedBackup(d,fxRate){
     // here. Best-effort and strictly after the state commit: a failure
     // here must never fail or roll back the restore itself.
     if(d.webSync&&typeof mergeWebSyncBackup==="function"){try{mergeWebSyncBackup(d.webSync)}catch(e){}}
+    if(d.shopifySync&&typeof mergeShopifySyncBackup==="function"){try{mergeShopifySyncBackup(d.shopifySync)}catch(e){}}
     if(d.ideas&&typeof mergeIdeasBackup==="function"){try{mergeIdeasBackup(d.ideas)}catch(e){}}
     return added;
   }catch(err){

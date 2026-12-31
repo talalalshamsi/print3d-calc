@@ -299,7 +299,7 @@ test("app: wired into settings, the page and the offline cache",()=>{
   assert.ok(html.indexOf('src="ledger-core.js"')>0&&html.indexOf('src="ledger-core.js"')<html.indexOf('src="app.js"'));
   assert.match(sw,/"\.\/ledger-core\.js"/);
   assert.match(app,/ledgerStart\(\);/);
-  assert.match(app,/const APP_VERSION="8\.12\.10";/);assert.match(sw,/const VERSION = "v76";/);
+  assert.match(app,/const APP_VERSION="8\.12\.11";/);assert.match(sw,/const VERSION = "v77";/);
 });
 test("app: an order open for editing that changes on another device cannot be saved over",()=>{
   assert.match(block,/function ledgerMarkStaleDraft\(touched\)\{/);
