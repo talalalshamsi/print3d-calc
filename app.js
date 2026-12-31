@@ -1067,9 +1067,9 @@ function openServiceOrderSummary(id){
     body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()};
     const dl=body.querySelector(".docs");if(dl)dl.addEventListener("click",e=>onDocClick(e,()=>openServiceOrderSummary(id)));
     const bi=body.querySelector("[data-svc-inv]");
-    if(bi)bi.onclick=()=>{if(!allowed("issue.invoice","إصدار فاتورة"))return;if(bi.disabled)return;bi.disabled=true;let d;try{d=issueSvcInv(record)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظت "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
+    if(bi)bi.onclick=()=>{if(!allowed("issue.invoice","إصدار فاتورة"))return;if(bi.disabled)return;bi.disabled=true;let d;try{d=issueSvcInv(record)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظت "+d.no+" ✓","مشاركة PDF",()=>shopGate(()=>shareDoc(d)))};
     const br=body.querySelector("[data-svc-rcp]");
-    if(br)br.onclick=()=>{if(!allowed("pay","إصدار سند قبض"))return;if(br.disabled)return;const amt=num(body.querySelector("[data-svc-amt]").value);if(!(amt>0)){toast("اكتب المبلغ");return}if(amt>num(record.price)-svcRcpSum(record)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}br.disabled=true;let d;try{d=issueSvcRcp(record,amt,body.querySelector("[data-svc-pm]").value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظ "+d.no+" ✓","مشاركة PDF",()=>shareDoc(d))};
+    if(br)br.onclick=()=>{if(!allowed("pay","إصدار سند قبض"))return;if(br.disabled)return;const amt=num(body.querySelector("[data-svc-amt]").value);if(!(amt>0)){toast("اكتب المبلغ");return}if(amt>num(record.price)-svcRcpSum(record)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}br.disabled=true;let d;try{d=issueSvcRcp(record,amt,body.querySelector("[data-svc-pm]").value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظ "+d.no+" ✓","مشاركة PDF",()=>shopGate(()=>shareDoc(d)))};
   });
 }
 /* V8.7.5b (Talal, 24 Dec 2026: «التعديل»): the owner can remove test orders.
@@ -4114,7 +4114,7 @@ async function corpBlob(){
   x.fillStyle="#9aa6ac";x.font=`400 20px ${F}`;x.fillText(CREDIT+" — انستقرام @incira.ae",W/2,H-34);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
-$("corpBtn").onclick=async()=>{if(!globalThis.CatalogPricing){toast("أعد فتح التطبيق لتحميل وحدة التسعير");return}if(!prods.length){toast("احفظ منتجاتك أول");return}try{shareBlob(await corpBlob(),`corporate-offer-${today()}.png`)}catch(e){toast("ما قدرت أسوي العرض")}};
+$("corpBtn").onclick=()=>{if(!globalThis.CatalogPricing){toast("أعد فتح التطبيق لتحميل وحدة التسعير");return}if(!prods.length){toast("احفظ منتجاتك أول");return}shopGate(async()=>{try{shareBlob(await corpBlob(),`corporate-offer-${today()}.png`)}catch(e){toast("ما قدرت أسوي العرض")}})};
 
 /* social content: "how much does it really cost to print X?" */
 async function contentBlob(){
@@ -4155,7 +4155,9 @@ function renderHome(){
   const steps=[[!!S.shopName,"اكتب اسم محلك وحط شعارك","#settings"],[spools.length>0,"سجّل البكرات اللي عندك","#stock"],[jobs.length>0,"احسب أول طلب واحفظه","#calc"]];
   $("onboard").hidden=steps.every(s=>s[0]);
   $("onSteps").innerHTML=steps.map(([ok,t,href])=>`<li class="${ok?"ok":""}"><a href="${href}">${t}</a></li>`).join("");
-  const hic=$("homeInvCount");if(hic)hic.textContent=invs.length?`${invs.filter(d=>d.kind==="inv").length} فاتورة · ${invs.filter(d=>d.kind==="rcp").length} سند`:"ما فيه فواتير بعد — تصدر من بطاقة أي طلب.";
+  const hic=$("homeInvCount"),hInvCard=$("homeInvCard"),showInv=canFin("view.invoices");
+  if(hInvCard)hInvCard.hidden=!showInv;
+  if(hic)hic.textContent=showInv?(invs.length?`${invs.filter(d=>d.kind==="inv").length} فاتورة · ${invs.filter(d=>d.kind==="rcp").length} سند`:"ما فيه فواتير بعد — تصدر من بطاقة أي طلب."):"";
   // buy alerts
   const auto=shopAuto();
   $("homeAlerts").hidden=!auto.length;
@@ -5021,7 +5023,7 @@ function invSheet(j){
       if(!allowed("issue.invoice","إصدار فاتورة"))return;
       if(bi.disabled)return;bi.disabled=true;
       let d;try{d=issueInv(j)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}
-      invSheet(j);renderInvs();renderJobs();toast(`انحفظت \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>shareDoc(d));
+      invSheet(j);renderInvs();renderJobs();toast(`انحفظت \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>shopGate(()=>shareDoc(d)));
     };
     const br=body.querySelector('[data-o="rcp"]');
     if(br)br.onclick=()=>{
@@ -5033,7 +5035,7 @@ function invSheet(j){
       br.disabled=true;
       let d;try{d=issueRcp(j,amt,body.querySelector('[name="pm"]').value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}
       if(draft.editId===j.id){fillTop();recalc()}
-      invSheet(j);refreshAll();renderInvs();toast(`انحفظ \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>shareDoc(d));
+      invSheet(j);refreshAll();renderInvs();toast(`انحفظ \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>shopGate(()=>shareDoc(d)));
     };
   });
 }
