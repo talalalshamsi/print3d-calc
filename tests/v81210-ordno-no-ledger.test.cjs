@@ -147,14 +147,15 @@ test("before a payment text: ordNoEnsure gets the number now and stamps the live
   assert.equal(await api.ordNoEnsure("svc",draft),0);assert.equal(ctx.calls.length,1,"a draft is never asked");
 });
 
-test("wiring: saves trigger a sweep, the app starts it, and the payment button waits for the number",()=>{
+test("wiring: saves trigger a sweep, the app starts it, and the payment button builds at once and refreshes when the number lands",()=>{
   assert.equal((app.match(/if\(typeof ordNoSoon==="function"\)ordNoSoon\(\);/g)||[]).length,2,"writeLS and persistEntries");
   assert.match(app,/ledgerStart\(\);\n  ordNoStart\(\);/);
-  assert.match(app,/\[data-pay-preview\]"\)\.onclick=async\(\)=>\{\n        if\(!ordLabel\(record\)\)await ordNoEnsure\("svc",record\);/);
+  assert.ok(app.includes('[data-pay-preview]").onclick=()=>{'),"preview builds immediately, never blocked on the network");
+  assert.ok(app.includes('ordNoEnsure("svc",record).then(n=>{if(n>0&&payText.value===builtText)buildPayText()}).catch(()=>{})'),"the number refreshes the preview when it lands");
   assert.match(app,/ref:ordLabel\(record\)\|\|\(record\.webId\|\|record\.id\)/,"offline fallback kept");
 });
 
-test("version pins: 8.12.11 / sw v77",()=>{
-  assert.match(app,/const APP_VERSION="8\.12\.11";/);
-  assert.match(sw,/const VERSION = "v77";/);
+test("version pins: 8.12.12 / sw v78",()=>{
+  assert.match(app,/const APP_VERSION="8\.12\.12";/);
+  assert.match(sw,/const VERSION = "v78";/);
 });

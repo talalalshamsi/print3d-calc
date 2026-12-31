@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.11";
+const APP_VERSION="8.12.12";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -897,10 +897,11 @@ function openServiceOrderSummary(id){
       const lockAmt=()=>{payAmt.readOnly=payKindEl.value==="security"};lockAmt();
       payKindEl.onchange=()=>{payAmt.value=String(payDefault(payKindEl.value));lockAmt();payBox.hidden=true};
       payAmt.oninput=()=>{payBox.hidden=true};
-      body.querySelector("[data-pay-preview]").onclick=async()=>{
-        if(!ordLabel(record))await ordNoEnsure("svc",record);
-        try{payText.value=PRO.paymentRequestText({kind:payKindEl.value,amount:num(payAmt.value),cur:S.cur,name:record.name,ref:ordLabel(record)||(record.webId||record.id),service:SVC_TYPES[record.type]||"",payInfo:S.payInfo,price:record.price,styling:record.type==="event"});payBox.hidden=false}
-        catch(e){payBox.hidden=true;toast(e.message)}
+      body.querySelector("[data-pay-preview]").onclick=()=>{
+        let builtText=null;
+        const buildPayText=()=>{try{payText.value=PRO.paymentRequestText({kind:payKindEl.value,amount:num(payAmt.value),cur:S.cur,name:record.name,ref:ordLabel(record)||(record.webId||record.id),service:SVC_TYPES[record.type]||"",payInfo:S.payInfo,price:record.price,styling:record.type==="event"});builtText=payText.value;payBox.hidden=false}catch(e){payBox.hidden=true;toast(e.message)}};
+        buildPayText();
+        if(!ordLabel(record))ordNoEnsure("svc",record).then(n=>{if(n>0&&payText.value===builtText)buildPayText()}).catch(()=>{});
       };
       body.querySelector("[data-pay-send]").onclick=()=>{
         const n=waNumber(record.phone);openUrl("https://wa.me/"+n+"?text="+encodeURIComponent(payText.value));
