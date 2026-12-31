@@ -95,6 +95,10 @@
       <div class="ch"><h2>التسليمات</h2><a href="#orders" class="lnk">كل الطلبات</a></div>
       <div id="homeToday"></div>
     </section>
+    <section class="card" id="homeInvCard">
+      <div class="ch"><h2>الفواتير</h2><button type="button" class="lnk" id="homeInvGo">فتح الفواتير</button></div>
+      <p class="note" id="homeInvCount"></p>
+    </section>
     <section class="card" id="homePrintCard" hidden>
       <div class="ch"><h2>قيد الطباعة</h2></div>
       <div id="homePrinting"></div>
@@ -160,7 +164,7 @@
         <div class="grid">
           <div class="full"><label for="jobName">اسم الطلب أو الزبون</label><div class="in"><input id="jobName" type="text" list="custList" placeholder="مثلاً: ميداليات أحمد" autocomplete="off"></div><datalist id="custList"></datalist></div>
           <div><label for="phone">جوال الزبون</label><div class="in"><input id="phone" type="tel" inputmode="tel" placeholder="05xxxxxxxx" autocomplete="off" dir="ltr"></div></div>
-          <div><label for="due">موعد التسليم</label><div class="in"><input id="due" type="date"></div></div>
+          <div><label for="due">موعد التسليم</label><div class="in"><input id="due" type="date"></div><p class="note bad" id="dueWarn" role="alert" hidden>هذا التاريخ ماضي</p></div>
           <div><label for="custAddr">عنوان الزبون (اختياري)</label><div class="in"><input id="custAddr" type="text" maxlength="120" placeholder="الشارع أو المنطقة" autocomplete="off"></div></div>
           <div><label for="custEmirate">إمارة الزبون (اختياري)</label><div class="in"><input id="custEmirate" type="text" maxlength="40" placeholder="مثلاً: أبوظبي" autocomplete="off"></div></div>
           <div class="full" id="rushBox" hidden><label class="ck sm"><input type="checkbox" id="rushOn" checked><span id="rushTxt"></span></label></div>

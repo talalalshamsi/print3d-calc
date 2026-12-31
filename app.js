@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.15";
+const APP_VERSION="8.12.16";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -534,7 +534,9 @@ function fillTop(){
   $("editPill").hidden=!ed;$("save").textContent=ed?"حفظ التعديل":"حفظ الطلب";
   const seen=new Map();for(const j of jobs)if(j.name&&!seen.has(j.name))seen.set(j.name,j.phone||"");
   $("custList").innerHTML=[...seen.keys()].slice(0,60).map(n=>`<option value="${esc(n)}"></option>`).join("");
+  updDueWarn();
 }
+function updDueWarn(){const w=$("dueWarn");if(!w)return;const v=$("due").value;w.hidden=!(v&&v<today())}
 for(const id of ["jobName","phone","due","custAddr","custEmirate","printer","labMin","extra","margin","paid","disc","purge"]){
   const key={jobName:"name"}[id]||id;
   $(id).addEventListener("input",()=>{draft[key]=$(id).value;saveDraft();recalc()});
@@ -2870,6 +2872,7 @@ function recalc(){
   $("payState").innerHTML=paid<=0?`<span class="due ok">ما دفع شي</span>`:rest>0.005?`<span class="due soon">باقي <b class="num">${esc(quoteMoney(R,rest))}</b></span>`:`<span class="due paid">مدفوع بالكامل ✓</span>`;
   const pct=R.total>0?Math.round(paid/R.total*100):0;
   document.querySelectorAll("#payChips button").forEach(b=>b.setAttribute("aria-pressed",paid>0||b.dataset.p==="0"?String(+b.dataset.p===pct):"false"));
+  updDueWarn();
 }
 
 /* ============ quote: text, WhatsApp, image ============ */
@@ -2894,6 +2897,14 @@ function waNumber(ph){
   if(/^05\d{8}$/.test(d))d="971"+d.slice(1);       // UAE mobile 05xxxxxxxx
   else if(/^5\d{8}$/.test(d))d="971"+d;
   return d;
+}
+function shopGate(done){
+  const miss=[];if(!String(S.shopName||"").trim())miss.push("اسم المتجر");if(!String(S.shopWa||"").trim())miss.push("رقم واتساب المحل");
+  if(!miss.length){done();return}
+  sheet("هوية المتجر ناقصة",`<p class="note">${miss.join(" و")} فاضي في الإعدادات. هالمستند بيصدر بهوية عامة، بدون اسم متجرك ورقمك.</p><button type="button" class="btn2 pri2" data-gate-setup>كمّل الإعداد</button> <button type="button" class="btn2" data-gate-once>متابعة مرة وحدة</button>`,body=>{
+    body.querySelector("[data-gate-setup]").onclick=()=>{closeSheet();location.hash="settings"};
+    body.querySelector("[data-gate-once]").onclick=()=>{closeSheet();done()};
+  });
 }
 function openWA(j){
   const n=waNumber(j.phone);openUrl(`https://wa.me/${n}?text=${encodeURIComponent(quoteText(j))}`);
@@ -2948,9 +2959,9 @@ async function shareImage(j){
 }
 $("imgClose").onclick=()=>{$("imgModal").hidden=true;URL.revokeObjectURL($("imgOut").src)};
 $("imgModal").addEventListener("click",e=>{if(e.target.id==="imgModal")$("imgClose").click()});
-$("wa").onclick=()=>openWA(draftJob());
-$("img").onclick=()=>shareImage(draftJob());
-$("copy").onclick=()=>copyText(quoteText(draftJob()));
+$("wa").onclick=()=>shopGate(()=>openWA(draftJob()));
+$("img").onclick=()=>shopGate(()=>shareImage(draftJob()));
+$("copy").onclick=()=>shopGate(()=>copyText(quoteText(draftJob())));
 
 /* ============ share the app ============ */
 async function shareApp(){
@@ -3453,9 +3464,9 @@ function jobAction(j,act){
     if(setJobPaid(j,target))toast("تمام، الطلب مدفوع بالكامل","تراجع",()=>{const live=jobs.find(x=>x.id===j.id);if(live&&live.paid===target)setJobPaid(live,prev)});
   }
   if(act==="open"){draft=clone(j.d);delete draft.reprice;delete draft.ledgerStale;draft.editId=j.id;draft.paid=String(num(j.paid)||"");if(!printers.some(p=>p.id===draft.printer))draft.printer=printers[0].id;saveDraft();fillTop();renderParts();recalc();location.hash="calc";toast("انفتح الطلب للتعديل")}
-  if(act==="wa")openWA(j);
+  if(act==="wa")shopGate(()=>openWA(j));
   if(act==="stagewa")openStageWA(j);
-  if(act==="img")shareImage(j);
+  if(act==="img")shopGate(()=>shareImage(j));
   if(act==="inv")invSheet(j);
   if(act==="hist")histSheet(j);
   if(act==="fail")failSheet(jobFailPref(j));
@@ -4144,6 +4155,7 @@ function renderHome(){
   const steps=[[!!S.shopName,"اكتب اسم محلك وحط شعارك","#settings"],[spools.length>0,"سجّل البكرات اللي عندك","#stock"],[jobs.length>0,"احسب أول طلب واحفظه","#calc"]];
   $("onboard").hidden=steps.every(s=>s[0]);
   $("onSteps").innerHTML=steps.map(([ok,t,href])=>`<li class="${ok?"ok":""}"><a href="${href}">${t}</a></li>`).join("");
+  const hic=$("homeInvCount");if(hic)hic.textContent=invs.length?`${invs.filter(d=>d.kind==="inv").length} فاتورة · ${invs.filter(d=>d.kind==="rcp").length} سند`:"ما فيه فواتير بعد — تصدر من بطاقة أي طلب.";
   // buy alerts
   const auto=shopAuto();
   $("homeAlerts").hidden=!auto.length;
@@ -4973,7 +4985,7 @@ function onDocClick(e,after){
   const d=invs.find(x=>x.id===li.dataset.doc);if(!d)return;
   if(b.dataset.act==="dpdf"||b.dataset.act==="dprint"||b.dataset.act==="dwa"){if(!allowed("view.invoices","عرض المستندات المالية"))return}
   if(b.dataset.act==="dpdf")shareDoc(d,"ivory");
-  if(b.dataset.act==="dprint")shareDoc(d,"print");
+  if(b.dataset.act==="dprint")shopGate(()=>shareDoc(d,"print"));
   if(b.dataset.act==="dwa")docWA(d);
   if(b.dataset.act==="dvoid"){
     if(!allowed("void.invoice","إلغاء فاتورة"))return;
@@ -5047,6 +5059,7 @@ function renderInvs(){
   $("invList").innerHTML=list.length?list.slice(0,60).map(d=>docRow(d,true)).join(""):`<li class="note">${invs.length?"ما فيه شي هنا.":"افتح أي طلب واضغط زر الفاتورة 🧾 عشان تصدر أول فاتورة."}</li>`;
 }
 $("invList").addEventListener("click",e=>onDocClick(e,()=>{}));
+const homeInvGo=$("homeInvGo");if(homeInvGo)homeInvGo.onclick=()=>{location.hash="orders";setTimeout(()=>{const c=$("invCard");if(c){c.open=true;c.scrollIntoView({block:"start"})}},80)};
 $("iChips").addEventListener("click",e=>{const b=e.target.closest("button[data-i]");if(!b)return;iFilter=b.dataset.i;document.querySelectorAll("#iChips button").forEach(x=>x.setAttribute("aria-pressed",x===b));renderInvs()});
 $("invCsv").onclick=()=>{
   if(!allowed("view.invoices","تصدير الفواتير"))return;
