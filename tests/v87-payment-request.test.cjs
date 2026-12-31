@@ -31,7 +31,7 @@ test("missing name, reference, service or total still reads cleanly",()=>{
 });
 test("transfer details are a setting kept across a reset, not shipped with a value",()=>{
   const app=fs.readFileSync(path.join(__dirname,"..","app.js"),"utf8");
-  assert.match(app,/payInfo:"",license:"",stamp:"",legalName:"INCIRA FOR DESIGN SERVICES",shopCity:"العين",shopEmirate:"أبوظبي",shopCountry:"الإمارات"}/);
+  assert.match(app,/payInfo:"",license:"",stamp:"",legalName:"INCIRA FOR DESIGN SERVICES",shopCity:"Al Ain",shopEmirate:"Abu Dhabi",shopCountry:"الإمارات"}/);
   assert.match(app,/"payInfo","license","legalName","shopCity","shopEmirate","shopCountry"\];/);
   assert.match(app,/payInfo:S\.payInfo,license:S\.license,stamp:S\.stamp,legalName:S\.legalName,shopCity:S\.shopCity,shopEmirate:S\.shopEmirate,shopCountry:S\.shopCountry,lastBackup/);
   assert.match(app,/openUrl\("https:\/\/wa\.me\/"\+n\+"\?text="\+encodeURIComponent\(payText\.value\)\)/,"only opens WhatsApp with the reviewed text");

@@ -69,13 +69,13 @@ test("with none of the new data, docText is byte-identical to the base",()=>{
 /* ---------- 1. seller legal line ---------- */
 test("seller line renders with the shipped defaults, right under the shop name",()=>{
   const c=docSetup();
-  Object.assign(c.S,{legalName:"INCIRA FOR DESIGN SERVICES",shopCity:"العين",shopEmirate:"أبوظبي",shopCountry:"الإمارات"});
+  Object.assign(c.S,{legalName:"INCIRA FOR DESIGN SERVICES",shopCity:"Al Ain",shopEmirate:"Abu Dhabi",shopCountry:"الإمارات"});
   const text=c.docText(c.issueInv(c.jobs.find(x=>x.id==="j2")));
   const lines=text.split("\n");
   assert.equal(lines[0],"فاتورة INV-0001");
   assert.equal(lines[1],"INCIRA");
-  assert.equal(lines[2],"INCIRA FOR DESIGN SERVICES · العين · أبوظبي · الإمارات");
-  assert.equal(ev(c,"sellerLine()"),"INCIRA FOR DESIGN SERVICES · العين · أبوظبي · الإمارات");
+  assert.equal(lines[2],"INCIRA FOR DESIGN SERVICES · Abu Dhabi - Al Ain");
+  assert.equal(ev(c,"sellerLine()"),"INCIRA FOR DESIGN SERVICES · Abu Dhabi - Al Ain");
 });
 
 test("seller line joins only the parts that are set (legal name alone, city alone)",()=>{
@@ -83,10 +83,10 @@ test("seller line joins only the parts that are set (legal name alone, city alon
   c.S.legalName="INCIRA FOR DESIGN SERVICES";
   assert.equal(ev(c,"sellerLine()"),"INCIRA FOR DESIGN SERVICES");
   const c2=docSetup();
-  c2.S.shopCity="العين";
-  assert.equal(ev(c2,"sellerLine()"),"العين","city alone is enough to show the line");
+  c2.S.shopCity="Al Ain";
+  assert.equal(ev(c2,"sellerLine()"),"Al Ain","city alone is enough to show the line");
   const text=c2.docText(c2.issueInv(c2.jobs.find(x=>x.id==="j2")));
-  assert.equal(text.split("\n")[2],"العين");
+  assert.equal(text.split("\n")[2],"Al Ain");
 });
 
 test("seller line disappears when all four fields are cleared",()=>{
@@ -94,12 +94,12 @@ test("seller line disappears when all four fields are cleared",()=>{
   Object.assign(c.S,{legalName:"",shopCity:"",shopEmirate:"",shopCountry:""});
   assert.equal(ev(c,"sellerLine()"),"");
   const text=c.docText(c.issueInv(c.jobs.find(x=>x.id==="j2")));
-  assert.ok(!/DESIGN SERVICES|العين|أبوظبي/.test(text));
+  assert.ok(!/DESIGN SERVICES|Abu Dhabi|Al Ain/.test(text));
   assert.equal(text.split("\n")[2],"التاريخ: 2026-12-31","the date follows the shop name directly, as before");
 });
 
 test("seller defaults and settings wiring are in the shipped sources",()=>{
-  assert.match(source,/legalName:"INCIRA FOR DESIGN SERVICES",shopCity:"العين",shopEmirate:"أبوظبي",shopCountry:"الإمارات"/,"SET_DEF carries the defaults");
+  assert.match(source,/legalName:"INCIRA FOR DESIGN SERVICES",shopCity:"Al Ain",shopEmirate:"Abu Dhabi",shopCountry:"الإمارات"/,"SET_DEF carries the defaults");
   assert.match(source,/"legalName","shopCity","shopEmirate","shopCountry"\]/,"IN_IDS binds the four inputs");
   for(const id of ["legalName","shopCity","shopEmirate","shopCountry"])
     assert.ok(indexHtml.includes(`id="${id}"`),`settings form has #${id}`);

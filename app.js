@@ -9,7 +9,7 @@ const COLS=["var(--acc)","var(--teal)","var(--ylw)","#8a949a","var(--blu)","var(
 const K={old:"p3dcalc_v1",set:"p3dcalc_set_v4",mats:"p3dcalc_mats_v1",prn:"p3dcalc_printers_v1",spl:"p3dcalc_spools_v1",logo:"p3dcalc_logo_v1",draft:"p3dcalc_draft_v1",jobs:"p3dcalc_jobs_v1",log:"p3dcalc_log_v1",shop:"p3dcalc_shop_v1",prod:"p3dcalc_products_v1",exp:"p3dcalc_expenses_v1",inv:"p3dcalc_invoices_v1",pro:"p3dcalc_pro_v1",audit:"p3dcalc_audit_v1"};
 const PRO=IncProCore;
 const SET_DEF={kwh:"0.38",labRate:"40",fail:"10",flow:"8",cur:"درهم",round:"1",lowG:"300",emptyG:"250",shopName:"",shopLine:"",
-  minOrder:"20",targetPH:"8",rushPct:"25",rushDays:"2",q1:"10",d1:"5",q2:"25",d2:"10",q3:"50",d3:"15",lastBackup:0,shopWa:"",customFee:"10",refPct:"10",workHours:"12",vat:"0",trn:"",invPrefix:"INV",invNote:"",shopAddr:"",minMargin:"25",purgeG:"1.5",payInfo:"",license:"",stamp:"",legalName:"INCIRA FOR DESIGN SERVICES",shopCity:"العين",shopEmirate:"أبوظبي",shopCountry:"الإمارات"};
+  minOrder:"20",targetPH:"8",rushPct:"25",rushDays:"2",q1:"10",d1:"5",q2:"25",d2:"10",q3:"50",d3:"15",lastBackup:0,shopWa:"",customFee:"10",refPct:"10",workHours:"12",vat:"0",trn:"",invPrefix:"INV",invNote:"",shopAddr:"",minMargin:"25",purgeG:"1.5",payInfo:"",license:"",stamp:"",legalName:"INCIRA FOR DESIGN SERVICES",shopCity:"Al Ain",shopEmirate:"Abu Dhabi",shopCountry:"الإمارات"};
 const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine","minOrder","targetPH","rushPct","rushDays","q1","d1","q2","d2","q3","d3","shopWa","customFee","refPct","workHours","vat","trn","invPrefix","invNote","shopAddr","minMargin","purgeG","payInfo","license","legalName","shopCity","shopEmirate","shopCountry"];
 const PRN_DEF=()=>[{id:uid(),name:"Creality SparkX i7",watt:150,price:2500,life:5000,maint:0.2}];
 const STATUS=PRO.STATUS;
@@ -4088,7 +4088,7 @@ const docOrdRef=d=>{const rec=d&&d.job?jobs.find(x=>x.id===d.job):d&&d.svc?svcBy
 /* UAE e-invoice document completeness (V8.12.8): the seller's registered
    name and address parts from settings, joined on one line. Empty when
    the owner cleared them all — documents then render exactly as before. */
-const sellerLine=()=>[S.legalName,S.shopCity,S.shopEmirate,S.shopCountry].map(v=>String(v||"").trim()).filter(Boolean).join(" · ");
+const sellerLine=()=>{const loc=[S.shopEmirate,S.shopCity].map(v=>String(v||"").trim()).filter(Boolean).join(" - ");return [String(S.legalName||"").trim(),loc].filter(Boolean).join(" · ")};
 /* The buyer address lines of the order a document belongs to (optional
    fields on the job / service record, captured beside name and phone). */
 const docBuyerAddr=d=>{const rec=d&&d.job?jobs.find(x=>x.id===d.job):d&&d.svc?svcById(d.svc):null;if(!rec)return[];return [rec.custAddr,rec.custEmirate].map(v=>String(v||"").trim()).filter(Boolean)};
