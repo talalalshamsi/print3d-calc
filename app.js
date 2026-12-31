@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.14";
+const APP_VERSION="8.12.15";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -744,26 +744,47 @@ function smartWAFingerprint(kind,order,receiptTotal){
   const fields=Array.isArray(order.fields)?order.fields.map(f=>String(f.label||"")+"="+String(f.value||"")).join(","):"";
   return ("svc|t="+m(order.price)+"|p="+m(order.paid)+"|r="+m(receiptTotal)+"|i="+fields).slice(0,500);
 }
-function smartWAContext(kind,id,profile){
-  if(storageBlocked||pro.cur!==profile||!PRO.canDo(curRole(),"view.orders"))return null;
-  if(kind==="service"&&roleBlocksView("calc"))return null;
+/* V8.12.15 (Talal, 31 Dec 2026: «ابنه»): a device with no named users runs
+   with pro.cur "" — the guard refuses an empty profile, so every order was
+   refused. The guard gets a fixed internal key in that case; the guard
+   itself is unchanged and named profiles keep their own journals. */
+const SMART_WA_LOCAL="local-owner";
+const smartWAProfileKey=p=>typeof p==="string"&&p?p:SMART_WA_LOCAL;
+// The context for one order, or the plain reason it cannot be notified.
+const SMART_WA_WHY={
+  access:"ما تقدر ترسل إشعار من هذا الحساب أو الجهاز الحين.",
+  missing:"ما لقيت هذا الطلب. سكّر الشاشة وافتحه من جديد.",
+  converted:"هذا الطلب تحوّل لطلب طباعة. أرسل الإشعار من بطاقته في «الطلبات».",
+  phone:"رقم الواتساب ناقص أو غير صحيح. طلبات الموقع لازم رقمها يبدأ بمفتاح الدولة، مثل ‎+971‎.",
+  stage:"ما في مرحلة لهذا الطلب يُرسل لها إشعار الحين.",
+  prepare:"تعذر تجهيز الإشعار لهذا الطلب. سكّر الشاشة وافتحه من جديد."
+};
+function smartWAResolve(kind,id,profile){
+  if(storageBlocked||pro.cur!==profile||!PRO.canDo(curRole(),"view.orders"))return {why:"access"};
+  if(kind==="service"&&roleBlocksView("calc"))return {why:"access"};
   const order=kind==="job"?jobs.find(j=>j.id===id):(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===profile);
-  if(!order)return null;
+  if(!order)return {why:"missing"};
   // A converted website order belongs to the print card, not the old inbox record.
-  if(kind==="service"&&order.webId&&jobs.some(j=>j.webId===order.webId))return null;
+  if(kind==="service"&&order.webId&&jobs.some(j=>j.webId===order.webId))return {why:"converted"};
   const phone=PRO.smartWAPhone(order.phone,kind==="service"&&!!order.webId);
-  if(!phone)return null;
+  if(!phone)return {why:"phone"};
   const financial=PRO.canDo(curRole(),"view.invoices");
   const invoice=financial?(kind==="job"?activeInv(order):activeSvcInv(order)):null;
   const receiptTotal=financial?(kind==="job"?rcpSum(order):svcRcpSum(order)):0;
   const options=PRO.smartWAOptions(order,kind,{receiptTotal,canViewPayment:financial});
-  if(!options.length)return null;
+  if(!options.length)return {why:"stage"};
   // verifiedPriorIds stays empty on purpose: the app keeps no separate
   // verified link record beyond the (id, webId) pair the guard already
   // hashes, so identity is never guessed (guard fails closed instead).
-  return {order,profile,allowed:true,options,phone,name:order.name||"",invoiceNo:invoice?.no||"",
+  return {ctx:{order,profile:smartWAProfileKey(profile),allowed:true,options,phone,name:order.name||"",invoiceNo:invoice?.no||"",
     financialFingerprint:smartWAFingerprint(kind,order,receiptTotal),
-    existingWebReceipt:!!order.webId,verifiedPriorIds:[]};
+    existingWebReceipt:!!order.webId,verifiedPriorIds:[]}};
+}
+function smartWAContext(kind,id,profile){return smartWAResolve(kind,id,profile).ctx||null}
+// The reason text when an order cannot be notified (context or guard refused).
+function smartWAWhyText(kind,id,profile){
+  const r=smartWAResolve(kind,id,profile);
+  return SMART_WA_WHY[r.why||(smartWASnapshot(r.ctx)?"":"prepare")]||"";
 }
 function smartWAGuard(){return typeof SmartWAGuard!=="undefined"?SmartWAGuard:null}
 // Every guard call is wrapped: malformed inputs or corrupt storage must
@@ -774,14 +795,14 @@ function smartWASnapshot(ctx){
 }
 function smartWAJournal(profile){
   const G=smartWAGuard();if(!G)return null;
-  try{return G.journal(localStorage,profile)}catch(e){return null}
+  try{return G.journal(localStorage,smartWAProfileKey(profile))}catch(e){return null}
 }
 function smartWAControls(){
   return '<div data-wa-composer><p class="note">راجع الرسالة ثم افتح واتساب. الإرسال من واتساب فقط؛ لا يمكننا التحقق من وصول الرسالة.</p><label>اللغة<select data-wa-lang><option value="ar">العربية</option><option value="en">English</option></select></label><label>نوع الإشعار<select data-wa-stage></select></label><label>معاينة الرسالة<textarea data-stage-message rows="8" maxlength="1500" dir="auto"></textarea></label><p class="note" data-wa-status role="status"></p><p class="note" data-wa-history></p><label class="ck sm" data-wa-repeat-wrap hidden><input type="checkbox" data-wa-repeat><span>أوافق على إعادة فتح الرسالة لهذه المرحلة</span></label><button type="button" class="btn2 pri2" data-stage-send>فتح واتساب</button><button type="button" class="btn2" data-wa-confirm disabled>تأكيد أنني أرسلت الرسالة</button><p class="note">سجل آخر حالة لكل مرحلة على هذا الجهاز فقط (حتى 500 مرحلة). لا يتزامن مع النسخ الاحتياطية أو الأجهزة الأخرى.</p></div>';
 }
 function smartWAMount(body,kind,id){
   const profile=pro.cur,initial=smartWAContext(kind,id,profile),snap0=smartWASnapshot(initial);
-  if(!initial||!snap0){body.innerHTML='<p class="note bad">لا توجد مرحلة قابلة للإشعار أو رقم واتساب دولي صحيح.</p>';return}
+  if(!initial||!snap0){body.innerHTML='<p class="note bad">'+esc(smartWAWhyText(kind,id,profile)||SMART_WA_WHY.prepare)+'</p>';return}
   const G=smartWAGuard(),journal=smartWAJournal(profile);
   const q=s=>body.querySelector(s),lang=q("[data-wa-lang]"),stage=q("[data-wa-stage]"),msg=q("[data-stage-message]"),status=q("[data-wa-status]"),history=q("[data-wa-history]"),repeat=q("[data-wa-repeat]"),repeatWrap=q("[data-wa-repeat-wrap]"),send=q("[data-stage-send]"),confirm=q("[data-wa-confirm]");
   let language="ar";
@@ -842,7 +863,7 @@ function smartWAMount(body,kind,id){
   };
 }
 function openSmartWA(kind,id,back){
-  if(!smartWASnapshot(smartWAContext(kind,id,pro.cur))){toast("لا يمكن فتح إشعار هذا الطلب");return}
+  if(!smartWASnapshot(smartWAContext(kind,id,pro.cur))){toast(smartWAWhyText(kind,id,pro.cur)||SMART_WA_WHY.prepare);return}
   sheet("INCIRA Smart WhatsApp",smartWAControls()+(back?'<button type="button" class="btn2" data-wa-back>العودة للطلب</button>':""),body=>{
     smartWAMount(body,kind,id);
     const go=body.querySelector("[data-wa-back]");if(go&&back)go.onclick=back;
@@ -893,7 +914,7 @@ function openWebQuote(id){
   if(storageBlocked||roleBlocksView("calc"))return;
   const owner=pro.cur, record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
   if(!record)return;
-  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p><p>'+webWhatsAppHtml(record,"تواصل واتساب")+'</p><div data-wa-inline hidden></div><p class="note">مرجع الطلب: '+esc(record.webId||record.id)+'</p>'+(record.type==="print3d"?'<p class="note">طلب طباعة ثلاثية: تسعيره بالوزن والوقت في الحاسبة، ويتحول لطلب طباعة بنفس المرجع.</p><button type="button" class="btn2 pri2" data-web-print>تسعير في الحاسبة</button>':"")+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required value="'+(num(record.price)>0?esc(String(record.price)):"")+'"></label><p class="note" data-dep-req>'+webQuoteDepositText(record.price)+'</p><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
+  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p><p>'+webWhatsAppHtml(record,"تواصل واتساب")+'</p><div data-wa-inline hidden></div>'+(ordLabel(record)?'<p class="note">رقم الطلب: <span class="num">'+esc(ordLabel(record))+'</span></p>':'<p class="note">مرجع الطلب: <span class="num">'+esc(String(record.webId||record.id).slice(0,8))+'</span></p>')+(record.type==="print3d"?'<p class="note">طلب طباعة ثلاثية: تسعيره بالوزن والوقت في الحاسبة، ويتحول لطلب طباعة بنفس المرجع.</p><button type="button" class="btn2 pri2" data-web-print>تسعير في الحاسبة</button>':"")+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required value="'+(num(record.price)>0?esc(String(record.price)):"")+'"></label><p class="note" data-dep-req>'+webQuoteDepositText(record.price)+'</p><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
     const v=k=>body.querySelector("[data-"+k+"]").value.trim();
     const el=k=>body.querySelector("[data-"+k+"]");
     inlineSmartWA(body,id);
