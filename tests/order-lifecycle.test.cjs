@@ -25,7 +25,7 @@ function setup(values=new Map(),initialize=true){
   const storage={getItem:k=>values.get(k)??null,setItem(k,v){if(fail&&k===fail.key&&(!fail.value||v===fail.value)){if(!fail.persistent)fail=null;const e=new Error("synthetic full storage");e.name="QuotaExceededError";throw e}values.set(k,v)},removeItem:k=>values.delete(k)};
   let sheetState;
   const element=id=>elements[id]??(elements[id]={value:"",focus(){},addEventListener(){},removeEventListener(){}});
-  const s={localStorage:storage,document:{getElementById:element,activeElement:null},CatalogPricing:Pricing,IncProCore:require("../pro.js"),URL,TextEncoder,TextDecoder,atob,btoa,location:{href:"https://example.invalid/"},toast:(msg,action,callback)=>events.push({msg,action,callback}),blockStorage(msg){vm.runInContext("storageBlocked=true",s);events.push({msg,blocked:true})},fillTop(){},renderParts(){},recalc(){},renderJobs(){},refreshAll(){},fillSettings(){},renderLastBk(){},renderHome(){},shopAuto:()=>[],EXP_CATS:[],sheet(title,html,mount){const nodes={};sheetState={title,html,node:k=>nodes[k]??(nodes[k]={value:"",focus(){}})};mount({querySelector:sheetState.node});},closeSheet(){sheetState=null},deliver:async(name,type,body)=>{downloads.push({name,type,body});return true}};
+  const s={localStorage:storage,document:{getElementById:element,activeElement:null},CatalogPricing:Pricing,IncProCore:require("../pro.js"),URL,TextEncoder,TextDecoder,atob,btoa,location:{href:"https://example.invalid/"},toast:(msg,action,callback)=>events.push({msg,action,callback}),blockStorage(msg){vm.runInContext("storageBlocked=true",s);events.push({msg,blocked:true})},invSheet(j){events.push({receiptSheet:j.id})},fillTop(){},renderParts(){},recalc(){},renderJobs(){},refreshAll(){},fillSettings(){},renderLastBk(){},renderHome(){},shopAuto:()=>[],EXP_CATS:[],sheet(title,html,mount){const nodes={};sheetState={title,html,node:k=>nodes[k]??(nodes[k]={value:"",focus(){}})};mount({querySelector:sheetState.node});},closeSheet(){sheetState=null},deliver:async(name,type,body)=>{downloads.push({name,type,body});return true}};
   vm.createContext(s);vm.runInContext(source+`\nthis.api={load,saveAll,buildCatalog,pasteSheet,saveJob,setStatus,setJobPaid,jobAction,issueInv,issueRcp,rcpSum,activeInv,applyImportedBackup,captureBackupState,restOf,quoteState,keys:K,blocked:()=>storageBlocked};this.seed=()=>{S={...SET_DEF,shopName:"Synthetic shop",shopWa:"0500000000",cur:"AED",labRate:0,kwh:0,fail:0,vat:5,minOrder:0,rushPct:0};mats=[{n:"PLA",p:120,d:1.24},{n:"PETG",p:100,d:1.27}];printers=[{id:"p",name:"Synthetic",watt:0,price:0,life:1,maint:0}];spools=[{id:"blue",mat:"PLA",color:"Blue",left:1000,size:1000,empty:250},{id:"petg",mat:"PETG",color:"Blue",left:500,size:1000,empty:250}];prods=[{name:"Synthetic charm",mat:"PLA",w:40,h:.5}];draft=newDraft();};`,s);
   const a=s.api;
   if(initialize){s.seed();a.saveAll()}else a.load();
@@ -103,14 +103,15 @@ test("invoice creation is rollback-safe and repeat clicks cannot issue a second 
 test("manual edit cannot reduce the paid amount below confirmed receipts",()=>{
   const x=setup(),j=importOrder(x);x.a.issueRcp(j,12,"كاش");x.state().draft.paid="0";const b=x.snapshot();x.a.saveJob();assert.equal(x.snapshot(),b);assert.equal(x.state().jobs[0].paid,12);assert.match(x.events.at(-1).msg,/سندات القبض/);
 });
-test("received balance shortcut synchronizes draft and remains atomic on quota failure",()=>{
-  const x=setup(),j=importOrder(x),b=x.snapshot(),m=x.memory();x.fail(x.a.keys.draft);x.a.jobAction(j,"paid");
-  assert.equal(x.snapshot(),b);assert.equal(x.memory(),m);assert.match(x.events.at(-1).msg,/تعذر حفظ المدفوع/);
-  x.a.jobAction(j,"paid");x.a.saveJob();assert.equal(x.state().jobs[0].paid,32);assert.equal(Number(x.state().draft.paid),32);
+test("payment shortcut opens receipt form without persisting or changing paid",()=>{
+  const x=setup(),j=importOrder(x),b=x.snapshot(),m=x.memory();x.a.jobAction(j,"paid");
+  assert.equal(x.snapshot(),b);assert.equal(x.memory(),m);assert.equal(x.events.at(-1).receiptSheet,j.id);
+  x.fail(x.a.keys.draft);assert.throws(()=>x.a.issueRcp(j,32,"كاش"));assert.equal(x.snapshot(),b);assert.equal(x.memory(),m);
+  x.a.issueRcp(j,32,"كاش");x.a.saveJob();assert.equal(x.state().jobs[0].paid,32);assert.equal(Number(x.state().draft.paid),32);
 });
-test("cannot undo a collected payment below later issued receipts",()=>{
-  const x=setup(),j=importOrder(x);x.a.jobAction(j,"paid");const undo=x.events.at(-1).callback;
-  x.a.issueRcp(j,12,"كاش");undo();assert.equal(j.paid,32);assert.equal(x.a.rcpSum(j),12);
+test("direct paid mutation cannot override receipts or increase payment",()=>{
+  const x=setup(),j=importOrder(x);x.a.issueRcp(j,12,"كاش");const b=x.snapshot();
+  assert.equal(x.a.setJobPaid(j,0),false);assert.equal(x.a.setJobPaid(j,32),false);assert.equal(j.paid,12);assert.equal(x.snapshot(),b);
 });
 test("receipt rejects overpayment and sub-cent zero amounts without writes",()=>{
   const x=setup(),j=importOrder(x),b=x.snapshot();for(const v of [33,0.001,NaN])assert.throws(()=>x.a.issueRcp(j,v,"كاش"));assert.equal(x.snapshot(),b);

@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.12.16","version shows v8.12.16");
+ok($("ver").textContent==="v9.0.0","version shows v9.0.0");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -73,7 +73,7 @@ ok(pro().acc[0].qty===7,"accessory movement recorded");ok(/Synthetic magnet/.tes
 ok(JSON.parse(w.localStorage.getItem("p3dcalc_audit_v1")).some(a=>/Synthetic magnet: -5/.test(a.text)),"movement reason in audit log");
 // product details
 nav("calc");d.querySelector('.part [data-k="name"]').value="Synthetic keychain";d.querySelector('.part [data-k="name"]').dispatchEvent(new w.Event("input",{bubbles:true}));d.querySelector('.part [data-act="saveProd"]').click();
-nav("settings");d.querySelector('#prodList [data-act="prodMeta"]').click();d.querySelector('#sheetBody [name="sku"]').value="kc-1";d.querySelector('#sheetBody [name="occ"]').value="العيد";d.querySelector('#sheetBody [data-o="ok"]').click();
+nav("products");d.querySelector('#prodList [data-act="prodMeta"]').click();d.querySelector('#sheetBody [name="sku"]').value="kc-1";d.querySelector('#sheetBody [name="occ"]').value="العيد";d.querySelector('#sheetBody [data-o="ok"]').click();
 const prods=JSON.parse(w.localStorage.getItem("p3dcalc_products_v1"));ok(prods[0].sku==="KC-1"&&prods[0].occ==="العيد","product details saved");
 // invoices: issue, void is logged and owner-only, two PDF buttons
 nav("orders");d.querySelector('#saved [data-act="inv"]').click();d.querySelector('#sheetBody [data-o="inv"]').click();
@@ -92,7 +92,7 @@ ok(JSON.parse(w.localStorage.getItem("p3dcalc_audit_v1")).some(a=>/INV-0001: إ�
 $("sheetX").click();
 ok(w.__draw.text.some(t=>/INVOICE/.test(t))&&w.__draw.text.some(t=>/Bill to/.test(t)),"invoice labels are bilingual");
 // customer notes + search
-nav("orders");d.querySelector('#custList2 [data-act="cinfo"]').click();d.querySelector('#sheetBody [name="notes"]').value="Synthetic: evening pickup";d.querySelector('#sheetBody [data-o="ok"]').click();
+nav("clients");d.querySelector('#custList2 [data-act="cinfo"]').click();d.querySelector('#sheetBody [name="notes"]').value="Synthetic: evening pickup";d.querySelector('#sheetBody [data-o="ok"]').click();
 ok(Object.values(pro().cust).some(c=>/evening pickup/.test(c.notes)),"customer note saved");
 $("custQ").value="evening";$("custQ").dispatchEvent(new w.Event("input"));ok(d.querySelectorAll("#custList2 li[data-key]").length===1,"customer search finds the note");
 $("custQ").value="zzz";$("custQ").dispatchEvent(new w.Event("input"));ok(d.querySelectorAll("#custList2 li[data-key]").length===0,"customer search filters");
@@ -100,7 +100,7 @@ $("custQ").value="zzz";$("custQ").dispatchEvent(new w.Event("input"));ok(d.query
 nav("settings");ok(/350/.test($("svcList").textContent)&&/العين/.test($("svcList").textContent),"default services listed");
 d.querySelector('#svcList [data-svc="edit"]').click();d.querySelector('#sheetBody [name="max"]').value="800";d.querySelector('#sheetBody [data-o="ok"]').click();
 ok(pro().svc[0].max===800,"service price edited");
-nav("home");$("planNew").click();ok(pro().plan.length===30&&$("planList").children.length===7,"30-day plan made, next 7 shown");
+nav("products");$("planNew").click();ok(pro().plan.length===30&&$("planList").children.length===7,"30-day plan made, next 7 shown");
 d.querySelector('#planList [data-p="done"]').click();ok(pro().plan.filter(x=>x.done).length===1,"plan item marked posted (manually)");
 nav("stock");w.__draw.rects=0;$("a4Labels").click();await new Promise(r=>setTimeout(r,400));
 ok(w.__draw.rects>100&&w.__draw.text.length>0,"A4 label sheet draws the spool QR labels");
@@ -134,15 +134,17 @@ ok(sDrafts()===sBefore,"deposit with empty price: nothing saved");
 await new Promise(r=>setTimeout(r,2700));
 ok(!errEl().hidden,"validation error still visible after the old toast window");
 setF("price","200");
-ok(errEl().hidden,"correcting the price clears the error");
-setF("paid","100"); // V8.7.4: the deposit is half the total
+ok(!errEl().hidden&&/بسند قبض/.test(errEl().textContent),"positive deposit still requires a receipt");
+setF("paid","0");
+ok(errEl().hidden,"clearing unsustained payment clears the error");
 clickSave();
 ok(sDrafts()===sBefore+1,"corrected service draft saved");
 const savedSvc=pro().serviceDrafts.at(-1);
-ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===100,"saved draft carries the corrected values");
+ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===0,"saved draft carries the corrected values");
 // v8.6.3: all gates default on; an exemption is explicit, individual, and audited.
 ok(!!d.querySelector("#sheetBody [data-confirm-now]"),"post-save sheet offers confirm now");
 d.querySelector("#sheetBody [data-confirm-now]").click();
+const receiptAmount=d.querySelector("#sheetBody [data-svc-amt]");receiptAmount.value="100";d.querySelector("#sheetBody [data-svc-rcp]").click();
 const gateBoxes=()=>[...d.querySelectorAll("#sheetBody [data-svc-gate]")];
 ok(gateBoxes().length===3&&gateBoxes().every(b=>b.checked),"confirmed summary shows three mandatory gates");
 ok(/العربون المطلوب \(50%\): 100\.00/.test(d.querySelector("#sheetBody").textContent)&&/المستلم: 100\.00/.test(d.querySelector("#sheetBody").textContent),"summary shows the 50% deposit required and the amount received");

@@ -34,7 +34,7 @@ test('cancel needs a reason and uses the existing cancelled stage',()=>{
   assert.equal(PRO.serviceTransition({workflowStage:'confirmed',status:'confirmed'},'cancelled',{reason:'طلب تجربة'}).workflowStage,'cancelled');
 });
 test('cancelled orders are not counted in sales reports',()=>{
-  assert.match(app,/filter\(r=>r\.status==="confirmed"&&r\.workflowStage!=="cancelled"\)/);
+  assert.match(app,/filter\(r=>IncOwnerCore\.committedService\(r\)\)/);
 });
 
 test('an order with money recorded but no receipt is cancel-only, never delete',()=>{

@@ -65,9 +65,9 @@ const job=(parts,extra={})=>({id:"j1",name:"طلب تجريبي",st:"confirmed",
   R:{total:100,cur:"درهم",w:0,h:0},d:{parts,purge:""},hist:[],...extra});
 function reset(jobs,spools){ctx.jobs=jobs;ctx.spools=spools;ctx.log=[];ctx.audit=[];captured=null;closedCount=0;toasts.length=0}
 
-test('version pins: 8.12.16 / sw v82',()=>{
-  assert.match(source,/const APP_VERSION="8\.12\.16";/);
-  assert.match(sw,/const VERSION = "v82";/);
+test('version pins: 9.0.0 / sw v83',()=>{
+  assert.match(source,/const APP_VERSION="9\.0\.0";/);
+  assert.match(sw,/const VERSION = "v83";/);
 });
 
 test('zero-weight part: warning sheet appears BEFORE any deduction and names the part',()=>{
@@ -184,8 +184,8 @@ test('failSheet(spoolId) string prefill from the spool sheet still selects only 
 });
 
 test('order card + actions wiring (source): fail button only in production states, routed to the pre-filled sheet',()=>{
-  assert.match(source,/j\.st==="printing"\|\|j\.st==="ready"\?`<button type="button" class="next alt" data-act="fail">فشلت الطبعة<\/button>`/);
-  assert.match(source,/if\(act==="fail"\)failSheet\(jobFailPref\(j\)\);/);
+  assert.match(source,/\(j\.st==="printing"\|\|j\.st==="ready"\)&&canFin\("edit\.stock"\)\?`<button type="button" class="next alt" data-act="fail">فشلت الطبعة<\/button>`/);
+  assert.match(source,/if\(act==="fail"&&allowed\("edit\.stock","تسجيل فشل الطبعة"\)\)failSheet\(jobFailPref\(j\)\);/);
   assert.match(source,/if\(a==="fail"\)failSheet\(jobFailPref\(j\)\);/);
   assert.ok(!source.includes("failSheet(sp&&sp.id)"),"the queue's spool-only prefill is replaced by the full order prefill");
   assert.match(source,/if\(move==="use"&&!opts\.zeroOk\)\{/);

@@ -510,3 +510,11 @@ input.field-err,select.field-err,textarea.field-err{outline:2px solid var(--red)
 /* V8.7 inbox */
 #inboxCard .badge{display:inline-block;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--acc);color:#fff;font-size:12px;font-style:normal;line-height:20px;text-align:center;vertical-align:middle}
 #inboxList .linkrow{display:block;width:100%;text-align:start;background:none;border:0;padding:8px 0;font:inherit;color:inherit;cursor:pointer}
+
+/* Owner Edition: compact navigation directory; existing responsive cards retained. */
+.owner-nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.owner-nav a{display:flex;align-items:center;justify-content:space-between;text-decoration:none;color:inherit;min-height:58px}
+.owner-nav a[hidden],#ownerServices[hidden],#saved[hidden]{display:none!important}
+#ownerServices:empty{display:none}
+#ownerServices{margin-top:12px}
+#ownerType{width:100%}
