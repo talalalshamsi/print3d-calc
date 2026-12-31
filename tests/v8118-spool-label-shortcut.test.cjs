@@ -73,7 +73,7 @@ test('wiring: fields he changed by hand keep his value',()=>{
   assert.equal(r.fields.mat.value,'ABS');
   assert.deepEqual(r.marked,['mat']);
 });
-test('8.12.6: weight read without a material still rescales the suggested price',()=>{
+test('8.12.7: weight read without a material still rescales the suggested price',()=>{
   const r=H.parse('Net weight: 500g');
   assert.equal(r.fields.size.value,'500');assert.equal(r.fields.mat.value,'');
   assert.equal(r.matHook,1,'price follows the weight even when no material was read');
@@ -99,7 +99,7 @@ test('8.12.5: an old #label= link fills nothing; it is only cleared from the add
   assert.ok(line,'route still recognises #label= to clear it');
   const block=seg.slice(seg.indexOf('if(/^label=/.test(v))'),seg.indexOf('// V8.7:'));
   assert.ok(block.includes('history.replaceState(null,"",open&&shown?"#"+shown:"#stock")'));
-  assert.ok(block.includes('if(!open)route();'),'8.12.6: an open sheet is not closed, so hand edits stay');
+  assert.ok(block.includes('if(!open)route();'),'8.12.7: an open sheet is not closed, so hand edits stay');
   assert.ok(!block.includes('buySheet'),'no sheet is opened or filled from the address');
   assert.ok(!/function buySheet\(mat,n,/.test(app),'buySheet takes no label text');
 });
@@ -122,10 +122,10 @@ test('the misleading «يُقرأ من الصورة تلقائيًا» text is g
   assert.ok(!app.includes('صوّر الملصق وسيقرأ التطبيق نصّه ويعبّي الحقول تلقائيًا'));
   assert.ok(app.includes('«مسح النص»'));
 });
-test('spool-label.js is loaded before app.js and cached offline; version pins 8.12.7 / sw v73',()=>{
+test('spool-label.js is loaded before app.js and cached offline; version pins 8.12.13 / sw v79',()=>{
   assert.ok(indexHtml.indexOf('<script src="spool-label.js"></script>')>0);
   assert.ok(indexHtml.indexOf('spool-label.js')<indexHtml.indexOf('<script src="app.js">'));
   assert.ok(sw.includes('"./spool-label.js"'));
-  assert.match(app,/const APP_VERSION="8\.12\.7";/);
-  assert.match(sw,/const VERSION = "v73";/);
+  assert.match(app,/const APP_VERSION="8\.12\.13";/);
+  assert.match(sw,/const VERSION = "v79";/);
 });
