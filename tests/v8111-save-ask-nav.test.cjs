@@ -134,9 +134,9 @@ test('nav (behaviour): inbox import/sync buttons open the existing sheets',()=>{
   const c=vm.createContext({
     pro:{cur:'u1',serviceDrafts:[{id:'d1',webId:'w1',user:'u1',name:'عميلة',phone:'+971501234567',type:'invite',price:0,paid:0,fields:[],status:'web-pending',created:1000}]},
     jobs:[],storageBlocked:false,roleBlocksView:()=>false,
-    PRO:{serviceStage:()=>'new',SERVICE_STAGES:{new:'جديد'}},
+    PRO:require('../pro.js'),
     SVC_TYPES:{invite:'دعوة رقمية'},esc:String,num:v=>Number(v)||0,fmt:v=>String(v),
-    webWhatsAppHtml:()=>'',svcRemoveActions:()=>'',
+    webWhatsAppHtml:()=>'',svcRemoveActions:()=>'',ordLabel:r=>r&&Number.isSafeInteger(r.ordNo)&&r.ordNo>=101?'INC-'+r.ordNo:'',
     openWebRequestImport(){calls.imp++},openWebSync(){calls.syn++},
     sheet(t,h,m){sheets.push({title:t,html:h});if(m)m(body)},
     console:{log(){},error(){},warn(){}},

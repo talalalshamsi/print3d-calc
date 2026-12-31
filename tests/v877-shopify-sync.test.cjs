@@ -188,8 +188,8 @@ test('money: a malformed amount (not a number or null) still makes the row inval
   assert.equal(res.invalid, 2); assert.equal(res.added, 1);
 });
 test('version is above 8.9.0 so it never clashes with the ideas change', () => {
-  assert.match(source, /const APP_VERSION="8\.12\.12";/);
-  assert.match(fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8'), /const VERSION = "v78";/);
+  assert.match(source, /const APP_VERSION="8\.12\.13";/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8'), /const VERSION = "v79";/);
 });
 test('dedupe, tombstones and the since high-water mark', async () => {
   const store = new Map();

@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.12";
+const APP_VERSION="8.12.13";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -710,22 +710,111 @@ function openServiceDraftSaved(record,label){
     body.querySelector("[data-keep-draft]").onclick=()=>{closeSheet();toast("تم حفظ مسودة الخدمة")};
   });
 }
-// V8.9.0: a website order can be contacted on WhatsApp before anything is
-// priced or saved, but only when the stored phone is a full international
-// number. Legacy orders whose phone has no country code show «رقم ناقص»
-// instead of a dead button.
-function intlPhoneDigits(phone){
-  const raw=String(phone||"").trim();
-  const digits=raw.replace(/[^0-9]/g,"");
-  if(raw.startsWith("+")&&digits.length>=7&&digits.length<=15)return digits;
-  if(digits.startsWith("00")&&digits.length>=9&&digits.length<=17)return digits.slice(2);
-  return null;
-}
+// Smart WhatsApp is manual only. The history is a per-profile, device-local
+// journal (no customer names, message body, or phone). It never edits orders,
+// invoices, the ledger, or any existing payment workflow.
+function intlPhoneDigits(phone){return PRO.smartWAPhone(phone,true)}
 function webWhatsAppHtml(x,label){
-  const d=intlPhoneDigits(x.phone);
-  if(!d)return '<button type="button" class="btn2" disabled>رقم ناقص</button>';
-  const msg="مرحبًا "+(x.name||"")+"، معك INCIRA بخصوص طلبك (مرجع "+String(x.webId||x.id).slice(0,8)+")";
-  return '<a class="btn2" target="_blank" rel="noopener" href="https://wa.me/'+d+"?text="+encodeURIComponent(msg)+'">'+label+'</a>';
+  if(!PRO.smartWAPhone(x.phone,!!x.webId))return '<button type="button" class="btn2" disabled>رقم ناقص</button>';
+  return '<button type="button" class="btn2" data-smart-wa="'+esc(x.id)+'">'+esc(label)+'</button>';
+}
+function smartWAContext(kind,id,profile){
+  if(storageBlocked||pro.cur!==profile||!PRO.canDo(curRole(),"view.orders"))return null;
+  if(kind==="service"&&roleBlocksView("calc"))return null;
+  const order=kind==="job"?jobs.find(j=>j.id===id):(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===profile);
+  if(!order)return null;
+  // A converted website order belongs to the print card, not the old inbox record.
+  if(kind==="service"&&order.webId&&jobs.some(j=>j.webId===order.webId))return null;
+  const ref=PRO.smartWARef(order),phone=PRO.smartWAPhone(order.phone,kind==="service"&&!!order.webId);
+  const financial=PRO.canDo(curRole(),"view.invoices");
+  const invoice=financial?(kind==="job"?activeInv(order):activeSvcInv(order)):null;
+  const receiptTotal=financial?(kind==="job"?rcpSum(order):svcRcpSum(order)):0;
+  const options=PRO.smartWAOptions(order,kind,{receiptTotal,canViewPayment:financial});
+  // ref is the internal key of the local WhatsApp log only; what the customer
+  // sees is the server's order number (INC-101), or no number line yet.
+  return {ref,label:ordLabel(order),phone,name:order.name||"",options,invoiceNo:invoice?.no||""};
+}
+function smartWAHistoryKey(profile){return "incira-smart-wa-v1:"+PRO.smartWARef({id:profile||"local"})}
+function smartWARead(profile){
+  const raw=localStorage.getItem(smartWAHistoryKey(profile));
+  if(raw===null)return [];
+  const list=JSON.parse(raw);
+  if(!Array.isArray(list)||list.length>500||!list.every(x=>x&&/^INC-(?:[A-F0-9]{4}-){3}[A-F0-9]{4}$/.test(x.ref)&&PRO.smartWALabel(x.stage)&&Number.isFinite(x.at)&&["opened","confirmed"].includes(x.status)&&["ar","en"].includes(x.lang)&&Number.isInteger(x.count)&&x.count>0))throw Error("سجل واتساب غير صالح");
+  return list;
+}
+function smartWAWrite(profile,ref,stage,lang,status){
+  const list=smartWARead(profile),previous=list.find(x=>x.ref===ref&&x.stage===stage);
+  if(status==="confirmed"&&(!previous||previous.status!=="opened"))return false;
+  const row={ref,stage,lang,status,at:Date.now(),count:status==="opened"?(previous?.count||0)+1:previous.count};
+  const next=[row,...list.filter(x=>x.ref!==ref||x.stage!==stage)].slice(0,500);
+  localStorage.setItem(smartWAHistoryKey(profile),JSON.stringify(next));
+  return true;
+}
+function smartWAControls(){
+  return '<div data-wa-composer><p class="note">راجع الرسالة ثم افتح واتساب. الإرسال من واتساب فقط؛ لا يمكننا التحقق من وصول الرسالة.</p><label>اللغة<select data-wa-lang><option value="ar">العربية</option><option value="en">English</option></select></label><label>نوع الإشعار<select data-wa-stage></select></label><label>معاينة الرسالة<textarea data-stage-message rows="8" maxlength="1500" dir="auto"></textarea></label><p class="note" data-wa-status role="status"></p><p class="note" data-wa-history></p><label class="ck sm" data-wa-repeat-wrap hidden><input type="checkbox" data-wa-repeat><span>أوافق على إعادة فتح الرسالة لهذه المرحلة</span></label><button type="button" class="btn2 pri2" data-stage-send>فتح واتساب</button><button type="button" class="btn2" data-wa-confirm disabled>تأكيد أنني أرسلت الرسالة</button><p class="note">سجل آخر حالة لكل مرحلة على هذا الجهاز فقط (حتى 500 مرحلة). لا يتزامن مع النسخ الاحتياطية أو الأجهزة الأخرى.</p></div>';
+}
+function smartWAMount(body,kind,id){
+  const profile=pro.cur, initial=smartWAContext(kind,id,profile);
+  if(!initial?.phone||!initial.ref||!initial.options.length){body.innerHTML='<p class="note bad">لا توجد مرحلة قابلة للإشعار أو رقم واتساب دولي صحيح.</p>';return}
+  const q=s=>body.querySelector(s),lang=q("[data-wa-lang]"),stage=q("[data-wa-stage]"),msg=q("[data-stage-message]"),status=q("[data-wa-status]"),history=q("[data-wa-history]"),repeat=q("[data-wa-repeat]"),repeatWrap=q("[data-wa-repeat-wrap]"),send=q("[data-stage-send]"),confirm=q("[data-wa-confirm]");
+  let language="ar";
+  function current(){
+    const now=smartWAContext(kind,id,profile);
+    return now&&now.ref===initial.ref&&now.phone===initial.phone&&now.name===initial.name&&now.invoiceNo===initial.invoiceNo&&JSON.stringify(now.options)===JSON.stringify(initial.options)?now:null;
+  }
+  function renderHistory(){
+    try{
+      const rows=smartWARead(profile).filter(r=>r.ref===initial.ref),prior=rows.find(r=>r.stage===stage.value);
+      history.textContent=rows.length?rows.map(r=>PRO.smartWALabel(r.stage)+" · "+(r.status==="confirmed"?"أكد المستخدم الإرسال":"طُلِب فتح واتساب")+" · "+new Date(r.at).toLocaleString("ar-AE")+(r.count>1?" · "+r.count+" مرات":"")).join("\n"):"لا توجد إشعارات مسجلة لهذا الطلب.";
+      history.style.whiteSpace="pre-line";
+      repeatWrap.hidden=!prior;repeat.checked=false;
+      confirm.disabled=prior?.status!=="opened";
+      send.disabled=false;return true;
+    }catch(e){status.textContent="تعذر قراءة سجل واتساب. لم تُفتح الرسالة لحماية سجل التكرار.";send.disabled=true;confirm.disabled=true;return false}
+  }
+  function renderMessage(){
+    const en=lang.value==="en";language=en?"en":"ar";const previous=stage.value;
+    stage.innerHTML=initial.options.map(k=>'<option value="'+esc(k)+'">'+esc(PRO.smartWALabel(k,language))+'</option>').join("");
+    stage.value=initial.options.includes(previous)?previous:initial.options[0];
+    msg.value=PRO.smartWAText({name:initial.name,ref:initial.label,stage:stage.value,lang:language,invoiceNo:initial.invoiceNo});
+    status.textContent="";renderHistory();
+  }
+  lang.onchange=renderMessage;stage.onchange=renderMessage;renderMessage();
+  send.onclick=()=>{
+    if(!current()){status.textContent="تغير الطلب أو الصلاحية — أعد فتح تفاصيل الطلب.";send.disabled=true;confirm.disabled=true;return}
+    const key=stage.value,l=lang.value,url=PRO.smartWAUrl(initial.phone,msg.value);
+    if(!initial.options.includes(key)||!["ar","en"].includes(l)||!url){status.textContent="راجع نص الرسالة.";return}
+    try{
+      const previous=smartWARead(profile).find(r=>r.ref===initial.ref&&r.stage===key);
+      if(previous&&!repeat.checked){status.textContent="سبق تجهيز إشعار هذه المرحلة. اختر إعادة الفتح إذا لزم.";repeatWrap.hidden=false;return}
+      smartWAWrite(profile,initial.ref,key,l,"opened");
+      renderHistory();
+    }catch(e){status.textContent="تعذر حفظ سجل المحاولة؛ لم تُفتح الرسالة.";return}
+    // No opener, no referral and no automatic send. The local record only
+    // says we requested opening WhatsApp, even if the OS blocks the request.
+    try{const a=document.createElement("a");a.href=url;a.target="_blank";a.rel="noopener noreferrer";a.click();status.textContent="طُلِب فتح واتساب. أرسل الرسالة هناك، ثم أكّد الإرسال هنا إن تم."}
+    catch(e){status.textContent="تعذر فتح واتساب. لم يتم التحقق من الإرسال."}
+  };
+  confirm.onclick=()=>{
+    if(!current()){status.textContent="تغير الطلب أو الصلاحية — أعد فتح تفاصيل الطلب.";confirm.disabled=true;return}
+    try{
+      const previous=smartWARead(profile).find(r=>r.ref===initial.ref&&r.stage===stage.value);
+      if(previous?.status!=="opened")return;
+      if(smartWAWrite(profile,initial.ref,stage.value,previous.lang,"confirmed")){renderHistory();status.textContent="سُجّل تأكيدك اليدوي للإرسال؛ حالة الوصول غير معروفة."}
+    }catch(e){status.textContent="تعذر حفظ تأكيد الإرسال."}
+  };
+}
+function openSmartWA(kind,id,back){
+  if(!smartWAContext(kind,id,pro.cur)){toast("لا يمكن فتح إشعار هذا الطلب");return}
+  sheet("INCIRA Smart WhatsApp",smartWAControls()+(back?'<button type="button" class="btn2" data-wa-back>العودة للطلب</button>':""),body=>{
+    smartWAMount(body,kind,id);
+    const go=body.querySelector("[data-wa-back]");if(go&&back)go.onclick=back;
+  });
+}
+function inlineSmartWA(body,id){
+  const button=body.querySelector("[data-smart-wa]"),panel=body.querySelector("[data-wa-inline]");
+  if(!button||!panel)return;
+  button.onclick=()=>{if(!panel.hidden)return;panel.hidden=false;panel.innerHTML=smartWAControls();smartWAMount(panel,"service",id)};
 }
 // V8.9.0: stage key used by the services list filter chips. Web-pending
 // orders are «جديد»/«بانتظار تسعير»; a saved quote is still «بانتظار تسعير»
@@ -763,7 +852,8 @@ function openWebQuote(id){
   if(storageBlocked||roleBlocksView("calc"))return;
   const owner=pro.cur, record=(pro.serviceDrafts||[]).find(x=>x.id===id&&x.user===owner&&x.status==="web-pending");
   if(!record)return;
-  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p><p>'+webWhatsAppHtml(record,"تواصل واتساب")+'</p><p class="note">مرجع الطلب: '+esc(record.webId||record.id)+'</p>'+(record.type==="print3d"?'<p class="note">طلب طباعة ثلاثية: تسعيره بالوزن والوقت في الحاسبة، ويتحول لطلب طباعة بنفس المرجع.</p><button type="button" class="btn2 pri2" data-web-print>تسعير في الحاسبة</button>':"")+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required value="'+(num(record.price)>0?esc(String(record.price)):"")+'"></label><p class="note" data-dep-req>'+webQuoteDepositText(record.price)+'</p><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
+  sheet("تسعير طلب الموقع",'<p>'+esc(record.name)+' · '+esc(record.phone||"")+'</p><p>'+webWhatsAppHtml(record,"تواصل واتساب")+'</p><div data-wa-inline hidden></div>'+(ordLabel(record)?'<p class="note">رقم الطلب: <span class="num">'+esc(ordLabel(record))+'</span></p>':'')+(record.type==="print3d"?'<p class="note">طلب طباعة ثلاثية: تسعيره بالوزن والوقت في الحاسبة، ويتحول لطلب طباعة بنفس المرجع.</p><button type="button" class="btn2 pri2" data-web-print>تسعير في الحاسبة</button>':"")+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<label>السعر الإجمالي<input data-price type="number" min="0" step="0.01" required value="'+(num(record.price)>0?esc(String(record.price)):"")+'"></label><p class="note" data-dep-req>'+webQuoteDepositText(record.price)+'</p><label>التكلفة المباشرة<input data-cost type="number" min="0" step="0.01" required></label><label>موعد التسليم<input data-due type="date" value="'+esc(record.due||"")+'"></label><p class="form-err" data-form-err role="alert" hidden></p><button type="button" class="btn2 pri2" data-save-quote>حفظ التسعير</button>',body=>{
+    inlineSmartWA(body,id);
     const v=k=>body.querySelector("[data-"+k+"]").value.trim();
     const el=k=>body.querySelector("[data-"+k+"]");
     const toPrint=body.querySelector("[data-web-print]");if(toPrint)toPrint.onclick=()=>openPrintFromWeb(id);
@@ -869,7 +959,8 @@ function openServiceOrderSummary(id){
   const payHtml=['complete','cancelled'].includes(stage)||!canFin("pay")?"":'<h3>طلب دفع واتساب</h3>'+(!String(S.payInfo||"").trim()?'<p class="note bad">اكتب بيانات التحويل في الإعدادات ← الفواتير والضريبة، وبعدها تطلع الرسالة جاهزة.</p>'
     :'<div class="grid"><div><label>الدفعة</label><div class="in"><select data-pay-kind>'+payKinds.map(k=>'<option value="'+k+'"'+(k===payKind0?' selected':'')+'>'+esc(PRO.PAY_REQUEST_KINDS[k])+'</option>').join("")+'</select></div></div><div><label>المبلغ</label><div class="in"><input data-pay-amt type="number" inputmode="decimal" min="0" step="any" value="'+esc(String(payDefault(payKind0)))+'"><span>'+esc(S.cur)+'</span></div></div></div><button type="button" class="btn2" data-pay-preview>تجهيز الرسالة</button><div data-pay-box hidden><textarea data-pay-text rows="9" maxlength="1500"></textarea><button type="button" class="btn2 pri2" data-pay-send>فتح واتساب الزبون</button><p class="note">الرسالة ما تنرسل إلا لما تضغط إرسال في واتساب.</p></div>');
   docsHtml=gatesHtml+depHtml+payHtml+history+docsHtml;
-  sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p><b>المرحلة: '+esc(stageLabel)+'</b></p>'+gateNote+flowButtons+previews+(ordLabel(record)?'<p>رقم الطلب: <span class="num">'+esc(ordLabel(record))+'</span></p>':'<p>مرجع الطلب: '+esc(record.webId||record.id)+'</p>')+'<p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون المطلوب ('+PRO.DEPOSIT_PCT+'%): '+esc(depReq>0?money(depReq):'يتحدد بعد السعر')+'</p><p>المستلم: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'')+docsHtml+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{
+  sheet("ملخص الطلب المؤكد",'<p><b>'+esc(record.name)+'</b> · '+esc(record.phone||"")+'</p><p><b>المرحلة: '+esc(stageLabel)+'</b></p>'+gateNote+flowButtons+previews+'<p>'+webWhatsAppHtml(record,"إشعار واتساب")+'</p><div data-wa-inline hidden></div>'+(ordLabel(record)?'<p>رقم الطلب: <span class="num">'+esc(ordLabel(record))+'</span></p>':'<p>مرجع الطلب: '+esc(record.webId||record.id)+'</p>')+'<p>موعد التسليم: '+esc(record.due||"غير محدد")+'</p>'+record.fields.map(f=>'<p>'+esc(f.label)+': '+esc(f.value)+'</p>').join("")+'<p>الإجمالي: '+esc(money(record.price))+'</p><p>العربون المطلوب ('+PRO.DEPOSIT_PCT+'%): '+esc(depReq>0?money(depReq):'يتحدد بعد السعر')+'</p><p>المستلم: '+esc(money(record.paid))+'</p><p>المتبقي: '+esc(money(record.price-record.paid))+'</p><p>التكلفة المباشرة: '+esc(record.cost==null?"غير محددة":money(record.cost))+'</p><p>الربح الأولي قبل المخزون والمصاريف الأخرى: '+esc(record.cost==null?"غير محدد":money(record.price-record.cost))+'</p>'+(record.fulfilledAt?'<p>تم الإكمال · تكلفة المخزون: '+esc(money(record.stockCost))+' · الربح بعد المخزون: '+esc(money(record.price-record.cost-record.stockCost))+'</p>':'')+docsHtml+'<button type="button" class="btn2" data-back-services>العودة للطلبات</button>',body=>{
+    inlineSmartWA(body,id);
     const finish=body.querySelector("[data-fulfill]");if(finish)finish.onclick=()=>openServiceFulfillment(id);
     const persistRecord=next=>{const before=clone(pro);try{Object.assign(record,next);savePro();openServiceOrderSummary(id)}catch(e){pro=before;toast("تعذر حفظ المرحلة — أعد المحاولة")}};
     body.querySelectorAll("[data-svc-next]").forEach(nextBtn=>nextBtn.onclick=()=>{try{persistRecord(PRO.serviceTransition(record,nextBtn.dataset.svcNext))}catch(e){toast(e.message)}});
@@ -975,7 +1066,7 @@ function openServiceDrafts(){
   const linkedWeb=new Set((typeof jobs!=="undefined"&&Array.isArray(jobs)?jobs:[]).map(j=>j&&j.webId).filter(Boolean));
   const allRows=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur&&!(x.status==="web-pending"&&linkedWeb.has(x.webId)));
   const webActions=x=>{const s=PRO.serviceStage(x),id=esc(x.id);if(s==="new")return '<button type="button" class="btn2 pri2" data-pre-stage="review" data-id="'+id+'">بدء المراجعة</button>';if(s==="information")return '<button type="button" class="btn2 pri2" data-pre-stage="review" data-id="'+id+'">استئناف المراجعة</button>';return '<button type="button" class="btn2" data-pre-stage="information" data-id="'+id+'">بانتظار معلومات</button><button type="button" class="btn2 pri2" data-quote-service="'+id+'">إعداد عرض السعر</button>'};
-  const rowHtml=x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?(PRO.SERVICE_STAGES[PRO.serviceStage(x)]||"طلب موقع — يحتاج تسعير"):x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+(ordLabel(x)?' · <span class="num">'+esc(ordLabel(x))+'</span>':'')+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?webActions(x):'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+svcRemoveActions(x)+'</div>';
+  const rowHtml=x=>'<div class="note"><b>'+esc(x.name)+'</b> · '+esc(x.type)+' · '+esc(String(x.price))+'<p>المتبقي: '+esc(String(Math.round((x.price-x.paid)*100)/100))+' · '+esc(x.due||"")+'</p><p>التكلفة المباشرة: '+esc(String(x.cost??"غير محددة"))+' · الربح الأولي: '+esc(x.cost==null?"غير محدد":String(Math.round((x.price-x.cost)*100)/100))+'</p><p>'+esc(x.status==="confirmed"?"طلب مؤكد":x.status==="web-pending"?(PRO.SERVICE_STAGES[PRO.serviceStage(x)]||"طلب موقع — يحتاج تسعير"):x.status==="quoted"?"تم التسعير — بانتظار التأكيد":"مسودة")+(ordLabel(x)?' · <span class="num">'+esc(ordLabel(x))+'</span>':'')+'</p>'+(x.status==="confirmed"?'<button type="button" class="btn2" data-summary-service="'+esc(x.id)+'">تفاصيل الطلب</button>':x.status==="web-pending"?webActions(x):'<button type="button" class="btn2" data-confirm-service="'+esc(x.id)+'">تأكيد الطلب</button>')+(x.status!=="confirmed"&&PRO.serviceStage(x)?webWhatsAppHtml(x,"واتساب"):"")+svcRemoveActions(x)+'</div>';
   const chips=[["all","الكل"],["new","جديد"],["awaiting","بانتظار تسعير"],["confirmed","مؤكد"],["complete","مكتمل"],["cancelled","ملغي"]];
   const listHtml=()=>{const rows=allRows.filter(svcRowVisible);return rows.length?rows.map(rowHtml).join(""):'<p>'+(svcFilter.stage!=="all"||svcFilter.q||svcFilter.archive?"لا نتائج مطابقة للتصفية.":"لا توجد مسودات.")+'</p>'};
   const controls='<div class="btnrow" style="flex-wrap:wrap">'+chips.map(([k,l])=>'<button type="button" class="btn2'+(svcFilter.stage===k?" pri2":"")+'" data-svc-chip="'+k+'">'+l+'</button>').join("")+'</div>'
@@ -989,6 +1080,7 @@ function openServiceDrafts(){
     if(archEl&&archEl.addEventListener)archEl.addEventListener("change",()=>{svcFilter.archive=!!archEl.checked;if(listEl)listEl.innerHTML=listHtml()});
     body.addEventListener("click",e=>{
       const chip=e.target.closest("[data-svc-chip]");if(chip){svcFilter.stage=chip.dataset.svcChip;openServiceDrafts();return}
+      const wa=e.target.closest("[data-smart-wa]");if(wa){openSmartWA("service",wa.dataset.smartWa,openServiceDrafts);return}
       const summary=e.target.closest("[data-summary-service]");if(summary){openServiceOrderSummary(summary.dataset.summaryService);return}
       const pre=e.target.closest("[data-pre-stage]");if(pre){const record=pro.serviceDrafts.find(x=>x.id===pre.dataset.id&&x.user===pro.cur&&x.status==="web-pending");if(!record)return;const before=clone(pro);try{Object.assign(record,PRO.serviceTransition(record,pre.dataset.preStage));savePro();openServiceDrafts()}catch(err){pro=before;toast(err.message)}return}
       const quote=e.target.closest("[data-quote-service]");if(quote){openWebQuote(quote.dataset.quoteService);return}
@@ -2745,18 +2837,7 @@ function openWA(j){
   const n=waNumber(j.phone);openUrl(`https://wa.me/${n}?text=${encodeURIComponent(quoteText(j))}`);
   if(!n)toast("ما فيه رقم — اختر الزبون من واتساب");
 }
-function openStageWA(j){
-  const n=waNumber(String(j.phone||"").replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632)).replace(/[۰-۹]/g,c=>String(c.charCodeAt(0)-1776)));
-  if(!/^[1-9]\d{7,14}$/.test(n)){toast("أضف رقم واتساب صحيح للعميل أولاً");return}
-  const msg=["مرحباً، معكم INCIRA", "تحديث طلبكم: "+j.name, ...(ordLabel(j)?["رقم الطلب: "+ordLabel(j)]:[]), "الحالة: "+(STATUS[j.st]||j.st), "شكراً لاختياركم INCIRA"].join("\n");
-  sheet("إشعار حالة الطلب", '<p class="note">راجع الرسالة قبل فتح واتساب. لن يتم إرسالها تلقائياً.</p><textarea data-stage-message rows="6" style="width:100%">'+esc(msg)+'</textarea><button type="button" class="btn2" data-stage-send>فتح واتساب</button>',body=>{
-    body.querySelector("[data-stage-send]").onclick=()=>{
-      const value=body.querySelector("[data-stage-message]").value.trim();
-      if(!value)return;
-      openUrl("https://wa.me/"+n+"?text="+encodeURIComponent(value));closeSheet();
-    };
-  });
-}
+function openStageWA(j){openSmartWA("job",j.id)}
 async function copyText(txt){
   const box=$("quoteBox");
   try{await navigator.clipboard.writeText(txt);box.hidden=true;toast("تم النسخ")}
@@ -4063,11 +4144,12 @@ function openWebInbox(){
   const tools='<div class="btnrow"><button type="button" class="btn2" data-inbox-import>استيراد طلبات الموقع</button><button type="button" class="btn2" data-inbox-sync>مزامنة طلبات الموقع</button></div>';
   sheet("وارد الموقع",tools+(rows.length?rows.map(x=>{
     const stage=PRO.serviceStage(x);
-    return '<div class="note"><b>'+esc(x.name)+'</b> · '+esc(SVC_TYPES[x.type]||"طلب موقع")+'<p>'+(webCountryLabel(x)?esc(webCountryLabel(x))+" · ":"")+esc(x.phone||"")+(x.created?' · '+esc(relTime(x.created)):"")+'</p><p>'+esc(stage==="new"?"جديد":(PRO.SERVICE_STAGES[stage]||"بانتظار تسعير"))+' · مرجع '+esc(String(x.webId||x.id).slice(0,8))+'</p><div class="btnrow">'+webWhatsAppHtml(x,"واتساب")+'<button type="button" class="btn2 pri2" data-inbox-quote="'+esc(x.id)+'">تسعير</button>'+svcRemoveActions(x)+'</div></div>';
+    return '<div class="note"><b>'+esc(x.name)+'</b> · '+esc(SVC_TYPES[x.type]||"طلب موقع")+'<p>'+(webCountryLabel(x)?esc(webCountryLabel(x))+" · ":"")+esc(x.phone||"")+(x.created?' · '+esc(relTime(x.created)):"")+'</p><p>'+esc(stage==="new"?"جديد":(PRO.SERVICE_STAGES[stage]||"بانتظار تسعير"))+(ordLabel(x)?' · <span class="num">'+esc(ordLabel(x))+'</span>':'')+'</p><div class="btnrow">'+webWhatsAppHtml(x,"واتساب")+'<button type="button" class="btn2 pri2" data-inbox-quote="'+esc(x.id)+'">تسعير</button>'+svcRemoveActions(x)+'</div></div>';
   }).join(""):'<p>ما فيه طلبات موقع جديدة.</p>'),body=>{
     body.addEventListener("click",e=>{
       const imp=e.target.closest("[data-inbox-import]");if(imp){openWebRequestImport();return}
       const syn=e.target.closest("[data-inbox-sync]");if(syn){openWebSync();return}
+      const wa=e.target.closest("[data-smart-wa]");if(wa){openSmartWA("service",wa.dataset.smartWa,openWebInbox);return}
       const q=e.target.closest("[data-inbox-quote]");if(q){openWebQuote(q.dataset.inboxQuote);return}
       const del=e.target.closest("[data-svc-del]");if(del){openServiceDelete(del.dataset.svcDel);return}
       const cancel=e.target.closest("[data-svc-cancel]");if(cancel){openServiceCancel(cancel.dataset.svcCancel);return}
@@ -4084,7 +4166,7 @@ function renderInbox(){
   const cfg=webSyncConfig();
   const pb=$("inboxPush");if(pb){pb.hidden=!pushSupported();pb.textContent=pushOn()?"إيقاف الإشعارات":"تفعيل الإشعارات"}
   $("inboxSum").textContent=webSyncHasToken()||webSyncRemembered(pro.cur)||webSyncDeviceToken()?(cfg.lastOkAt?"آخر مزامنة "+new Date(cfg.lastOkAt).toLocaleTimeString("ar-AE",{hour:"2-digit",minute:"2-digit"}):"المزامنة جاهزة"):"المزامنة تحتاج دخول «أجهزتي» أو مفتاح القراءة";
-  $("inboxList").innerHTML=rows.length?rows.slice(0,8).map(x=>'<li><button type="button" class="linkrow" data-inbox="'+esc(x.id)+'"><b>'+esc(x.name)+'</b> · '+esc(SVC_TYPES[x.type]||"طلب")+' · '+(num(x.price)>0?'<span class="num">'+esc(fmt(x.price,2))+'</span> '+esc(S.cur):'بانتظار التسعير')+'<br><small class="note0">مرجع '+esc(String(x.webId||x.id).slice(0,8))+(x.due?' · '+esc(x.due):'')+'</small></button></li>').join(""):'<li class="note0">ما فيه طلبات جديدة.</li>';
+  $("inboxList").innerHTML=rows.length?rows.slice(0,8).map(x=>'<li><button type="button" class="linkrow" data-inbox="'+esc(x.id)+'"><b>'+esc(x.name)+'</b> · '+esc(SVC_TYPES[x.type]||"طلب")+' · '+(num(x.price)>0?'<span class="num">'+esc(fmt(x.price,2))+'</span> '+esc(S.cur):'بانتظار التسعير')+'<br><small class="note0">'+[ordLabel(x),x.due].filter(Boolean).map(esc).join(" · ")+'</small></button></li>').join(""):'<li class="note0">ما فيه طلبات جديدة.</li>';
 }
 /* BEGIN PRINT INBOX — completed SimplyPrint jobs, owner confirms one link.
    Only the existing device credential is sent. No provider key on the app,
