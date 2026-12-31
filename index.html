@@ -161,6 +161,8 @@
           <div class="full"><label for="jobName">اسم الطلب أو الزبون</label><div class="in"><input id="jobName" type="text" list="custList" placeholder="مثلاً: ميداليات أحمد" autocomplete="off"></div><datalist id="custList"></datalist></div>
           <div><label for="phone">جوال الزبون</label><div class="in"><input id="phone" type="tel" inputmode="tel" placeholder="05xxxxxxxx" autocomplete="off" dir="ltr"></div></div>
           <div><label for="due">موعد التسليم</label><div class="in"><input id="due" type="date"></div></div>
+          <div><label for="custAddr">عنوان الزبون (اختياري)</label><div class="in"><input id="custAddr" type="text" maxlength="120" placeholder="الشارع أو المنطقة" autocomplete="off"></div></div>
+          <div><label for="custEmirate">إمارة الزبون (اختياري)</label><div class="in"><input id="custEmirate" type="text" maxlength="40" placeholder="مثلاً: أبوظبي" autocomplete="off"></div></div>
           <div class="full" id="rushBox" hidden><label class="ck sm"><input type="checkbox" id="rushOn" checked><span id="rushTxt"></span></label></div>
           <div class="full" id="printerWrap"><label for="printer">الطابعة</label><div class="in"><select id="printer"></select></div></div>
         </div>
@@ -391,6 +393,10 @@
         <div><label for="trn">الرقم الضريبي (TRN)</label><div class="in"><input id="trn" type="text" inputmode="numeric" dir="ltr" maxlength="20" placeholder="100xxxxxxxxxxxx" autocomplete="off"></div></div>
         <div><label for="invPrefix">بداية رقم الفاتورة</label><div class="in"><input id="invPrefix" type="text" dir="ltr" maxlength="8" placeholder="INV" autocomplete="off"></div></div>
         <div><label for="shopAddr">سطر تحت اسم المحل</label><div class="in"><input id="shopAddr" type="text" maxlength="80" placeholder="وصف أو عنوان، مثلاً: دعوات رقمية وطباعة ثلاثية الأبعاد" autocomplete="off"></div></div>
+        <div class="full"><label for="legalName">الاسم القانوني للمحل</label><div class="in"><input id="legalName" type="text" maxlength="80" placeholder="الاسم المسجل في الرخصة التجارية" autocomplete="off"></div><p class="note">يطلع مع المدينة والإمارة والدولة سطرًا قانونيًا تحت اسم المحل في الفاتورة وسند القبض.</p></div>
+        <div><label for="shopCity">المدينة</label><div class="in"><input id="shopCity" type="text" maxlength="40" autocomplete="off"></div></div>
+        <div><label for="shopEmirate">الإمارة</label><div class="in"><input id="shopEmirate" type="text" maxlength="40" autocomplete="off"></div></div>
+        <div><label for="shopCountry">الدولة</label><div class="in"><input id="shopCountry" type="text" maxlength="40" autocomplete="off"></div></div>
         <div class="full"><label for="invNote">ملاحظة أسفل الفاتورة</label><div class="in"><input id="invNote" type="text" maxlength="120" placeholder="مثلاً: الطلبات المخصصة ما تنرد" autocomplete="off"></div></div>
         <div class="full"><label for="license">رقم الرخصة التجارية</label><div class="in"><input id="license" type="text" dir="ltr" maxlength="40" placeholder="CN-xxxxxxx" autocomplete="off"></div><p class="note">يطلع تحت الختم في الفاتورة وسند القبض.</p></div>
         <div class="full"><label>ختم المحل الرسمي</label><div class="logoRow"><div class="logoBox" id="stampBox"><span>بدون ختم</span></div><label class="btn2" for="stampFile">اختيار صورة الختم</label><input id="stampFile" type="file" accept="image/png,image/jpeg" hidden><button type="button" class="btn2 warn" id="stampDel" hidden>إزالة</button></div><p class="note">يطلع بدل الختم الإلكتروني في الفاتورة وسند القبض. ينحفظ في هذا الجهاز فقط.</p></div>

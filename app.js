@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.7";
+const APP_VERSION="8.12.8";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -9,8 +9,8 @@ const COLS=["var(--acc)","var(--teal)","var(--ylw)","#8a949a","var(--blu)","var(
 const K={old:"p3dcalc_v1",set:"p3dcalc_set_v4",mats:"p3dcalc_mats_v1",prn:"p3dcalc_printers_v1",spl:"p3dcalc_spools_v1",logo:"p3dcalc_logo_v1",draft:"p3dcalc_draft_v1",jobs:"p3dcalc_jobs_v1",log:"p3dcalc_log_v1",shop:"p3dcalc_shop_v1",prod:"p3dcalc_products_v1",exp:"p3dcalc_expenses_v1",inv:"p3dcalc_invoices_v1",pro:"p3dcalc_pro_v1",audit:"p3dcalc_audit_v1"};
 const PRO=IncProCore;
 const SET_DEF={kwh:"0.38",labRate:"40",fail:"10",flow:"8",cur:"درهم",round:"1",lowG:"300",emptyG:"250",shopName:"",shopLine:"",
-  minOrder:"20",targetPH:"8",rushPct:"25",rushDays:"2",q1:"10",d1:"5",q2:"25",d2:"10",q3:"50",d3:"15",lastBackup:0,shopWa:"",customFee:"10",refPct:"10",workHours:"12",vat:"0",trn:"",invPrefix:"INV",invNote:"",shopAddr:"",minMargin:"25",purgeG:"1.5",payInfo:"",license:"",stamp:""};
-const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine","minOrder","targetPH","rushPct","rushDays","q1","d1","q2","d2","q3","d3","shopWa","customFee","refPct","workHours","vat","trn","invPrefix","invNote","shopAddr","minMargin","purgeG","payInfo","license"];
+  minOrder:"20",targetPH:"8",rushPct:"25",rushDays:"2",q1:"10",d1:"5",q2:"25",d2:"10",q3:"50",d3:"15",lastBackup:0,shopWa:"",customFee:"10",refPct:"10",workHours:"12",vat:"0",trn:"",invPrefix:"INV",invNote:"",shopAddr:"",minMargin:"25",purgeG:"1.5",payInfo:"",license:"",stamp:"",legalName:"INCIRA FOR DESIGN SERVICES",shopCity:"العين",shopEmirate:"أبوظبي",shopCountry:"الإمارات"};
+const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine","minOrder","targetPH","rushPct","rushDays","q1","d1","q2","d2","q3","d3","shopWa","customFee","refPct","workHours","vat","trn","invPrefix","invNote","shopAddr","minMargin","purgeG","payInfo","license","legalName","shopCity","shopEmirate","shopCountry"];
 const PRN_DEF=()=>[{id:uid(),name:"Creality SparkX i7",watt:150,price:2500,life:5000,maint:0.2}];
 const STATUS=PRO.STATUS;
 const NEXT=PRO.NEXT;
@@ -92,7 +92,7 @@ const QUOTE_DEFAULTS=Object.freeze({labMin:"20",extra:"5",margin:"60"});
 function newDraft(){
   const prev=draft||{};
   const printer=printers.find(p=>p.id===prev.printer)||printers[0];
-  return {editId:"",name:"",phone:"",due:"",paid:"",printer:printer?.id||"",parts:[newPart()],...QUOTE_DEFAULTS};
+  return {editId:"",name:"",phone:"",due:"",paid:"",custAddr:"",custEmirate:"",printer:printer?.id||"",parts:[newPart()],...QUOTE_DEFAULTS};
 }
 const matMin=m=>m.min!=null&&m.min!==""?num(m.min):num(S.lowG,300);
 const matByName=n=>mats.find(m=>m.n===n);
@@ -524,6 +524,7 @@ $("fromProd").onclick=()=>{
 
 function fillTop(){
   $("jobName").value=draft.name;$("phone").value=draft.phone;$("due").value=draft.due;$("paid").value=draft.paid;
+  $("custAddr").value=draft.custAddr||"";$("custEmirate").value=draft.custEmirate||"";
   $("disc").value=draft.disc||"";$("purge").value=draft.purge||"";$("customOn").checked=!!draft.custom;
   $("labMin").value=draft.labMin;$("extra").value=draft.extra;$("margin").value=Math.min(300,num(draft.margin,60));
   $("printer").innerHTML=printers.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
@@ -533,7 +534,7 @@ function fillTop(){
   const seen=new Map();for(const j of jobs)if(j.name&&!seen.has(j.name))seen.set(j.name,j.phone||"");
   $("custList").innerHTML=[...seen.keys()].slice(0,60).map(n=>`<option value="${esc(n)}"></option>`).join("");
 }
-for(const id of ["jobName","phone","due","printer","labMin","extra","margin","paid","disc","purge"]){
+for(const id of ["jobName","phone","due","custAddr","custEmirate","printer","labMin","extra","margin","paid","disc","purge"]){
   const key={jobName:"name"}[id]||id;
   $(id).addEventListener("input",()=>{draft[key]=$(id).value;saveDraft();recalc()});
 }
@@ -640,7 +641,7 @@ function parseServicePaste(text,type){
 function openServiceDraft(type,label){
   if(storageBlocked||roleBlocksView("calc")||!Object.hasOwn(SERVICE_FIELDS,type))return;
   const fields=SERVICE_FIELDS[type];
-  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>رسالة العميل من واتساب (للتعبئة التلقائية)<textarea data-paste rows="3" placeholder="الصق رسالة الطلب كاملة هنا ثم اضغط «تعبئة الحقول من النص»"></textarea></label><button class="btn2" type="button" data-paste-fill>تعبئة الحقول من النص</button><p class="note" data-paste-hint role="status" hidden></p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'"'+(SERVICE_DATE_LABEL.test(x)?' type="date"':'')+' maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><label>تكلفة الخدمة المباشرة (دون المخزون)<input data-cost type="number" min="0" step="0.01"></label><p class="form-err" data-form-err role="alert" hidden></p><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
+  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>رسالة العميل من واتساب (للتعبئة التلقائية)<textarea data-paste rows="3" placeholder="الصق رسالة الطلب كاملة هنا ثم اضغط «تعبئة الحقول من النص»"></textarea></label><button class="btn2" type="button" data-paste-fill>تعبئة الحقول من النص</button><p class="note" data-paste-hint role="status" hidden></p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>عنوان العميل (اختياري)<input data-custaddr maxlength="120"></label><label>إمارة العميل (اختياري)<input data-custemirate maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'"'+(SERVICE_DATE_LABEL.test(x)?' type="date"':'')+' maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><label>تكلفة الخدمة المباشرة (دون المخزون)<input data-cost type="number" min="0" step="0.01"></label><p class="form-err" data-form-err role="alert" hidden></p><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
     const v=k=>body.querySelector('[data-'+k+']').value.trim();
     const el=k=>body.querySelector('[data-'+k+']');
     body.querySelector("[data-paste-fill]").onclick=()=>{
@@ -672,7 +673,7 @@ function openServiceDraft(type,label){
       const p=problem();
       if(p){showFormErr(body,p);toast("راجع الاسم والسعر والعربون والتكلفة");return}
       const name=v("name"),price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
-      const now=Date.now(),record={id:uid(),type,name,phone:v("phone"),due:v("due"),price,paid,cost,fields:fields.map((label,i)=>({label,value:body.querySelector('[data-field="'+i+'"]').value.trim()})),created:now,user:pro.cur,workflowStage:"draft",workflowHistory:[{from:"",to:"draft",at:now,reason:""}]};
+      const now=Date.now(),record={id:uid(),type,name,phone:v("phone"),custAddr:v("custaddr"),custEmirate:v("custemirate"),due:v("due"),price,paid,cost,fields:fields.map((label,i)=>({label,value:body.querySelector('[data-field="'+i+'"]').value.trim()})),created:now,user:pro.cur,workflowStage:"draft",workflowHistory:[{from:"",to:"draft",at:now,reason:""}]};
       const before=clone(pro);
       try{if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];pro.serviceDrafts.push(record);savePro()}catch(e){pro=before;return}
       closeSheet();openServiceDraftSaved(record,label);
@@ -2425,12 +2426,12 @@ function commitJob(q){
     delete draft.reprice;
     if(ex){
       if(stockChanged)restoreStock(ex,true);
-      Object.assign(ex,{name,phone:draft.phone,due:draft.due,paid:num(draft.paid),d:clone(draft),R:preserved?storedResult(ex.R,draft):strip(R)});
+      Object.assign(ex,{name,phone:draft.phone,custAddr:draft.custAddr||"",custEmirate:draft.custEmirate||"",due:draft.due,paid:num(draft.paid),d:clone(draft),R:preserved?storedResult(ex.R,draft):strip(R)});
       if(stockChanged)useStock(ex,true);
       histAdd(ex,`تعديل الطلب${preserved?"":` · السعر ${fmt(ex.R.total,2)} ${ex.R.cur}`}${stockChanged?" · تعدّل خصم المخزون":""}`);
     }else{
       const id=uid();draft.editId=id;
-      const nj={id,name,phone:draft.phone,due:draft.due,date:today(),st:"new",paid:num(draft.paid),d:clone(draft),R:strip(R),hist:[]};
+      const nj={id,name,phone:draft.phone,custAddr:draft.custAddr||"",custEmirate:draft.custEmirate||"",due:draft.due,date:today(),st:"new",paid:num(draft.paid),d:clone(draft),R:strip(R),hist:[]};
       if(typeof draft.webId==="string"&&draft.webId)nj.webId=draft.webId.slice(0,64);
       jobs.unshift(nj);histAdd(nj,`إنشاء الطلب · ${fmt(nj.R.total,2)} ${nj.R.cur}`);
     }
@@ -4084,10 +4085,22 @@ function unvoidDocument(d){
    yet adds no line at all. ordLabel itself lives with the services
    code above. */
 const docOrdRef=d=>{const rec=d&&d.job?jobs.find(x=>x.id===d.job):d&&d.svc?svcById(d.svc):null;return rec?ordLabel(rec):""};
+/* UAE e-invoice document completeness (V8.12.8): the seller's registered
+   name and address parts from settings, joined on one line. Empty when
+   the owner cleared them all — documents then render exactly as before. */
+const sellerLine=()=>[S.legalName,S.shopCity,S.shopEmirate,S.shopCountry].map(v=>String(v||"").trim()).filter(Boolean).join(" · ");
+/* The buyer address lines of the order a document belongs to (optional
+   fields on the job / service record, captured beside name and phone). */
+const docBuyerAddr=d=>{const rec=d&&d.job?jobs.find(x=>x.id===d.job):d&&d.svc?svcById(d.svc):null;if(!rec)return[];return [rec.custAddr,rec.custEmirate].map(v=>String(v||"").trim()).filter(Boolean)};
+/* Payment means of an invoice: the distinct methods of its order's live
+   receipts, oldest first. Receipts carry their own method already. */
+const docPayMethods=d=>{if(!d||d.kind!=="inv")return"";const seen=[];for(const x of invs.slice().reverse())if(x.kind==="rcp"&&!x.void&&((d.job&&x.job===d.job)||(d.svc&&x.svc===d.svc))){const m=String(x.method||"").trim();if(m&&!seen.includes(m))seen.push(m)}return seen.join("، ")};
 function docText(d){
   const m=v=>fmt(v,2)+" "+d.cur, L=[`${docTitle(d)} ${d.no}`+(S.shopName?`\n${S.shopName}`:"")];
+  const sl=sellerLine();if(sl)L[0]+="\n"+sl;
   if(d.void)L.push("⚠️ ملغاة");
   L.push(`التاريخ: ${d.t}`,`الزبون: ${d.name}`);
+  const ba=docBuyerAddr(d);if(ba.length)L.push(...ba);
   const ordRef=docOrdRef(d);if(ordRef)L.push(`مرجع الطلب: ${ordRef}`);
   L.push("");
   if(d.kind==="rcp"){
@@ -4100,6 +4113,7 @@ function docText(d){
     if(d.vatPct>0)L.push(`المبلغ قبل الضريبة: ${m(d.sub)}`,`ضريبة القيمة المضافة ${fmt(d.vatPct,0)}%: ${m(d.vat)}`);
     L.push(`الإجمالي: ${m(d.total)}`);
     if(d.paid>0)L.push(d.paid>=d.total-0.005?"مدفوع بالكامل ✓":`المدفوع: ${m(d.paid)} · الباقي: ${m(d.total-d.paid)}`);
+    const pm=docPayMethods(d);if(pm)L.push(`طريقة الدفع: ${pm}`);
     if(d.trn)L.push(`الرقم الضريبي: ${d.trn}`);
   }
   if(S.shopLine)L.push("",S.shopLine);
@@ -4126,7 +4140,8 @@ async function docCanvas(d,style="ivory"){
   const th={hd:B.hd,name:B.ink,sub:B.mut,title:B.ink,no:B.ink,dt:B.mut,box:B.box,tot:B.tot,line:B.line};
   x.fillStyle=B.bg;x.fillRect(0,0,W,H);
   if(style==="print"){x.strokeStyle=B.line;x.lineWidth=3;x.strokeRect(30,30,W-60,H-60)}
-  const HH=ink&&wide?290:250;x.fillStyle=th.hd;x.fillRect(0,0,W,HH);
+  const sl=sellerLine();
+  const HH=(ink&&wide?290:250)+(sl?56:0);x.fillStyle=th.hd;x.fillRect(0,0,W,HH);
   if(th.line){x.fillStyle=th.line;x.fillRect(0,HH,W,4)}
   let tx=W-P;
   if(lg){const bw=ink?330:130,bh=ink?170:130,r=Math.min(bw/lg.width,bh/lg.height),w=lg.width*r,h=lg.height*r;
@@ -4135,6 +4150,7 @@ async function docCanvas(d,style="ivory"){
   let hy=160;
   if(ink&&wide)hy=262;else T(S.shopName||"طباعة ثلاثية الأبعاد",tx,115,{w:700,s:44,c:th.name});
 T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,{s:24,c:th.sub});hy+=38;
+  if(sl){T(sl,tx,hy,{s:22,c:th.sub});hy+=38}
   if(!isR&&d.trn)T(`الرقم الضريبي: ${d.trn}`,tx,hy,{s:24,c:th.sub});
   T(docTitle(d),P,115,{w:700,s:48,c:th.title,a:"left",f:'"Amiri","Tajawal",serif'});
   T(isR?"RECEIPT VOUCHER":d.vatPct>0?"TAX INVOICE":"INVOICE",P,62,{w:600,s:20,c:th.dt,a:"left",ltr:true}); // bilingual (spec §18)
@@ -4142,11 +4158,13 @@ T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,
   T(d.t,P,205,{s:24,c:th.dt,a:"left",ltr:true});
   let y=HH+80;
   T(isR?"استلمنا من · Received from":"إلى · Bill to",W-P,y,{s:24,c:B.mut});
-  T(d.name||"—",W-P,y+48,{w:700,s:38});
-  if(d.phone)T(d.phone,W-P,y+92,{s:26,c:"#5f6b72",ltr:true,a:"right"});
-  const oref=docOrdRef(d);if(oref)T(`مرجع الطلب: ${oref}`,W-P,y+128,{s:24,c:"#5f6b72"});
+  let by=y+48;
+  T(d.name||"—",W-P,by,{w:700,s:38});
+  if(d.phone){by+=44;T(d.phone,W-P,by,{s:26,c:"#5f6b72",ltr:true,a:"right"})}
+  for(const l of docBuyerAddr(d)){by+=36;T(l,W-P,by,{s:24,c:"#5f6b72"})}
+  const oref=docOrdRef(d);if(oref){by+=36;T(`مرجع الطلب: ${oref}`,W-P,by,{s:24,c:"#5f6b72"})}
   if(!isR&&d.due){T("موعد التسليم · Due",P,y,{s:24,c:B.mut,a:"left"});T(d.due,P,y+48,{w:600,s:30,a:"left",ltr:true})}
-  y+=150;
+  y=Math.max(y+150,by+22);
   if(isR){
     x.fillStyle=th.box;roundRect(x,P,y,W-2*P,190,26);x.fill();
     T("مبلغ وقدره · Amount",W-P-40,y+70,{s:28,c:B.mut});
@@ -4173,6 +4191,7 @@ T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,
     T(d.vatPct>0?"الإجمالي شامل الضريبة · Total incl. VAT":"الإجمالي · Total",bx+bw,y+66,{w:600,s:24});T(M(d.total),bx,y+72,{w:700,s:46,c:th.tot,a:"left",ltr:true});y+=110;
     if(d.paid>0){y+=56;T("المدفوع",bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.paid,2),bx,y,{w:600,s:28,a:"left",ltr:true});
       y+=52;T("الباقي",bx+bw,y,{w:600,s:28});T(d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع ✓",bx,y,{w:700,s:30,a:"left",c:d.total-d.paid>0.005?"#172026":"#1a8a5a"})}
+    const pm=docPayMethods(d);if(pm){y+=52;T("طريقة الدفع",bx+bw,y,{s:26,c:"#5f6b72"});T(pm,bx,y,{w:600,s:28,a:"left"})}
   }
   await docStampQR(x,d,B,W,H,P,T);
   if(d.void){x.save();x.translate(W/2,H/2);x.rotate(-0.35);x.strokeStyle="rgba(210,59,59,.75)";x.lineWidth=8;roundRect(x,-260,-90,520,180,24);x.stroke();T("ملغاة",0,40,{w:700,s:110,c:"rgba(210,59,59,.75)",a:"center"});x.restore()}
@@ -4718,7 +4737,7 @@ $("impFile").addEventListener("change",async e=>{
 });
 $("reset").onclick=()=>{
   const prev={S:clone(S),mats:clone(mats),printers:clone(printers)};
-  S={...SET_DEF,shopName:S.shopName,shopLine:S.shopLine,shopWa:S.shopWa,shopAddr:S.shopAddr,vat:S.vat,trn:S.trn,invPrefix:S.invPrefix,invNote:S.invNote,payInfo:S.payInfo,license:S.license,stamp:S.stamp,lastBackup:S.lastBackup};mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]}));
+  S={...SET_DEF,shopName:S.shopName,shopLine:S.shopLine,shopWa:S.shopWa,shopAddr:S.shopAddr,vat:S.vat,trn:S.trn,invPrefix:S.invPrefix,invNote:S.invNote,payInfo:S.payInfo,license:S.license,stamp:S.stamp,legalName:S.legalName,shopCity:S.shopCity,shopEmirate:S.shopEmirate,shopCountry:S.shopCountry,lastBackup:S.lastBackup};mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]}));
   const keep=printers[0];printers=PRN_DEF();printers[0].id=keep.id;printers[0].name=keep.name;
   saveAll();fillSettings();fillTop();renderParts();recalc();refreshAll();
   toast("رجعت الأسعار والإعدادات المبدئية (الطلبات والمخزون ما تأثروا)","تراجع",()=>{S=prev.S;mats=prev.mats;printers=prev.printers;saveAll();fillSettings();fillTop();renderParts();recalc();refreshAll()});
