@@ -4088,7 +4088,7 @@ const docOrdRef=d=>{const rec=d&&d.job?jobs.find(x=>x.id===d.job):d&&d.svc?svcBy
 /* UAE e-invoice document completeness (V8.12.8): the seller's registered
    name and address parts from settings, joined on one line. Empty when
    the owner cleared them all — documents then render exactly as before. */
-const sellerLine=()=>{const loc=[S.shopEmirate,S.shopCity].map(v=>String(v||"").trim()).filter(Boolean).join(" - ");return [String(S.legalName||"").trim(),loc].filter(Boolean).join(" · ")};
+const sellerLine=()=>{const loc=[S.shopEmirate,S.shopCity].map(v=>String(v||"").trim()).filter(Boolean).join(" - ");return [String(S.legalName||"").trim(),loc].filter(Boolean).join("\n")};
 /* The buyer address lines of the order a document belongs to (optional
    fields on the job / service record, captured beside name and phone). */
 const docBuyerAddr=d=>{const rec=d&&d.job?jobs.find(x=>x.id===d.job):d&&d.svc?svcById(d.svc):null;if(!rec)return[];return [rec.custAddr,rec.custEmirate].map(v=>String(v||"").trim()).filter(Boolean)};
@@ -4140,8 +4140,8 @@ async function docCanvas(d,style="ivory"){
   const th={hd:B.hd,name:B.ink,sub:B.mut,title:B.ink,no:B.ink,dt:B.mut,box:B.box,tot:B.tot,line:B.line};
   x.fillStyle=B.bg;x.fillRect(0,0,W,H);
   if(style==="print"){x.strokeStyle=B.line;x.lineWidth=3;x.strokeRect(30,30,W-60,H-60)}
-  const sl=sellerLine();
-  const HH=(ink&&wide?290:250)+(sl?56:0);x.fillStyle=th.hd;x.fillRect(0,0,W,HH);
+  const sl=sellerLine(),slN=sl?sl.split("\n").length:0;
+  const HH=(ink&&wide?290:250)+(slN?38*slN+18:0);x.fillStyle=th.hd;x.fillRect(0,0,W,HH);
   if(th.line){x.fillStyle=th.line;x.fillRect(0,HH,W,4)}
   let tx=W-P;
   if(lg){const bw=ink?330:130,bh=ink?170:130,r=Math.min(bw/lg.width,bh/lg.height),w=lg.width*r,h=lg.height*r;
@@ -4150,7 +4150,7 @@ async function docCanvas(d,style="ivory"){
   let hy=160;
   if(ink&&wide)hy=262;else T(S.shopName||"طباعة ثلاثية الأبعاد",tx,115,{w:700,s:44,c:th.name});
 T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,{s:24,c:th.sub});hy+=38;
-  if(sl){T(sl,tx,hy,{s:22,c:th.sub});hy+=38}
+  if(sl){for(const ln of sl.split("\n")){T(ln,tx,hy,{s:22,c:th.sub});hy+=38}}
   if(!isR&&d.trn)T(`الرقم الضريبي: ${d.trn}`,tx,hy,{s:24,c:th.sub});
   T(docTitle(d),P,115,{w:700,s:48,c:th.title,a:"left",f:'"Amiri","Tajawal",serif'});
   T(isR?"RECEIPT VOUCHER":d.vatPct>0?"TAX INVOICE":"INVOICE",P,62,{w:600,s:20,c:th.dt,a:"left",ltr:true}); // bilingual (spec §18)
@@ -4217,7 +4217,6 @@ async function docStampQR(x,d,B,W,H,P,T){
   if(st){
     const size=2*r+28,ratio=st.width&&st.height?st.width/st.height:1,w=ratio>=1?size:size*ratio,h=ratio>=1?size/ratio:size;
     x.save();x.globalAlpha=d.void?0.35:1;x.drawImage(st,sx-w/2,cy-h/2,w,h);x.restore();
-    if(lic)T("رقم الرخصة: "+lic,sx,cy+r+44,{s:20,c:B.mut,a:"center"});
     return;
   }
   x.save();x.globalAlpha=d.void?0.35:0.85;x.strokeStyle=B.ink;x.lineWidth=5;x.beginPath();x.arc(sx,cy,r,0,Math.PI*2);x.stroke();

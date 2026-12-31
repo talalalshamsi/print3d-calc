@@ -74,8 +74,9 @@ test("seller line renders with the shipped defaults, right under the shop name",
   const lines=text.split("\n");
   assert.equal(lines[0],"فاتورة INV-0001");
   assert.equal(lines[1],"INCIRA");
-  assert.equal(lines[2],"INCIRA FOR DESIGN SERVICES · Abu Dhabi - Al Ain");
-  assert.equal(ev(c,"sellerLine()"),"INCIRA FOR DESIGN SERVICES · Abu Dhabi - Al Ain");
+  assert.equal(lines[2],"INCIRA FOR DESIGN SERVICES");
+  assert.equal(lines[3],"Abu Dhabi - Al Ain","the location sits on its own line under the project name");
+  assert.equal(ev(c,"sellerLine()"),"INCIRA FOR DESIGN SERVICES\nAbu Dhabi - Al Ain");
 });
 
 test("seller line joins only the parts that are set (legal name alone, city alone)",()=>{
@@ -103,7 +104,7 @@ test("seller defaults and settings wiring are in the shipped sources",()=>{
   assert.match(source,/"legalName","shopCity","shopEmirate","shopCountry"\]/,"IN_IDS binds the four inputs");
   for(const id of ["legalName","shopCity","shopEmirate","shopCountry"])
     assert.ok(indexHtml.includes(`id="${id}"`),`settings form has #${id}`);
-  assert.match(source,/if\(sl\)\{T\(sl,tx,hy/,"canvas prints the line under the shop address");
+  assert.match(source,/for\(const ln of sl\.split\("\\n"\)\)/,"canvas prints each seller line on its own row under the shop address");
 });
 
 /* ---------- 2. buyer address lines ---------- */
@@ -177,4 +178,12 @@ test("payment means resolve for service invoices; receipts keep their own method
 test("version pins: 8.12.8 / sw v74",()=>{
   assert.match(source,/const APP_VERSION="8\.12\.8";/);
   assert.match(fs.readFileSync(path.join(__dirname,"../sw.js"),"utf8"),/const VERSION = "v74";/);
+});
+
+/* ---------- 4. licence line: only under the drawn e-stamp ---------- */
+test("no licence line under an uploaded stamp (it carries its own); the line stays for the drawn e-stamp",()=>{
+  const prints=source.split("\"رقم الرخصة: \"+lic").length-1;
+  assert.equal(prints,1,"exactly one licence print remains in app.js");
+  const up=source.indexOf("drawImage(st,"),cap=source.indexOf("\"ختم إلكتروني\""),licAt=source.indexOf("\"رقم الرخصة: \"+lic");
+  assert.ok(up>-1&&cap>up&&licAt>cap,"the remaining licence print sits in the drawn-stamp path, after its caption");
 });
