@@ -116,7 +116,7 @@ test('OCR assets are bundled locally and exposed in sw.js',()=>{
     assert.ok(fs.existsSync(path.join(root,rel)),rel+' exists');
     assert.ok(sw.includes('./'+rel),'sw.js exposes '+rel);
   }
-  assert.match(sw,/const VERSION = "v74";/);
+  assert.match(sw,/const VERSION = "v75";/);
   const wrapper=fs.readFileSync(path.join(root,'ocr/ocr-worker.js'),'utf8');
   assert.ok(wrapper.includes('eng.traineddata.gz'),'wrapper answers the traineddata fetch');
   assert.ok(wrapper.includes('eng.traineddata.gz.b64'),'wrapper decodes the bundled base64 data');

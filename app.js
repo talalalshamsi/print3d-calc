@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="8.12.8";
+const APP_VERSION="8.12.9";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -9,8 +9,8 @@ const COLS=["var(--acc)","var(--teal)","var(--ylw)","#8a949a","var(--blu)","var(
 const K={old:"p3dcalc_v1",set:"p3dcalc_set_v4",mats:"p3dcalc_mats_v1",prn:"p3dcalc_printers_v1",spl:"p3dcalc_spools_v1",logo:"p3dcalc_logo_v1",draft:"p3dcalc_draft_v1",jobs:"p3dcalc_jobs_v1",log:"p3dcalc_log_v1",shop:"p3dcalc_shop_v1",prod:"p3dcalc_products_v1",exp:"p3dcalc_expenses_v1",inv:"p3dcalc_invoices_v1",pro:"p3dcalc_pro_v1",audit:"p3dcalc_audit_v1"};
 const PRO=IncProCore;
 const SET_DEF={kwh:"0.38",labRate:"40",fail:"10",flow:"8",cur:"درهم",round:"1",lowG:"300",emptyG:"250",shopName:"",shopLine:"",
-  minOrder:"20",targetPH:"8",rushPct:"25",rushDays:"2",q1:"10",d1:"5",q2:"25",d2:"10",q3:"50",d3:"15",lastBackup:0,shopWa:"",customFee:"10",refPct:"10",workHours:"12",vat:"0",trn:"",invPrefix:"INV",invNote:"",shopAddr:"",minMargin:"25",purgeG:"1.5",payInfo:"",license:"",stamp:""};
-const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine","minOrder","targetPH","rushPct","rushDays","q1","d1","q2","d2","q3","d3","shopWa","customFee","refPct","workHours","vat","trn","invPrefix","invNote","shopAddr","minMargin","purgeG","payInfo","license"];
+  minOrder:"20",targetPH:"8",rushPct:"25",rushDays:"2",q1:"10",d1:"5",q2:"25",d2:"10",q3:"50",d3:"15",lastBackup:0,shopWa:"",customFee:"10",refPct:"10",workHours:"12",vat:"0",trn:"",invPrefix:"INV",invNote:"",shopAddr:"",minMargin:"25",purgeG:"1.5",payInfo:"",license:"",stamp:"",legalName:"INCIRA FOR DESIGN SERVICES",shopCity:"Al Ain",shopEmirate:"Abu Dhabi",shopCountry:"الإمارات"};
+const IN_IDS=["kwh","labRate","fail","flow","cur","round","emptyG","shopName","shopLine","minOrder","targetPH","rushPct","rushDays","q1","d1","q2","d2","q3","d3","shopWa","customFee","refPct","workHours","vat","trn","invPrefix","invNote","shopAddr","minMargin","purgeG","payInfo","license","legalName","shopCity","shopEmirate","shopCountry"];
 const PRN_DEF=()=>[{id:uid(),name:"Creality SparkX i7",watt:150,price:2500,life:5000,maint:0.2}];
 const STATUS=PRO.STATUS;
 const NEXT=PRO.NEXT;
@@ -92,7 +92,7 @@ const QUOTE_DEFAULTS=Object.freeze({labMin:"20",extra:"5",margin:"60"});
 function newDraft(){
   const prev=draft||{};
   const printer=printers.find(p=>p.id===prev.printer)||printers[0];
-  return {editId:"",name:"",phone:"",due:"",paid:"",printer:printer?.id||"",parts:[newPart()],...QUOTE_DEFAULTS};
+  return {editId:"",name:"",phone:"",due:"",paid:"",custAddr:"",custEmirate:"",printer:printer?.id||"",parts:[newPart()],...QUOTE_DEFAULTS};
 }
 const matMin=m=>m.min!=null&&m.min!==""?num(m.min):num(S.lowG,300);
 const matByName=n=>mats.find(m=>m.n===n);
@@ -524,6 +524,7 @@ $("fromProd").onclick=()=>{
 
 function fillTop(){
   $("jobName").value=draft.name;$("phone").value=draft.phone;$("due").value=draft.due;$("paid").value=draft.paid;
+  $("custAddr").value=draft.custAddr||"";$("custEmirate").value=draft.custEmirate||"";
   $("disc").value=draft.disc||"";$("purge").value=draft.purge||"";$("customOn").checked=!!draft.custom;
   $("labMin").value=draft.labMin;$("extra").value=draft.extra;$("margin").value=Math.min(300,num(draft.margin,60));
   $("printer").innerHTML=printers.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
@@ -533,7 +534,7 @@ function fillTop(){
   const seen=new Map();for(const j of jobs)if(j.name&&!seen.has(j.name))seen.set(j.name,j.phone||"");
   $("custList").innerHTML=[...seen.keys()].slice(0,60).map(n=>`<option value="${esc(n)}"></option>`).join("");
 }
-for(const id of ["jobName","phone","due","printer","labMin","extra","margin","paid","disc","purge"]){
+for(const id of ["jobName","phone","due","custAddr","custEmirate","printer","labMin","extra","margin","paid","disc","purge"]){
   const key={jobName:"name"}[id]||id;
   $(id).addEventListener("input",()=>{draft[key]=$(id).value;saveDraft();recalc()});
 }
@@ -640,7 +641,7 @@ function parseServicePaste(text,type){
 function openServiceDraft(type,label){
   if(storageBlocked||roleBlocksView("calc")||!Object.hasOwn(SERVICE_FIELDS,type))return;
   const fields=SERVICE_FIELDS[type];
-  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>رسالة العميل من واتساب (للتعبئة التلقائية)<textarea data-paste rows="3" placeholder="الصق رسالة الطلب كاملة هنا ثم اضغط «تعبئة الحقول من النص»"></textarea></label><button class="btn2" type="button" data-paste-fill>تعبئة الحقول من النص</button><p class="note" data-paste-hint role="status" hidden></p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'"'+(SERVICE_DATE_LABEL.test(x)?' type="date"':'')+' maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><label>تكلفة الخدمة المباشرة (دون المخزون)<input data-cost type="number" min="0" step="0.01"></label><p class="form-err" data-form-err role="alert" hidden></p><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
+  sheet(label+' — مسودة', '<p class="note">مسودة خدمة محلية، لا تخصم المخزون ولا تصدر فاتورة بعد.</p><label>رسالة العميل من واتساب (للتعبئة التلقائية)<textarea data-paste rows="3" placeholder="الصق رسالة الطلب كاملة هنا ثم اضغط «تعبئة الحقول من النص»"></textarea></label><button class="btn2" type="button" data-paste-fill>تعبئة الحقول من النص</button><p class="note" data-paste-hint role="status" hidden></p><label>اسم العميل<input data-name maxlength="120"></label><label>الهاتف<input data-phone type="tel" maxlength="40"></label><label>عنوان العميل (اختياري)<input data-custaddr maxlength="120"></label><label>إمارة العميل (اختياري)<input data-custemirate maxlength="40"></label><label>التسليم<input data-due type="date"></label>'+fields.map((x,i)=>'<label>'+esc(x)+'<input data-field="'+i+'"'+(SERVICE_DATE_LABEL.test(x)?' type="date"':'')+' maxlength="300"></label>').join("")+'<label>السعر<input data-price type="number" min="0" step="0.01"></label><label>العربون<input data-paid type="number" min="0" step="0.01"></label><label>تكلفة الخدمة المباشرة (دون المخزون)<input data-cost type="number" min="0" step="0.01"></label><p class="form-err" data-form-err role="alert" hidden></p><button class="btn2 pri2" type="button" data-save>حفظ المسودة</button>',body=>{
     const v=k=>body.querySelector('[data-'+k+']').value.trim();
     const el=k=>body.querySelector('[data-'+k+']');
     body.querySelector("[data-paste-fill]").onclick=()=>{
@@ -672,7 +673,7 @@ function openServiceDraft(type,label){
       const p=problem();
       if(p){showFormErr(body,p);toast("راجع الاسم والسعر والعربون والتكلفة");return}
       const name=v("name"),price=Number(v("price")),paid=Number(v("paid")),cost=Number(v("cost"));
-      const now=Date.now(),record={id:uid(),type,name,phone:v("phone"),due:v("due"),price,paid,cost,fields:fields.map((label,i)=>({label,value:body.querySelector('[data-field="'+i+'"]').value.trim()})),created:now,user:pro.cur,workflowStage:"draft",workflowHistory:[{from:"",to:"draft",at:now,reason:""}]};
+      const now=Date.now(),record={id:uid(),type,name,phone:v("phone"),custAddr:v("custaddr"),custEmirate:v("custemirate"),due:v("due"),price,paid,cost,fields:fields.map((label,i)=>({label,value:body.querySelector('[data-field="'+i+'"]').value.trim()})),created:now,user:pro.cur,workflowStage:"draft",workflowHistory:[{from:"",to:"draft",at:now,reason:""}]};
       const before=clone(pro);
       try{if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];pro.serviceDrafts.push(record);savePro()}catch(e){pro=before;return}
       closeSheet();openServiceDraftSaved(record,label);
@@ -2425,12 +2426,12 @@ function commitJob(q){
     delete draft.reprice;
     if(ex){
       if(stockChanged)restoreStock(ex,true);
-      Object.assign(ex,{name,phone:draft.phone,due:draft.due,paid:num(draft.paid),d:clone(draft),R:preserved?storedResult(ex.R,draft):strip(R)});
+      Object.assign(ex,{name,phone:draft.phone,custAddr:draft.custAddr||"",custEmirate:draft.custEmirate||"",due:draft.due,paid:num(draft.paid),d:clone(draft),R:preserved?storedResult(ex.R,draft):strip(R)});
       if(stockChanged)useStock(ex,true);
       histAdd(ex,`تعديل الطلب${preserved?"":` · السعر ${fmt(ex.R.total,2)} ${ex.R.cur}`}${stockChanged?" · تعدّل خصم المخزون":""}`);
     }else{
       const id=uid();draft.editId=id;
-      const nj={id,name,phone:draft.phone,due:draft.due,date:today(),st:"new",paid:num(draft.paid),d:clone(draft),R:strip(R),hist:[]};
+      const nj={id,name,phone:draft.phone,custAddr:draft.custAddr||"",custEmirate:draft.custEmirate||"",due:draft.due,date:today(),st:"new",paid:num(draft.paid),d:clone(draft),R:strip(R),hist:[]};
       if(typeof draft.webId==="string"&&draft.webId)nj.webId=draft.webId.slice(0,64);
       jobs.unshift(nj);histAdd(nj,`إنشاء الطلب · ${fmt(nj.R.total,2)} ${nj.R.cur}`);
     }
@@ -4084,10 +4085,22 @@ function unvoidDocument(d){
    yet adds no line at all. ordLabel itself lives with the services
    code above. */
 const docOrdRef=d=>{const rec=d&&d.job?jobs.find(x=>x.id===d.job):d&&d.svc?svcById(d.svc):null;return rec?ordLabel(rec):""};
+/* UAE e-invoice document completeness (V8.12.8): the seller's registered
+   name and address parts from settings, joined on one line. Empty when
+   the owner cleared them all — documents then render exactly as before. */
+const sellerLine=()=>{const loc=[S.shopEmirate,S.shopCity].map(v=>String(v||"").trim()).filter(Boolean).join(" - ");return [String(S.legalName||"").trim(),loc].filter(Boolean).join("\n")};
+/* The buyer address lines of the order a document belongs to (optional
+   fields on the job / service record, captured beside name and phone). */
+const docBuyerAddr=d=>{const rec=d&&d.job?jobs.find(x=>x.id===d.job):d&&d.svc?svcById(d.svc):null;if(!rec)return[];return [rec.custAddr,rec.custEmirate].map(v=>String(v||"").trim()).filter(Boolean)};
+/* Payment means of an invoice: the distinct methods of its order's live
+   receipts, oldest first. Receipts carry their own method already. */
+const docPayMethods=d=>{if(!d||d.kind!=="inv")return"";const seen=[];for(const x of invs.slice().reverse())if(x.kind==="rcp"&&!x.void&&((d.job&&x.job===d.job)||(d.svc&&x.svc===d.svc))){const m=String(x.method||"").trim();if(m&&!seen.includes(m))seen.push(m)}return seen.join("، ")};
 function docText(d){
   const m=v=>fmt(v,2)+" "+d.cur, L=[`${docTitle(d)} ${d.no}`+(S.shopName?`\n${S.shopName}`:"")];
+  const sl=sellerLine();if(sl)L[0]+="\n"+sl;
   if(d.void)L.push("⚠️ ملغاة");
   L.push(`التاريخ: ${d.t}`,`الزبون: ${d.name}`);
+  const ba=docBuyerAddr(d);if(ba.length)L.push(...ba);
   const ordRef=docOrdRef(d);if(ordRef)L.push(`مرجع الطلب: ${ordRef}`);
   L.push("");
   if(d.kind==="rcp"){
@@ -4100,6 +4113,7 @@ function docText(d){
     if(d.vatPct>0)L.push(`المبلغ قبل الضريبة: ${m(d.sub)}`,`ضريبة القيمة المضافة ${fmt(d.vatPct,0)}%: ${m(d.vat)}`);
     L.push(`الإجمالي: ${m(d.total)}`);
     if(d.paid>0)L.push(d.paid>=d.total-0.005?"مدفوع بالكامل ✓":`المدفوع: ${m(d.paid)} · الباقي: ${m(d.total-d.paid)}`);
+    const pm=docPayMethods(d);if(pm)L.push(`طريقة الدفع: ${pm}`);
     if(d.trn)L.push(`الرقم الضريبي: ${d.trn}`);
   }
   if(S.shopLine)L.push("",S.shopLine);
@@ -4110,9 +4124,7 @@ async function docCanvas(d,style="ivory"){
   try{await Promise.all([...[400,500,700].map(w=>document.fonts.load(`${w} 20px "Tajawal"`,"فاتورة")),document.fonts.load('700 20px "Amiri"',"فاتورة")])}catch(e){}
   const B=PRO.INVOICE_THEMES[style]||PRO.INVOICE_THEMES.ivory;
   const W=1240,P=90,F='"Tajawal","Plex Ar", system-ui, sans-serif',isR=d.kind==="rcp";
-  const rows=isR?0:d.lines.length*86+d.adj.length*56;
-  const H=Math.max(1754,(isR?1180:900+rows+(d.vatPct>0?120:0)+(d.paid>0?120:0))+(S.invNote?60:0)+180+300);
-  const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
+  const c=document.createElement("canvas");const x=c.getContext("2d");
   const T=(s,X,Y,o={})=>{x.font=`${o.w||400} ${o.s||26}px ${o.f||F}`;x.fillStyle=o.c||B.text;x.textAlign=o.a||"right";x.direction=o.ltr?"ltr":"rtl";const sg=o.ltr?[]:String(s).split(/(@[\w.]+)/).filter(Boolean);
     if(sg.length<2){x.fillText(String(s),X,Y);x.direction="rtl";return}
     const ws=sg.map(g=>x.measureText(g).width),tw=ws.reduce((a,b)=>a+b,0);let r=x.textAlign==="right"?X:x.textAlign==="center"?X+tw/2:X+tw;
@@ -4124,9 +4136,37 @@ async function docCanvas(d,style="ivory"){
   void mix;void tint;
   // INCIRA brand palette (spec §8, §11) whatever the logo colours are.
   const th={hd:B.hd,name:B.ink,sub:B.mut,title:B.ink,no:B.ink,dt:B.mut,box:B.box,tot:B.tot,line:B.line};
+  /* Organized Arabic layout (V8.12.9 design): zones flow top to bottom —
+     header band, info strip, buyer box, items table, totals, then the
+     stamp/QR zone right after the totals. Nothing is anchored to the
+     page bottom, so a short document has no dead void in the middle.
+     The whole plan is measured first (pure arithmetic on the content),
+     then drawn in one pass with the same numbers. */
+  const sl=sellerLine(),slN=sl?sl.split("\n").length:0;
+  const oref=docOrdRef(d),pm=isR?"":docPayMethods(d),ba=docBuyerAddr(d);
+  const hasTrn=!isR&&!!d.trn,hasDue=!isR&&!!d.due;
+  const hdExtra=slN+(hasTrn?1:0);
+  const HH=(ink&&wide?290:250)+(hdExtra?38*hdExtra+18:0);
+  const strip=[["رقم المستند",d.no,1],["التاريخ",d.t,1]];
+  if(oref)strip.push(["مرجع الطلب",oref,1]);
+  if(pm)strip.push(["طريقة الدفع",pm,0]);
+  const stripY=HH+34,buyerY=stripY+88+34;
+  const buyerH=96+(d.phone?44:0)+ba.length*36+26;
+  const tableY=buyerY+buyerH+36;
+  const tableH=isR?58+92+5*56:58+d.lines.length*86+d.adj.length*56;
+  const tableBottom=tableY+tableH;
+  const totalsH=isR?74:(d.vatPct>0?104:0)+96+(d.paid>0?106:0)+10;
+  const bottomY=(isR?tableBottom:tableBottom+40+totalsH)+56;
+  let endY=bottomY+380+6;
+  if(S.invNote)endY+=46;
+  if(S.shopLine)endY+=46;
+  endY+=58;
+  const H=endY+40;
+  c.width=W;c.height=H;
   x.fillStyle=B.bg;x.fillRect(0,0,W,H);
   if(style==="print"){x.strokeStyle=B.line;x.lineWidth=3;x.strokeRect(30,30,W-60,H-60)}
-  const HH=ink&&wide?290:250;x.fillStyle=th.hd;x.fillRect(0,0,W,HH);
+  /* 1 — header band: seller identity on the right, a light document box on the left. */
+  x.fillStyle=th.hd;x.fillRect(0,0,W,HH);
   if(th.line){x.fillStyle=th.line;x.fillRect(0,HH,W,4)}
   let tx=W-P;
   if(lg){const bw=ink?330:130,bh=ink?170:130,r=Math.min(bw/lg.width,bh/lg.height),w=lg.width*r,h=lg.height*r;
@@ -4134,71 +4174,104 @@ async function docCanvas(d,style="ivory"){
     else{x.drawImage(lg,W-P-w,125-h/2,w,h);tx=W-P-w-36}}
   let hy=160;
   if(ink&&wide)hy=262;else T(S.shopName||"طباعة ثلاثية الأبعاد",tx,115,{w:700,s:44,c:th.name});
-T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,{s:24,c:th.sub});hy+=38;
-  if(!isR&&d.trn)T(`الرقم الضريبي: ${d.trn}`,tx,hy,{s:24,c:th.sub});
-  T(docTitle(d),P,115,{w:700,s:48,c:th.title,a:"left",f:'"Amiri","Tajawal",serif'});
-  T(isR?"RECEIPT VOUCHER":d.vatPct>0?"TAX INVOICE":"INVOICE",P,62,{w:600,s:20,c:th.dt,a:"left",ltr:true}); // bilingual (spec §18)
-  T(d.no,P,165,{w:600,s:30,c:th.no,a:"left",ltr:true});
-  T(d.t,P,205,{s:24,c:th.dt,a:"left",ltr:true});
-  let y=HH+80;
-  T(isR?"استلمنا من · Received from":"إلى · Bill to",W-P,y,{s:24,c:B.mut});
-  T(d.name||"—",W-P,y+48,{w:700,s:38});
-  if(d.phone)T(d.phone,W-P,y+92,{s:26,c:"#5f6b72",ltr:true,a:"right"});
-  const oref=docOrdRef(d);if(oref)T(`مرجع الطلب: ${oref}`,W-P,y+128,{s:24,c:"#5f6b72"});
-  if(!isR&&d.due){T("موعد التسليم · Due",P,y,{s:24,c:B.mut,a:"left"});T(d.due,P,y+48,{w:600,s:30,a:"left",ltr:true})}
-  y+=150;
+  T(String(S.shopAddr||"").trim()||"طباعة ثلاثية الأبعاد",tx,hy,{s:24,c:th.sub});hy+=38;
+  if(sl){for(const ln of sl.split("\n")){T(ln,tx,hy,{s:22,c:th.sub});hy+=38}}
+  if(hasTrn)T(`الرقم الضريبي: ${d.trn}`,tx,hy,{s:24,c:th.sub});
+  x.fillStyle=B.bg;roundRect(x,P,30,340,HH-60,16);x.fill();
+  x.strokeStyle=B.line;x.lineWidth=2;roundRect(x,P,30,340,HH-60,16);x.stroke();
+  const bc0=30+Math.round((HH-60-156)/2)+18; // the box's text block is vertically centred in the box (owner)
+  T(isR?"RECEIPT VOUCHER":d.vatPct>0?"TAX INVOICE":"INVOICE",P+24,bc0,{w:600,s:18,c:th.dt,a:"left",ltr:true}); // bilingual (spec §18)
+  T(docTitle(d),P+24,bc0+50,{w:700,s:40,c:th.title,a:"left",f:'"Amiri","Tajawal",serif'});
+  T(d.no,P+24,bc0+94,{w:600,s:28,c:th.no,a:"left",ltr:true});
+  T(d.t,P+24,bc0+132,{s:23,c:th.dt,a:"left",ltr:true});
+  /* 2 — info strip: small bordered boxes, only the ones with values. */
+  const sgap=16,sbw=(W-2*P-(strip.length-1)*sgap)/strip.length;
+  strip.forEach(([k,v,ltr],i)=>{
+    const bx=W-P-sbw-i*(sbw+sgap);
+    x.fillStyle=th.box;roundRect(x,bx,stripY,sbw,88,14);x.fill();
+    x.strokeStyle=B.line;x.lineWidth=2;roundRect(x,bx,stripY,sbw,88,14);x.stroke();
+    T(k,bx+sbw-18,stripY+34,{s:20,c:B.mut});
+    T(v,bx+sbw-18,stripY+72,{w:700,s:25,c:B.text,ltr:!!ltr});
+  });
+  /* 3 — buyer box. */
+  x.strokeStyle=B.line;x.lineWidth=2;roundRect(x,P,buyerY,W-2*P,buyerH,18);x.stroke();
+  T(isR?"استلمنا من · Received from":"إلى · Bill to",W-P-28,buyerY+42,{s:22,c:B.mut});
+  let by=buyerY+96;
+  T(d.name||"—",W-P-28,by,{w:700,s:36});
+  if(d.phone){by+=44;T(d.phone,W-P-28,by,{s:26,c:"#5f6b72",ltr:true,a:"right"})}
+  for(const l of ba){by+=36;T(l,W-P-28,by,{s:24,c:"#5f6b72"})}
+  if(hasDue){T("موعد التسليم · Due",P+28,buyerY+42,{s:22,c:B.mut,a:"left"});T(d.due,P+28,buyerY+96,{w:600,s:28,a:"left",ltr:true})}
+  /* 4 — items table: filled burgundy header, soft alternating rows. */
+  const cQ=560,cU=380;
+  x.fillStyle=B.ink;x.fillRect(P,tableY,W-2*P,58);
   if(isR){
-    x.fillStyle=th.box;roundRect(x,P,y,W-2*P,190,26);x.fill();
-    T("مبلغ وقدره · Amount",W-P-40,y+70,{s:28,c:B.mut});
-    T(M(d.amt),P+40,y+125,{w:700,s:72,c:th.tot,a:"left",ltr:true});
-    T(d.for,W-P-40,y+140,{w:600,s:32});
-    y+=260;
+    T("بيان · Details",W-P-20,tableY+40,{w:700,s:23,c:"#fff"});
+    T("المبلغ · Amount",P+20,tableY+40,{w:700,s:23,c:"#fff",a:"left"});
+    let ry=tableY+58;
+    x.fillStyle=th.box;x.fillRect(P,ry,W-2*P,92);
+    T(d.for,W-P-20,ry+58,{w:600,s:30});
+    T(M(d.amt),P+20,ry+62,{w:700,s:46,c:th.tot,a:"left",ltr:true});
+    ry+=92;hr(ry);
     const kv=[["طريقة الدفع",d.method],["عن",`طلب: ${d.name}`],["إجمالي الطلب",M(d.total)],["المدفوع لحد الحين",M(d.paid)],["الباقي",d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع بالكامل ✓"]];
-    for(const [k,v] of kv){T(k,W-P,y,{s:28,c:"#5f6b72"});T(v,P,y,{w:600,s:30,a:"left"});y+=26;hr(y);y+=54}
-    y+=70;T("التوقيع",W-P,y,{s:26,c:"#5f6b72"});x.strokeStyle="#9aa6ac";x.lineWidth=2;x.beginPath();x.moveTo(W-P-120,y+4);x.lineTo(W-P-520,y+4);x.stroke();
+    kv.forEach(([k,v],i)=>{
+      if(i%2){x.fillStyle=th.box;x.fillRect(P,ry,W-2*P,56)}
+      T(k,W-P-20,ry+38,{s:26,c:"#5f6b72"});
+      T(v,P+20,ry+38,{w:600,s:28,a:"left"});
+      ry+=56;hr(ry);
+    });
+    x.strokeStyle=B.line;x.lineWidth=2;x.strokeRect(P,tableY,W-2*P,tableH);
+    const sy=tableBottom+58;
+    T("التوقيع",W-P,sy,{s:26,c:"#5f6b72"});x.strokeStyle="#9aa6ac";x.lineWidth=2;x.beginPath();x.moveTo(W-P-120,sy+4);x.lineTo(W-P-520,sy+4);x.stroke();
   }else{
-    const cQ=560,cU=380;
-    T("الوصف · Item",W-P,y,{s:24,c:B.mut});T("الكمية · Qty",cQ,y,{s:22,c:B.mut,a:"center"});T("الوحدة · Unit",cU,y,{s:22,c:B.mut,a:"center"});T("المبلغ · Amount",P,y,{s:22,c:B.mut,a:"left"});
-    y+=24;hr(y,"#c9d1d6");
-    for(const l of d.lines){
-      y+=50;T(l.d.length>34?l.d.slice(0,33)+"…":l.d,W-P,y,{w:600,s:30});T(l.m,W-P,y+32,{s:22,c:"#5f6b72"});
-      T(l.q,cQ,y,{w:600,s:30,a:"center",ltr:true});T(fmt(l.amt/l.q,2),cU,y,{s:28,a:"center",ltr:true});T(fmt(l.amt,2),P,y,{w:600,s:30,a:"left",ltr:true});
-      y+=36;hr(y);
+    T("الوصف · Item",W-P-20,tableY+40,{w:700,s:23,c:"#fff"});T("الكمية · Qty",cQ,tableY+40,{w:700,s:22,c:"#fff",a:"center"});T("الوحدة · Unit",cU,tableY+40,{w:700,s:22,c:"#fff",a:"center"});T("المبلغ · Amount",P+20,tableY+40,{w:700,s:22,c:"#fff",a:"left"});
+    let ry=tableY+58;
+    d.lines.forEach((l,i)=>{
+      if(i%2){x.fillStyle=th.box;x.fillRect(P,ry,W-2*P,86)}
+      T(l.d.length>34?l.d.slice(0,33)+"…":l.d,W-P-20,ry+48,{w:600,s:30});T(l.m,W-P-20,ry+80,{s:22,c:"#5f6b72"});
+      T(l.q,cQ,ry+48,{w:600,s:30,a:"center",ltr:true});T(fmt(l.amt/l.q,2),cU,ry+48,{s:28,a:"center",ltr:true});T(fmt(l.amt,2),P+20,ry+48,{w:600,s:30,a:"left",ltr:true});
+      ry+=86;hr(ry);
+    });
+    for(const a of d.adj){
+      T(a.d,W-P-20,ry+38,{s:26,c:"#5f6b72"});T((a.amt<0?"− ":"+ ")+fmt(Math.abs(a.amt),2),P+20,ry+38,{s:28,a:"left",ltr:true,c:a.amt<0?"#1a8a5a":"#172026"});
+      ry+=56;hr(ry);
     }
-    for(const a of d.adj){y+=40;T(a.d,W-P,y,{s:26,c:"#5f6b72"});T((a.amt<0?"− ":"+ ")+fmt(Math.abs(a.amt),2),P,y,{s:28,a:"left",ltr:true,c:a.amt<0?"#1a8a5a":"#172026"});y+=16;hr(y)}
-    y+=60;const bx=P,bw=560;
-    if(d.vatPct>0){T("المبلغ قبل الضريبة",bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.sub,2),bx,y,{w:600,s:28,a:"left",ltr:true});y+=52;
-      T(`ضريبة القيمة المضافة ${fmt(d.vatPct,0)}%`,bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.vat,2),bx,y,{w:600,s:28,a:"left",ltr:true});y+=30}
-    x.fillStyle=th.box;roundRect(x,bx-24,y,bw+48,110,22);x.fill();
-    T(d.vatPct>0?"الإجمالي شامل الضريبة · Total incl. VAT":"الإجمالي · Total",bx+bw,y+66,{w:600,s:24});T(M(d.total),bx,y+72,{w:700,s:46,c:th.tot,a:"left",ltr:true});y+=110;
-    if(d.paid>0){y+=56;T("المدفوع",bx+bw,y,{s:26,c:"#5f6b72"});T(fmt(d.paid,2),bx,y,{w:600,s:28,a:"left",ltr:true});
-      y+=52;T("الباقي",bx+bw,y,{w:600,s:28});T(d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع ✓",bx,y,{w:700,s:30,a:"left",c:d.total-d.paid>0.005?"#172026":"#1a8a5a"})}
+    x.strokeStyle=B.line;x.lineWidth=2;x.strokeRect(P,tableY,W-2*P,tableH);
+    /* 5 — totals: a right-aligned stacked column, total first as a burgundy bar. */
+    let ty=tableBottom+40;const colX=W-P-560;
+    if(d.vatPct>0){T("المبلغ قبل الضريبة",W-P,ty+34,{s:26,c:"#5f6b72"});T(fmt(d.sub,2),colX,ty+34,{w:600,s:28,a:"left",ltr:true});ty+=52;
+      T(`ضريبة القيمة المضافة ${fmt(d.vatPct,0)}%`,W-P,ty+34,{s:26,c:"#5f6b72"});T(fmt(d.vat,2),colX,ty+34,{w:600,s:28,a:"left",ltr:true});ty+=52}
+    x.fillStyle=B.ink;roundRect(x,colX-24,ty,584,96,16);x.fill();
+    T(d.vatPct>0?"الإجمالي شامل الضريبة · Total incl. VAT":"الإجمالي · Total",W-P-20,ty+60,{w:600,s:24,c:"#fff"});
+    T(M(d.total),colX-4,ty+66,{w:700,s:44,c:"#fff",a:"left",ltr:true});ty+=96;
+    if(d.paid>0){ty+=54;T("المدفوع",W-P,ty,{s:26,c:"#5f6b72"});T(fmt(d.paid,2),colX,ty,{w:600,s:28,a:"left",ltr:true});
+      ty+=52;T("الباقي",W-P,ty,{w:600,s:28});T(d.total-d.paid>0.005?M(d.total-d.paid):"مدفوع ✓",colX,ty,{w:700,s:30,a:"left",c:d.total-d.paid>0.005?"#172026":"#1a8a5a"})}
   }
-  await docStampQR(x,d,B,W,H,P,T);
+  /* 6 — stamp + QR zone, flowing right after the totals. */
+  await docStampQR(x,d,B,W,P,T,bottomY);
   if(d.void){x.save();x.translate(W/2,H/2);x.rotate(-0.35);x.strokeStyle="rgba(210,59,59,.75)";x.lineWidth=8;roundRect(x,-260,-90,520,180,24);x.stroke();T("ملغاة",0,40,{w:700,s:110,c:"rgba(210,59,59,.75)",a:"center"});x.restore()}
-  let fy=H-150;
-  if(S.invNote){T(S.invNote,W/2,fy,{s:24,c:"#5f6b72",a:"center"});fy+=46}
-  if(S.shopLine)T(S.shopLine,W/2,fy,{s:24,c:"#5f6b72",a:"center"});
-  T(isR?"شكراً لتعاملكم معنا":"شكراً لطلبكم 🙏",W/2,H-50,{s:22,c:"#9aa6ac",a:"center"});
+  let fy=bottomY+386;
+  if(S.invNote){T(S.invNote,W/2,fy+24,{s:24,c:"#5f6b72",a:"center"});fy+=46}
+  if(S.shopLine){T(S.shopLine,W/2,fy+24,{s:24,c:"#5f6b72",a:"center"});fy+=46}
+  T(isR?"شكراً لتعاملكم معنا":"شكراً لطلبكم 🙏",W/2,fy+30,{s:22,c:"#9aa6ac",a:"center"});
   return c;
 }
-// Shop stamp (the owner's uploaded image, else a drawn e-stamp) + license number + a QR with the document facts.
-async function docStampQR(x,d,B,W,H,P,T){
-  const cy=H-360,qs=220;
+// Shop stamp (the owner's uploaded image, else a drawn e-stamp) + a QR with the document facts.
+// Drawn inside the flow zone that starts at topY: QR at the left, the stamp centered (sx = W/2).
+async function docStampQR(x,d,B,W,P,T,topY){
+  const qs=220;
   try{
     await loadScript("qrcode.min.js");
     const qr=qrcode(0,"M");qr.addData(unescape(encodeURIComponent(PRO.invoiceQRText(d,S.shopName||"INCIRA"))),"Byte");qr.make(); // UTF-8 bytes, same as the test
-    const n=qr.getModuleCount(),cell=Math.floor(qs/(n+8)),size=cell*(n+8),qx=P,qy=cy-size/2;
+    const n=qr.getModuleCount(),cell=Math.floor(qs/(n+8)),size=cell*(n+8),qx=P,qy=topY;
     x.fillStyle="#fff";x.fillRect(qx,qy,size,size);x.fillStyle="#111";
     for(let r=0;r<n;r++)for(let c=0;c<n;c++)if(qr.isDark(r,c))x.fillRect(qx+(c+4)*cell,qy+(r+4)*cell,cell,cell);
     T("امسح للتحقق من الرقم والمبلغ",qx+size/2,qy+size+34,{s:20,c:B.mut,a:"center"});
   }catch(e){}
-  const sx=W/2,r=118,lic=String(S.license||"").trim().slice(0,40);
+  const sx=W/2,cy=topY+150,r=118,lic=String(S.license||"").trim().slice(0,40);
   const st=typeof S.stamp==="string"&&S.stamp.startsWith("data:image/")?await loadImg(S.stamp):null;
   if(st){
     const size=2*r+28,ratio=st.width&&st.height?st.width/st.height:1,w=ratio>=1?size:size*ratio,h=ratio>=1?size/ratio:size;
     x.save();x.globalAlpha=d.void?0.35:1;x.drawImage(st,sx-w/2,cy-h/2,w,h);x.restore();
-    if(lic)T("رقم الرخصة: "+lic,sx,cy+r+44,{s:20,c:B.mut,a:"center"});
     return;
   }
   x.save();x.globalAlpha=d.void?0.35:0.85;x.strokeStyle=B.ink;x.lineWidth=5;x.beginPath();x.arc(sx,cy,r,0,Math.PI*2);x.stroke();
@@ -4718,7 +4791,7 @@ $("impFile").addEventListener("change",async e=>{
 });
 $("reset").onclick=()=>{
   const prev={S:clone(S),mats:clone(mats),printers:clone(printers)};
-  S={...SET_DEF,shopName:S.shopName,shopLine:S.shopLine,shopWa:S.shopWa,shopAddr:S.shopAddr,vat:S.vat,trn:S.trn,invPrefix:S.invPrefix,invNote:S.invNote,payInfo:S.payInfo,license:S.license,stamp:S.stamp,lastBackup:S.lastBackup};mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]}));
+  S={...SET_DEF,shopName:S.shopName,shopLine:S.shopLine,shopWa:S.shopWa,shopAddr:S.shopAddr,vat:S.vat,trn:S.trn,invPrefix:S.invPrefix,invNote:S.invNote,payInfo:S.payInfo,license:S.license,stamp:S.stamp,legalName:S.legalName,shopCity:S.shopCity,shopEmirate:S.shopEmirate,shopCountry:S.shopCountry,lastBackup:S.lastBackup};mats=MAT_DEF.map(m=>({n:m[0],d:m[1],p:m[2]}));
   const keep=printers[0];printers=PRN_DEF();printers[0].id=keep.id;printers[0].name=keep.name;
   saveAll();fillSettings();fillTop();renderParts();recalc();refreshAll();
   toast("رجعت الأسعار والإعدادات المبدئية (الطلبات والمخزون ما تأثروا)","تراجع",()=>{S=prev.S;mats=prev.mats;printers=prev.printers;saveAll();fillSettings();fillTop();renderParts();recalc();refreshAll()});

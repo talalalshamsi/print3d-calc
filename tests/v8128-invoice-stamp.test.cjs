@@ -2,8 +2,9 @@
 // V8.12.8 — the document stamp moves to the centre (Talal, 31 Dec 2026,
 // from the INC-101 invoice preview: «خلي الختم في النص»). Only the
 // stamp's anchor changes in docStampQR (sx = W/2 instead of the right
-// side); the QR block stays at the left margin, and the licence line
-// keeps rendering from S.license — nothing is hardcoded.
+// side); the QR block stays at the left margin. (Merged with #83: the
+// licence line renders only under the drawn e-stamp — an uploaded stamp
+// carries its own number, per the owner's «موجود فالختم وتحت الختم».)
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
@@ -35,6 +36,7 @@ function docSetup(opts={}){
     PRO,
     S:{shopName:"INCIRA",shopAddr:"",shopLine:"",invNote:"",license:opts.license??"CN-0000000",stamp:opts.stamp||""},
     jobs:[{id:"j1",name:"طلب",phone:"",ordNo:101}],
+    invs:[],
     svcById:()=>null,
     fmt:(v,d=2)=>Number(v).toFixed(d),
     docTitle:d=>d.kind==="rcp"?"سند قبض":"فاتورة",
@@ -81,13 +83,13 @@ test("receipt: the stamp is centred the same way",async()=>{
   assert.ok(ctx().calls.arc.some(a=>a.x===620&&a.r===118),"receipt stamp circle at x=620");
 });
 
-test("uploaded stamp image: drawn centred, licence line centred under it",async()=>{
+test("uploaded stamp image: drawn centred, NO licence line under it (owner's later rule: the stamp carries its own)",async()=>{
   const {sandbox,ctx}=docSetup({stamp:"data:image/png;base64,AAAA",loadImg:async src=>typeof src==="string"&&src.startsWith("data:image/")?{width:200,height:200}:null});
   await sandbox.docCanvas(invDoc);
   const imgs=ctx().calls.drawImage;
   assert.equal(imgs.length,1,"only the stamp image is drawn (no logo in this setup)");
   assert.equal(imgs[0].x,620-imgs[0].w/2,"stamp image horizontally centred on W/2");
-  assert.ok(ctx().calls.fillText.some(t=>t.s==="رقم الرخصة: CN-0000000"&&t.x===620),"licence line centred");
+  assert.ok(!ctx().calls.fillText.some(t=>/رقم الرخصة/.test(t.s)),"no licence line under an uploaded stamp");
 });
 
 test("no licence in settings: no licence line is invented",async()=>{
@@ -96,8 +98,8 @@ test("no licence in settings: no licence line is invented",async()=>{
   assert.ok(!ctx().calls.fillText.some(t=>/رقم الرخصة/.test(t.s)),"empty S.license renders no licence line");
 });
 
-test("source pins: stamp anchor is W/2 and the version moved to 8.12.8 / sw v74",()=>{
-  assert.match(source,/const sx=W\/2,r=118/);
-  assert.match(source,/const APP_VERSION="8\.12\.8";/);
-  assert.match(fs.readFileSync(path.join(__dirname,"../sw.js"),"utf8"),/const VERSION = "v74";/);
+test("source pins: stamp anchor is W/2 and the version moved to 8.12.9 / sw v75",()=>{
+  assert.match(source,/const sx=W\/2,cy=topY\+150,r=118/);
+  assert.match(source,/const APP_VERSION="8\.12\.9";/);
+  assert.match(fs.readFileSync(path.join(__dirname,"../sw.js"),"utf8"),/const VERSION = "v75";/);
 });
