@@ -4984,9 +4984,9 @@ function onDocClick(e,after){
   const b=e.target.closest("button[data-act]");if(!b)return;const li=b.closest("[data-doc]");if(!li)return;
   const d=invs.find(x=>x.id===li.dataset.doc);if(!d)return;
   if(b.dataset.act==="dpdf"||b.dataset.act==="dprint"||b.dataset.act==="dwa"){if(!allowed("view.invoices","عرض المستندات المالية"))return}
-  if(b.dataset.act==="dpdf")shareDoc(d,"ivory");
+  if(b.dataset.act==="dpdf")shopGate(()=>shareDoc(d,"ivory"));
   if(b.dataset.act==="dprint")shopGate(()=>shareDoc(d,"print"));
-  if(b.dataset.act==="dwa")docWA(d);
+  if(b.dataset.act==="dwa")shopGate(()=>docWA(d));
   if(b.dataset.act==="dvoid"){
     if(!allowed("void.invoice","إلغاء فاتورة"))return;
     // Approved documents never change silently: a void is logged with who and when, and the number is never reused.
