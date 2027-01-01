@@ -114,15 +114,22 @@ function newClient(){
   return s;
 }
 function ensureClient(s){if(!CLIENT_RE.test(s.client||""))s.client=newClient();return s.client}
-function emptyState(){return {v:2,client:"",on:false,initial:true,cursor:0,ver:{},sh:{},base:{},pending:{},refused:{},conflicts:[],quarantine:[],quarantined:0,held:[],heldOk:[],last:0,lastOk:0,paused:false,usage:null}}
+function emptyState(){return {v:2,financeProtocol:2,financeNegotiated:false,finLocks:{},finAwait:{},finIssue:null,client:"",on:false,initial:true,cursor:0,ver:{},sh:{},base:{},pending:{},refused:{},conflicts:[],quarantine:[],quarantined:0,held:[],heldOk:[],last:0,lastOk:0,paused:false,usage:null}}
 function loadState(raw){
   const s=emptyState();
   if(!isRec(raw))return s;
   s.on=raw.on===true;
   s.client=typeof raw.client==="string"&&CLIENT_RE.test(raw.client)?raw.client:"";
   s.initial=raw.initial!==false;
-  s.cursor=Number.isSafeInteger(raw.cursor)&&raw.cursor>=0?raw.cursor:0;
+  // An older cursor can have moved beyond money rows it did not know.
+  // Keep all prior per-record marks/pending work but replay the ledger.
+  s.cursor=raw.financeProtocol===2&&Number.isSafeInteger(raw.cursor)&&raw.cursor>=0?raw.cursor:0;
+  s.financeNegotiated=raw.financeNegotiated===true;
+  if(isRec(raw.finLocks))s.finLocks={...raw.finLocks};
+  if(isRec(raw.finAwait))s.finAwait={...raw.finAwait};
+  if(isRec(raw.finIssue)&&isRec(raw.finIssue.payload))s.finIssue=copy(raw.finIssue);
   for(const k of ["ver","sh","base","pending","refused"])if(isRec(raw[k]))for(const kind of KINDS)if(isRec(raw[k][kind]))s[k][kind]={...raw[k][kind]};
+  if(raw.financeProtocol!==2)for(const k of ["doc","exp","aud"])delete s.refused[k];
   for(const kind of Object.keys(s.pending))for(const id of Object.keys(s.pending[kind]))if(!Array.isArray(s.pending[kind][id]))delete s.pending[kind][id];
   s.conflicts=Array.isArray(raw.conflicts)?raw.conflicts.filter(isRec):[];
   s.quarantine=Array.isArray(raw.quarantine)?raw.quarantine.filter(isRec).slice(0,QUARANTINE_CAP):[];
@@ -223,12 +230,45 @@ const openConflicts=s=>s.conflicts.filter(c=>!c.resolved).length;
    ever inside a sum. */
 function finExcluded(s){
   const doc=new Set(),exp=new Set();
+  for(const a of Object.values(s.finAwait||{}))if(a&&FIN_KINDS.has(a.kind))(a.kind==="doc"?doc:exp).add(a.id);
+  for(const f of Object.values(s.finLocks||{}))if(f?.data?.open&&FIN_KINDS.has(f.data.kind))(f.data.kind==="doc"?doc:exp).add(f.data.target);
   for(const c of s.conflicts||[]){
     if(!c||c.resolved)continue;
     if(c.kind==="doc")doc.add(c.rid);
     else if(c.kind==="exp")exp.add(c.rid);
   }
   return {doc,exp};
+}
+function finLockRecord(s,cols,event){
+  if(!isRec(event)||event.kind!=="finlock"||typeof event.id!=="string"||!Number.isSafeInteger(event.version)||!isRec(event.data))return null;
+  const f=event.data,{kind,target:id}=f;
+  if(!FIN_KINDS.has(kind)||typeof id!=="string"||event.id!==kind+":"+id||typeof f.open!=="boolean")return null;
+  const prior=(s.finLocks||{})[event.id];
+  if(prior&&prior.version>=event.version)return null;
+  if(!isRec(s.finLocks))s.finLocks={};
+  if(s.finAwait)delete s.finAwait[event.id];
+  const cId="shared:"+event.id;
+  const local=find(cols,kind,id),canonical=f.canonical;
+  // Preserve an additional local variant before showing the canonical candidate.
+  // It remains in history, never silently written back to a held row.
+  const localHash=local?hashOf(local):null;
+  if(local&&(!canonical?.data||localHash!==hashOf(canonical.data))&&(!f.candidate||localHash!==hashOf(f.candidate)))addConflict(s,{kind,rid:id,note:"fin-local-preserved",mine:copy(local),resolved:true});
+  s.conflicts=s.conflicts.filter(c=>c.id!==cId);
+  for(const c of s.conflicts)if(c.kind===kind&&c.rid===id&&!c.resolved)c.resolved=true;
+  delete bucket(s,"pending",kind)[id];
+  if(canonical?.deleted||!canonical){
+    if(f.open&&validFor(kind,id,f.candidate)){put(cols,kind,id,copy(f.candidate));if(canonical)bucket(s,"ver",kind)[id]=canonical.version;else forget(s,kind,id)}
+    else{remove(cols,kind,id);forget(s,kind,id)}
+  }else if(validFor(kind,id,canonical.data)){
+    // Never replace a newer locally confirmed server version with an older
+    // embedded snapshot (pulls and responses may arrive out of order).
+    if((bucket(s,"ver",kind)[id]||0)<=canonical.version){
+      put(cols,kind,id,copy(canonical.data));markSynced(s,kind,id,canonical.version,canonical.data);
+    }
+  }else return null;
+  s.finLocks[event.id]=copy(event);
+  s.conflicts.unshift({id:cId,kind,rid:id,at:Date.now(),note:"fin-shared",mine:f.candidate||null,theirs:canonical?.deleted?null:canonical?.data||null,resolved:!f.open,shared:true,lockVersion:event.version});
+  return {kind,id,open:f.open};
 }
 function addConflict(s,c){
   s.conflicts.unshift({id:"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:Date.now(),...c});
@@ -275,12 +315,14 @@ function resendOf(kind,id,list){
 function diff(s,cols,{allowDeletes=false}={}){
   if(openConflicts(s)>=CONFLICT_STOP)return {ops:[],held:s.held,stopped:"conflicts",tooBig:[]};
   const ops=[],dels=[],tooBig=[],resends=[];
+  const heldFin=finExcluded({...s,finAwait:{}});
   for(const kind of KINDS){
     const ver=bucket(s,"ver",kind),sh=bucket(s,"sh",kind),seen=new Set();
     const pend=bucket(s,"pending",kind);
     // A record with an unsettled attempt: that attempt goes again, whatever
     // the record looks like now on this device (changed back, deleted, ...).
     for(const id of Object.keys(pend)){
+      if(FIN_KINDS.has(kind)&&heldFin[kind].has(id)){seen.add(id);continue}
       const list=pend[id];
       if(!Array.isArray(list)||!list.length){delete pend[id];continue}
       try{resends.push(resendOf(kind,id,list))}catch(e){delete pend[id]} // unreadable entry from storage
@@ -289,6 +331,7 @@ function diff(s,cols,{allowDeletes=false}={}){
     for(const [id,rec] of entries(cols,kind)){
       if(seen.has(id))continue;
       seen.add(id);
+      if(FIN_KINDS.has(kind)&&heldFin[kind].has(id))continue;
       const text=textOf(rec),h=hashText(text);
       if(sh[id]===h)continue;
       if(bucket(s,"refused",kind)[id]===h)continue; // the server refused exactly this copy; it goes again once it changes
@@ -297,7 +340,7 @@ function diff(s,cols,{allowDeletes=false}={}){
       ops.push({op:"put",kind,id,baseVersion:ver[id]||0,data:JSON.parse(text),text,h,size});
     }
     for(const id of Object.keys(ver)){
-      if(seen.has(id))continue;
+      if(seen.has(id)||FIN_KINDS.has(kind)&&heldFin[kind].has(id))continue;
       // Stock trimming and a locally missing audit entry are never sent
       // as deletes: the stock log is cut on the device by design, and the
       // audit log is append-only — an entry this device no longer holds
@@ -411,7 +454,13 @@ function applyResult(s,cols,op,res){
   if(!isRec(res))return out;
   const {kind,id}=op;
   const pend=bucket(s,"pending",kind)[id]||[];
+  if(res.status==="financial-hold"){
+    const locked=finLockRecord(s,cols,res.lock);
+    if(locked)return {changed:true,conflict:true,quarantined:false};
+    return out;
+  }
   if(res.status==="ok"&&isRec(res.record)){
+    if(s.finAwait)delete s.finAwait[kind+":"+id];
     if(op.op==="del"&&res.record.deleted===true){forget(s,kind,id);s.heldOk=(s.heldOk||[]).filter(h=>!(h.kind===kind&&h.id===id));return out} // gone on the server: nothing left to do
     const want=op.op==="put"&&op.baseVersion===0?1:op.baseVersion+1;
     if(res.record.opId!==op.opId||res.record.version!==want)return out; // not this write's answer: stays pending
@@ -430,6 +479,7 @@ function applyResult(s,cols,op,res){
   // Refused for good (bad shape or size): the server wrote nothing, so the
   // attempt is settled and the record stays as it is on this device, not
   // marked synced; a later change to it goes up as a new attempt.
+  if(FIN_KINDS.has(kind)&&["full","invalid"].includes(res.status)){if(!s.finAwait)s.finAwait={};s.finAwait[kind+":"+id]={kind,id};}
   if(res.status==="invalid"){delete bucket(s,"pending",kind)[id];if(op.op==="put")bucket(s,"refused",kind)[id]=op.h;out.refused=true;return out}
   if(res.status!=="conflict"||!isRec(res.record))return out; // paused, full, invalid, unauthorized: stays queued on this device
   // Which copy were this device's current changes made on? If one of its
@@ -440,6 +490,7 @@ function applyResult(s,cols,op,res){
   if(applied)start=applied.text;
   delete bucket(s,"pending",kind)[id];
   if(op.op==="del"&&res.record.deleted){forget(s,kind,id);return out}
+  if(s.finAwait)delete s.finAwait[kind+":"+id];
   resolve(s,cols,kind,id,res.record,start,out);
   return out;
 }
@@ -452,6 +503,7 @@ function applyPull(s,cols,records){
   const changed=new Set(),touched=[];let conflicts=0,skipped=0;
   const touch=(kind,id)=>{changed.add(kind);touched.push({kind,id})};
   for(const rec of records){
+    if(rec?.kind==="finlock"){const f=finLockRecord(s,cols,rec);if(f){touch(f.kind,f.id);if(f.open)conflicts++}continue}
     if(!isRec(rec)||!KINDS.includes(rec.kind)||typeof rec.id!=="string"||!Number.isSafeInteger(rec.version))continue;
     const {kind,id,version}=rec,ver=bucket(s,"ver",kind),sh=bucket(s,"sh",kind);
     const local=find(cols,kind,id),known=ver[id];
@@ -462,6 +514,14 @@ function applyPull(s,cols,records){
     // even when this device has since put the record back as it was or
     // deleted it, so its latest wish is not lost to a pulled copy.
     if(pend&&pend.length)continue;
+    if(FIN_KINDS.has(kind)){
+      const hold=s.finLocks?.[kind+":"+id];
+      if(hold?.data?.open)continue;
+      // An identical first upload is not a dispute. Otherwise preserve
+      // the stale base and let the server atomically create a shared hold.
+      if(dirty&&(!rec.deleted&&local&&hashOf(local)===hashOf(rec.data))){if(s.finAwait)delete s.finAwait[kind+":"+id];markSynced(s,kind,id,version,rec.data);continue}
+      if(dirty&&(local||known!==undefined)){if(!s.finAwait)s.finAwait={};s.finAwait[kind+":"+id]={kind,id};continue}
+    }
     if(rec.deleted){
       if(kind==="aud"){
         // Append-only: a pulled tombstone never removes an audit entry.
@@ -537,7 +597,7 @@ function recover(durableRaw,j,cols){
       for(const k of MARKS){const v=bucket(t,k,kind)[id];if(v===undefined)delete bucket(d,k,kind)[id];else bucket(d,k,kind)[id]=v}
     }
   }
-  if(all){for(const k of ["cursor","conflicts","quarantine","quarantined","held","heldOk","initial","last","lastOk","paused","usage"])d[k]=t[k]}
+  if(all){for(const k of ["cursor","financeProtocol","financeNegotiated","finLocks","finAwait","finIssue","conflicts","quarantine","quarantined","held","heldOk","initial","last","lastOk","paused","usage"])d[k]=t[k]}
   else{
     // Conflicts are kept for every record whose new copy landed, even when
     // other records did not: a landed record is marked synced, so its pull
@@ -556,21 +616,21 @@ function recover(durableRaw,j,cols){
    current record (it is sent as a normal change). */
 function restoreMine(s,cols,conflictId){
   const c=s.conflicts.find(x=>x.id===conflictId);
-  if(c?.note==="print-sync-review")return false;
+  if(c?.note==="print-sync-review"||c?.shared)return false;
   if(!c||!isRec(c.mine))return false;
   const data=validFor(c.kind,c.rid,c.mine);if(!data)return false;
   put(cols,c.kind,c.rid,copy(data));
   c.resolved=true;c.restored=Date.now();
   return true;
 }
-function dismissConflict(s,conflictId){const c=s.conflicts.find(x=>x.id===conflictId);if(!c)return false;c.resolved=true;return true}
-function dismissAll(s){let n=0;for(const c of s.conflicts)if(!c.resolved){c.resolved=true;n++}return n}
+function dismissConflict(s,conflictId){const c=s.conflicts.find(x=>x.id===conflictId);if(!c||c.shared)return false;c.resolved=true;return true}
+function dismissAll(s){let n=0;for(const c of s.conflicts)if(!c.resolved&&!c.shared){c.resolved=true;n++}return n}
 // The user said yes to the held deletes.
 function allowHeld(s){s.heldOk=[...(s.heldOk||[]),...s.held];s.held=[];}
 // The user wants the held records back: forget them so the next full pull
 // brings them back from the ledger.
 function restoreHeld(s){for(const h of s.held)forget(s,h.kind,h.id);s.held=[];s.cursor=0;}
-const api={journal,recover,ensureClient,KINDS,FIN_KINDS,finExcluded,HOLD_DELETES,STOCK_CAP,CONFLICT_CAP,CONFLICT_STOP,MAX_OPS,MAX_BATCH_BYTES,MAX_RECORD_BYTES,utf8Len,hashText,hashOf,emptyState,loadState,diff,markSent,batches,wire,applyResult,applyPull,restoreMine,dismissConflict,dismissAll,allowHeld,restoreHeld,mergeAmount,recTime,validFor,openConflicts};
+const api={journal,recover,ensureClient,KINDS,FIN_KINDS,finExcluded,finLockRecord,HOLD_DELETES,STOCK_CAP,CONFLICT_CAP,CONFLICT_STOP,MAX_OPS,MAX_BATCH_BYTES,MAX_RECORD_BYTES,utf8Len,hashText,hashOf,emptyState,loadState,diff,markSent,batches,wire,applyResult,applyPull,restoreMine,dismissConflict,dismissAll,allowHeld,restoreHeld,mergeAmount,recTime,validFor,openConflicts};
 if(typeof module==="object"&&module.exports)module.exports=api;
 root.IncLedger=api;
 })(typeof self!=="undefined"?self:globalThis);

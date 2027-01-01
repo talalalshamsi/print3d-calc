@@ -161,3 +161,7 @@ python3 -m http.server 8000
 - المقارنة تعرض المطابق، المحلي فقط، البعيد فقط، والمختلف. لا تدمج أرصدة ولا تثبت تطابق كل محتوى المستند. تتطلب العامل الجديد في مستودع incira-orders-worker وتفعيلًا صريحًا؛ لا تعمل على العامل الحالي قبل اعتماد المرحلة. المسودة فقط، لا تشغيل أو ترحيل قاعدة إنتاج.
 - أُصلحت حالة الإبلاغ الخاطئ بنجاح تسجيل الدخول إذا تعذر حفظ مفتاح الجهاز، وحُميت الجلسة الجديدة من الاستجابة القديمة. الأدوار المحلية لا تزال لتنظيم الواجهة وليست مصادقة خادمية مستقلة للموظفين.
 - `CHROMIUM_PATH=/path/to/chromium WORKER_DIR=/path/to/worker node qa/finance-check-e2e.cjs` يشغّل المتصفح الفعلي وعامل الاختبار وقاعدة SQLite اصطناعية منفصلة. لا يتصل بالإنتاج.
+
+### 9.1.1 — financial safety protocol (draft)
+
+When the shared ledger is on, invoice/receipt issue and void/restore require the version-2 Worker and a confirmed online transaction. Offline or failed requests remain unissued; a frozen pending request is retried with the same operation ID. Numbered documents are not renumbered. Existing local-only mode is unchanged. Disputed records use server-authored, versioned shared locks; a fresh owner password is required to settle them. An issued receipt is not rewritten from a conflict candidate: keep the canonical record, then use the audited cancellation/reissue workflow. Earlier clients continue nonfinancial sync; the upgraded app replays the ledger before enabling finance. No production activation is implied by this draft.

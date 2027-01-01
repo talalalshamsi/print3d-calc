@@ -175,9 +175,9 @@ test("payment means resolve for service invoices; receipts keep their own method
 });
 
 /* ---------- version pins ---------- */
-test("version pins: 9.1.0 / sw v90",()=>{
-  assert.match(source,/const APP_VERSION="9\.1\.0";/);
-  assert.match(fs.readFileSync(path.join(__dirname,"../sw.js"),"utf8"),/const VERSION = "v90";/);
+test("version pins: 9.1.1 / sw v91",()=>{
+  assert.match(source,/const APP_VERSION="9\.1\.1";/);
+  assert.match(fs.readFileSync(path.join(__dirname,"../sw.js"),"utf8"),/const VERSION = "v91";/);
 });
 
 /* ---------- 4. licence line: only under the drawn e-stamp ---------- */

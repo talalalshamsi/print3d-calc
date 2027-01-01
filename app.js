@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="9.1.0";
+const APP_VERSION="9.1.1";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -1068,9 +1068,9 @@ function openServiceOrderSummary(id){
     body.querySelector("[data-back-services]").onclick=()=>{closeSheet();openServiceDrafts()};
     const dl=body.querySelector(".docs");if(dl)dl.addEventListener("click",e=>onDocClick(e,()=>openServiceOrderSummary(id)));
     const bi=body.querySelector("[data-svc-inv]");
-    if(bi)bi.onclick=()=>{if(!allowed("issue.invoice","إصدار فاتورة"))return;if(bi.disabled)return;bi.disabled=true;let d;try{d=issueSvcInv(record)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظت "+d.no+" ✓","مشاركة PDF",()=>{if(allowed("view.invoices","مشاركة المستند"))shopGate(()=>{if(canFin("view.invoices"))shareDoc(d)})})};
+    if(bi)bi.onclick=async()=>{if(!allowed("issue.invoice","إصدار فاتورة"))return;if(bi.disabled)return;bi.disabled=true;let d;try{d=await issueSvcInvSafe(record)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظت "+d.no+" ✓","مشاركة PDF",()=>{if(allowed("view.invoices","مشاركة المستند"))shopGate(()=>{if(canFin("view.invoices"))shareDoc(d)})})};
     const br=body.querySelector("[data-svc-rcp]");
-    if(br)br.onclick=()=>{if(!allowed("pay","إصدار سند قبض"))return;if(br.disabled)return;const amt=num(body.querySelector("[data-svc-amt]").value);if(!(amt>0)){toast("اكتب المبلغ");return}if(amt>num(record.price)-svcRcpSum(record)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}br.disabled=true;let d;try{d=issueSvcRcp(record,amt,body.querySelector("[data-svc-pm]").value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظ "+d.no+" ✓","مشاركة PDF",()=>{if(allowed("view.invoices","مشاركة المستند"))shopGate(()=>{if(canFin("view.invoices"))shareDoc(d)})})};
+    if(br)br.onclick=async()=>{if(!allowed("pay","إصدار سند قبض"))return;if(br.disabled)return;const amt=num(body.querySelector("[data-svc-amt]").value);if(!(amt>0)){toast("اكتب المبلغ");return}if(amt>num(record.price)-svcRcpSum(record)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}br.disabled=true;let d;try{d=await issueSvcRcpSafe(record,amt,body.querySelector("[data-svc-pm]").value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}openServiceOrderSummary(id);refreshAll();renderInvs();toast("انحفظ "+d.no+" ✓","مشاركة PDF",()=>{if(allowed("view.invoices","مشاركة المستند"))shopGate(()=>{if(canFin("view.invoices"))shareDoc(d)})})};
   });
 }
 /* V8.7.5b (Talal, 24 Dec 2026: «التعديل»): the owner can remove test orders.
@@ -1736,7 +1736,7 @@ let ledger=null,ledgerSecondary=false,ledgerBusy=false,ledgerAgain=false,ledgerT
 // The last ledger state that is really on the device (F14): after any
 // failed save the sync goes back to it, so no cursor or version moves ahead
 // of the data that was saved.
-let ledgerDurable=null;
+let ledgerDurable=null,ledgerFinanceReady=false,ledgerFinanceBusy=false;
 function ledgerLoad(){
   let raw=null;try{raw=JSON.parse(localStorage.getItem(LEDGER_LS)||"null")}catch(e){raw=null}
   let journal=null;try{journal=JSON.parse(localStorage.getItem(LEDGER_JOURNAL_LS)||"null")}catch(e){journal=null}
@@ -1911,6 +1911,7 @@ function ledgerSoon(){
 }
 const LEDGER_MSG={storage:"ما قدرت أحفظ على هالجهاز، فوقفت الرفع للدفتر عشان ما يضيع شي. بيانات الجهاز ما تغيّرت؛ صدّر نسخة احتياطية وفضّي مساحة، وبعدين جرّب «زامن الحين».",expired:"دخول هالجهاز انتهى. ادخل من «أجهزتي» مرة ثانية، وتغييراتك محفوظة على الجهاز.",connection:"ما قدرت أوصل للدفتر. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع النت.",paused:"الدفتر موقوف مؤقتًا. تغييراتك محفوظة على الجهاز وبترتفع أول ما يرجع.",full:"الدفتر وصل حده. تغييراتك الجديدة محفوظة على الجهاز بس.",invalid:"بعض السجلات ما قبلها الدفتر، وهي محفوظة على هالجهاز.",conflicts:"فيه تعارضات كثيرة تنتظرك تحت، فوقفت الرفع لين تراجعها. تغييراتك محفوظة على الجهاز."};
 function ledgerFail(r){
+  ledgerFinanceReady=false;
   ledgerMsg=r.status===401?LEDGER_MSG.expired:LEDGER_MSG.connection;
   return {ok:false,reason:r.status===401?"expired":"connection"};
 }
@@ -1941,9 +1942,12 @@ async function ledgerSyncOnce(fetchImpl){
   };
   try{
     for(let page=0;page<100;page++){
-      const r=await proDeviceCall("/pro/ledger?since="+ledger.cursor,{token},fetchImpl);
+      const r=await proDeviceCall("/pro/ledger?financeProtocol=2&since="+ledger.cursor,{token},fetchImpl);
       if(!r.ok||!Array.isArray(r.data.records))return ledgerFail(r);
-      const res=LG.applyPull(ledger,ledgerCols,r.data.records.map(ledgerIn));
+      ledgerFinanceReady=r.data.financeProtocol===2;
+      if(ledgerFinanceReady&&!ledger.financeNegotiated){ledger.financeNegotiated=true;if(ledger.cursor!==0){ledger.cursor=0;continue}}
+      if(!ledgerFinanceReady)ledger.financeNegotiated=false;
+      const res=LG.applyPull(ledger,ledgerCols,r.data.records.filter(x=>ledgerFinanceReady||!["doc","exp","aud","finlock"].includes(x.kind)).map(ledgerIn));
       res.changed.forEach(k=>changed.add(k));conflicts+=res.conflicts;refused+=res.skipped;
       ledgerMarkStaleDraft(res.touched);
       if(Number.isSafeInteger(r.data.cursor)&&r.data.cursor>=ledger.cursor)ledger.cursor=r.data.cursor;
@@ -1958,10 +1962,10 @@ async function ledgerSyncOnce(fetchImpl){
     let queued=0;
     if(stopped)queued=1;
     if(!ledger.paused&&!stopped){
-      for(const batch of LG.batches(ops)){
+      for(const batch of LG.batches(ops.filter(x=>ledgerFinanceReady||!["doc","exp","aud"].includes(x.kind)))){
         LG.markSent(ledger,batch);
         if(!ledgerSave())return storeStop(); // the attempt is on record before it leaves the device, or it does not leave
-        const r=await proDeviceCall("/pro/ledger/push",{method:"POST",body:{client:ledger.client,printSyncProtocol:1,ops:batch.map(op=>LG.wire(op,ledgerToWire))},token},fetchImpl);
+        const r=await proDeviceCall("/pro/ledger/push",{method:"POST",body:{client:ledger.client,printSyncProtocol:1,financeProtocol:2,ops:batch.map(op=>LG.wire(op,ledgerToWire))},token},fetchImpl);
         if(!r.ok||!Array.isArray(r.data.results)||r.data.results.length!==batch.length)return ledgerFail(r);
         batch.forEach((op,i)=>{
           const res=r.data.results[i]&&r.data.results[i].record?{...r.data.results[i],record:ledgerIn({kind:op.kind,...r.data.results[i].record})}:r.data.results[i];
@@ -2005,6 +2009,7 @@ const LEDGER_KIND_AR={job:"طلب",svc:"طلب خدمة",spool:"بكرة",acc:"�
 function ledgerConflictText(c){
   const what=LEDGER_KIND_AR[c.kind]||"سجل",name=ledgerName(c.kind,c.mine||c.theirs)||(c.kind==="cust"?String(c.rid).replace(/^n:/,""):"");
   const label=what+(name?" «"+name+"»":"");
+  if(c.note==="fin-shared")return label+" متعارض بين الأجهزة؛ نسخة الدفتر: "+(c.theirs?String(c.theirs.amt??c.theirs.total??""):"محذوف/غير صادر")+"؛ النسخة المقترحة: "+(c.mine?String(c.mine.amt??c.mine.total??""):"حذف")+". لا يدخل المجاميع حتى قرار المالك.";
   if(c.note==="print-sync-review")return label+" تغيّر بسبب ربط طبعة. النسخة السابقة محفوظة للمراجعة؛ سوّ المخزون بالوزن دون إعادة الخصم.";
   const finNote=(c.kind==="doc"||c.kind==="exp")?" ما يدخل أي مجموع لين تحسمه.":"";
   if(c.note==="kept-theirs")return label+" تغيّر من جهاز ثاني، فخليت النسخة الأحدث وحفظت نسخة هالجهاز هنا."+finNote;
@@ -2051,26 +2056,54 @@ function renderLedger(){
   const when=ledger.lastOk?new Date(ledger.lastOk):null;
   const at=when?String(when.getHours()).padStart(2,"0")+":"+String(when.getMinutes()).padStart(2,"0"):"";
   let html='<p class="note">'+(ledgerBusy?"جاري المزامنة…":at?"شغّال · آخر مزامنة "+esc(at):"شغّال")+(pending?" · "+pending+" تغيير بيرتفع":"")+'</p>';
+  if(ledger.finIssue&&owner)html+='<p class="note bad">عملية مالية بانتظار تأكيد الخادم: '+esc(ledger.finIssue.payload.doc.no)+' · '+esc(String(ledger.finIssue.payload.doc.amt??ledger.finIssue.payload.doc.total))+'</p><button class="btn2" id="ledgerFinRetry" type="button">تحقق وأكمل العملية نفسها</button>';
+  if(!ledgerFinanceReady)html+='<p class="note bad">المزامنة المالية تحتاج خادمًا متوافقًا واتصالًا؛ إصدار المستندات المتزامنة ينتظر التحقق.</p>';
   if(ledgerMsg)html+='<p class="note bad">'+esc(ledgerMsg)+'</p>';
-  if(ledger.held.length)html+='<div class="card"><p class="note bad">انحذف من هالجهاز '+ledger.held.length+' سجل مرة وحدة، وما حذفتهم من الدفتر للحين.</p><div class="btnrow"><button type="button" class="btn2" id="ledgerHeldBack">رجّعهم لهالجهاز</button><button type="button" class="btn2" id="ledgerHeldOk">احذفهم من الدفتر بعد</button></div></div>';
+  if(owner&&ledger.held.length)html+='<div class="card"><p class="note bad">انحذف من هالجهاز '+ledger.held.length+' سجل مرة وحدة، وما حذفتهم من الدفتر للحين.</p><div class="btnrow"><button type="button" class="btn2" id="ledgerHeldBack">رجّعهم لهالجهاز</button><button type="button" class="btn2" id="ledgerHeldOk">احذفهم من الدفتر بعد</button></div></div>';
   const open=ledger.conflicts.filter(c=>!c.resolved),info=ledger.conflicts.filter(c=>c.resolved&&!c.seen);
   if(open.length||info.length){
-    html+='<h3>تعارضات</h3><ul class="clist">'+[...open,...info].slice(0,15).map(c=>'<li><div><p>'+esc(ledgerConflictText(c))+'</p><small>'+esc(new Date(c.at).toLocaleString("ar"))+'</small></div><div class="btnrow">'+(!c.resolved&&c.mine&&c.note!=="print-sync-review"?'<button type="button" class="btn2 sm" data-ledger-mine="'+esc(c.id)+'">رجّع نسخة هالجهاز</button>':'')+'<button type="button" class="btn2 sm" data-ledger-ok="'+esc(c.id)+'">تمام</button></div></li>').join("")+'</ul>';
+    html+='<h3>تعارضات</h3><ul class="clist">'+[...open,...info].slice(0,15).map(c=>'<li><div><p>'+esc(ledgerConflictText(c))+'</p><small>'+esc(new Date(c.at).toLocaleString("ar"))+'</small></div><div class="btnrow">'+(owner&&!c.resolved&&c.mine&&c.note!=="print-sync-review"&&!(c.shared&&(c.mine?.kind==="rcp"||c.theirs?.kind==="rcp"))?'<button type="button" class="btn2 sm" data-ledger-mine="'+esc(c.id)+'">رجّع نسخة هالجهاز</button>':'')+(owner?'<button type="button" class="btn2 sm" data-ledger-ok="'+esc(c.id)+'">'+(c.shared&&!c.resolved?'اعتماد الدفتر':'تمام')+'</button>':'')+'</div></li>').join("")+'</ul>';
   }
-  if(open.length>1)html+='<div class="btnrow"><button type="button" class="btn2" id="ledgerOkAll">تمام للكل (أخلي النسخ اللي على الشاشة)</button></div>';
+  if(owner&&open.filter(c=>!c.shared).length>1)html+='<div class="btnrow"><button type="button" class="btn2" id="ledgerOkAll">تمام للكل (أخلي النسخ اللي على الشاشة)</button></div>';
   if(ledger.quarantined)html+='<p class="note bad">'+ledger.quarantined+' سجل من الدفتر ما قدرت أعرضه على هالجهاز لأن شكله غير سليم. ما خزنته هنا عشان ما يخرب التطبيق، ونسخته محفوظة في الدفتر.</p>';
   const u=ledger.usage;
   if(u&&u.maxRows&&(u.rows>=u.maxRows*0.8||u.history>=u.maxHistory*0.8))html+='<p class="note bad">الدفتر قرّب يمتلي: '+esc(String(u.rows))+' من '+esc(String(u.maxRows))+' سجل، و'+esc(String(u.history))+' من '+esc(String(u.maxHistory))+' نسخة قديمة.</p>';
   html+='<div class="btnrow"><button type="button" class="btn2" id="ledgerNow">زامن الحين</button>'+(owner?'<button type="button" class="btn2" id="ledgerOff">طفّه على هالجهاز</button>':'')+'</div>';
   box.innerHTML=html;
   const q=id=>document.getElementById(id);
+  if(q("ledgerFinRetry"))q("ledgerFinRetry").onclick=async()=>{if(!ledgerIsOwner()||!ledger.finIssue)return;const pending=ledger.finIssue;try{await ledgerCommitDocument(()=>{throw Error("missing frozen request")},pending.action,pending.ref);toast("تأكدت العملية المالية.");renderLedger()}catch(e){toast("العملية لم تتأكد؛ لم يصدر مستند إضافي.")}};
   if(q("ledgerNow"))q("ledgerNow").onclick=()=>{ledgerSync();renderLedger()};
-  if(q("ledgerOff"))q("ledgerOff").onclick=()=>ledgerDisable();
-  if(q("ledgerOkAll"))q("ledgerOkAll").onclick=()=>{if(!confirm("بخلي كل السجلات على النسخ اللي تشوفها الحين. نسخ هالجهاز تظل محفوظة في القائمة لين تتراكم. أكمل؟"))return;LG.dismissAll(ledger);ledgerSave();renderLedger();ledgerSync()};
-  if(q("ledgerHeldBack"))q("ledgerHeldBack").onclick=()=>{LG.restoreHeld(ledger);ledgerSave();ledgerSync()};
-  if(q("ledgerHeldOk"))q("ledgerHeldOk").onclick=()=>{if(!confirm("بحذف "+ledger.held.length+" سجل من الدفتر، يعني من كل أجهزتك. نسخهم تظل محفوظة في سجل الدفتر. أكمل؟"))return;LG.allowHeld(ledger);ledgerSave();ledgerSync()};
-  box.querySelectorAll("[data-ledger-mine]").forEach(b=>b.onclick=()=>{if(LG.restoreMine(ledger,ledgerCols,b.dataset.ledgerMine)){ledgerPersist(LG.KINDS);ledgerSave();refreshAll();ledgerSync();toast("رجّعت نسخة هالجهاز، وبترتفع للدفتر")}});
-  box.querySelectorAll("[data-ledger-ok]").forEach(b=>b.onclick=()=>{const c=ledger.conflicts.find(x=>x.id===b.dataset.ledgerOk);if(c){c.resolved=true;c.seen=true;ledgerSave();renderLedger()}});
+  if(q("ledgerOff"))q("ledgerOff").onclick=()=>{if(ledgerIsOwner())ledgerDisable()};
+  if(q("ledgerOkAll"))q("ledgerOkAll").onclick=()=>{if(!ledgerIsOwner())return;if(!confirm("بخلي كل السجلات على النسخ اللي تشوفها الحين. نسخ هالجهاز تظل محفوظة في القائمة لين تتراكم. أكمل؟"))return;LG.dismissAll(ledger);ledgerSave();renderLedger();ledgerSync()};
+  if(q("ledgerHeldBack"))q("ledgerHeldBack").onclick=()=>{if(!ledgerIsOwner())return;LG.restoreHeld(ledger);ledgerSave();ledgerSync()};
+  if(q("ledgerHeldOk"))q("ledgerHeldOk").onclick=()=>{if(!ledgerIsOwner())return;if(!confirm("بحذف "+ledger.held.length+" سجل من الدفتر، يعني من كل أجهزتك. نسخهم تظل محفوظة في سجل الدفتر. أكمل؟"))return;LG.allowHeld(ledger);ledgerSave();ledgerSync()};
+  box.querySelectorAll("[data-ledger-mine]").forEach(b=>b.onclick=async()=>{if(!ledgerIsOwner())return;const c=ledger.conflicts.find(x=>x.id===b.dataset.ledgerMine);if(c?.shared){await ledgerResolveMoney(c,"candidate");return}if(LG.restoreMine(ledger,ledgerCols,b.dataset.ledgerMine)){ledgerPersist(LG.KINDS);ledgerSave();refreshAll();ledgerSync();toast("رجّعت نسخة هالجهاز، وبترتفع للدفتر")}});
+  box.querySelectorAll("[data-ledger-ok]").forEach(b=>b.onclick=async()=>{if(!ledgerIsOwner())return;const c=ledger.conflicts.find(x=>x.id===b.dataset.ledgerOk);if(c?.shared&&!c.resolved){await ledgerResolveMoney(c,"server");return}if(c){if(!c.resolved&&!LG.dismissConflict(ledger,c.id))return;c.seen=true;ledgerSave();renderLedger()}});
+}
+function ledgerIsOwner(){return typeof curRole!=="function"||curRole()==="owner"}
+function ledgerOwnerPassword(){
+  return new Promise(resolve=>{
+    let settled=false;const finish=value=>{if(!settled){settled=true;resolve(value)}};
+    sheet("تأكيد المالك",'<p class="note">لحسم التعارض المالي، أدخل كلمة مرور المالك.</p><label>كلمة المرور</label><div class="in"><input type="password" autocomplete="current-password" data-fin-password></div><button type="button" class="btn2 pri2 full" data-fin-confirm>تأكيد</button>',body=>{
+      const input=body.querySelector("[data-fin-password]");
+      body.querySelector("[data-fin-confirm]").onclick=()=>{const value=input.value;input.value="";finish(value);closeSheet()};
+      return ()=>finish("");
+    });
+  });
+}
+async function ledgerResolveMoney(c,choice){
+  if(!ledgerIsOwner()||!ledgerActive()||!ledgerFinanceReady||ledgerFinanceBusy||!c?.shared||c.resolved)return false;
+  const password=await ledgerOwnerPassword();
+  if(!password||!ledgerIsOwner()||ledgerFinanceBusy)return false;
+  ledgerFinanceBusy=true;
+  try{
+    const opId="resolve"+uid().replace(/[^A-Za-z0-9_-]/g,"").slice(0,28);
+    const r=await proDeviceCall("/pro/ledger/finance/resolve",{method:"POST",token:proDeviceToken(),body:{kind:c.kind,id:c.rid,version:c.lockVersion,choice,password,client:LG.ensureClient(ledger),opId}});
+    if(!r.ok){toast("لم يُحسم التعارض؛ تحقق من كلمة المرور والقيم الحالية.");return false}
+    if(!ledgerIsOwner())return false;
+    const f=LG.finLockRecord(ledger,ledgerCols,r.data.lock);if(f&&!ledgerCommit([f.kind])){ledgerRevert();ledgerReloadData();return false}
+    refreshAll();renderLedger();ledgerSync();return true;
+  }finally{ledgerFinanceBusy=false}
 }
 // Turns the ledger on only after step 1 (the backup) is done in this card.
 async function ledgerEnable(fetchImpl){
@@ -2087,7 +2120,7 @@ async function ledgerEnable(fetchImpl){
   return {ok:true,synced:r.ok};
 }
 function ledgerDisable(){
-  if(!ledger||!ledger.on)return;
+  if(!ledgerIsOwner()||!ledger||!ledger.on||ledger.finIssue)return;
   if(!confirm("بطفّي الدفتر الواحد على هالجهاز.\n\nبياناتك تظل هنا مثل ما هي، بس ما تتزامن مع أجهزتك الثانية. أي تغيير ما ارتفع للحين يظل على هالجهاز."))return;
   ledger.on=false;ledgerSave();renderLedger();toast("طفّيت الدفتر الواحد على هالجهاز");
 }
@@ -4870,29 +4903,34 @@ function invLines(j){
   const lines=R.items.map((it,i)=>{const amt=i===R.items.length-1?left:+(base*w[i]/tw).toFixed(2);left=+(left-amt).toFixed(2);return {d:it.name||"قطعة مطبوعة",m:it.mat,q:it.q,amt}});
   return {lines,adj:adj.map(a=>({d:a[0],amt:+a[1].toFixed(2)}))};
 }
-function issueInv(j){
+function issueInv(j,preview=false){
+  if(!preview&&typeof ledger!=="undefined"&&ledger?.on)throw Error("online financial transaction required");
   if(storageBlocked)throw new Error("storage blocked");
   j=jobs.find(x=>x.id===j.id);
   if(!j)throw new Error("order unavailable");
-  const existing=activeInv(j);if(existing)return existing;
+  const existing=activeInv(j);if(existing){if(preview&&ledgerFinExcluded()?.doc.has(existing.id))throw Error("financial conflict");return preview?{existing}:existing}
   const {lines,adj}=invLines(j), tot=+j.R.total.toFixed(2), v=vatPct(), vat=v?+(tot-tot/(1+v/100)).toFixed(2):0;
   const d={id:uid(),kind:"inv",no:nextNo("inv"),job:j.id,t:today(),ts:Date.now(),name:j.name,phone:j.phone||"",lines,adj,total:tot,vatPct:v,vat,sub:+(tot-vat).toFixed(2),
     paid:+Math.min(num(j.paid),tot).toFixed(2),cur:j.R.cur,trn:v?String(S.trn||"").trim():"",due:j.due||""};
+  if(preview)return {doc:d,order:j};
   const before=clone(invs);
   try{invs.unshift(d);persistEntries([[K.inv,invs]])}
   catch(e){invs=before;throw e}
   return d;
 }
-function issueRcp(j,amt,method){
+function issueRcp(j,amt,method,preview=false){
+  if(!preview&&typeof ledger!=="undefined"&&ledger?.on)throw Error("online financial transaction required");
   if(storageBlocked)throw new Error("storage blocked");
   j=jobs.find(x=>x.id===j.id);amt=+Number(amt).toFixed(2);
   if(!j||!Number.isFinite(amt)||!(amt>0)||amt>j.R.total-rcpSum(j)+0.005)throw new Error("invalid receipt");
+  if(preview)j=clone(j);
   const before=clone({job:j,invs,draft});
   const prevPaid=num(j.paid);
   const got=rcpSum(j)+amt;if(got>prevPaid)j.paid=+Math.min(got,j.R.total).toFixed(2);
   const paidNow=num(j.paid), tot=+j.R.total.toFixed(2);
   const kindTxt=paidNow>=tot-0.005?(amt>=tot-0.005?"سداد كامل المبلغ":"سداد الباقي"):(got-amt<0.005?"عربون":"دفعة");
   const d={id:uid(),kind:"rcp",no:nextNo("rcp"),job:j.id,t:today(),ts:Date.now(),name:j.name,phone:j.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),applied:+(paidNow-prevPaid).toFixed(2),cur:j.R.cur};
+  if(preview){if(j.d)j.d.paid=String(paidNow||"");return {doc:d,order:j}}
   try{
     invs.unshift(d);
     const entries=[[K.inv,invs],[K.jobs,jobs]];
@@ -4924,19 +4962,20 @@ function ownerServiceFinance(id){
   sheet("مالية الطلب: "+r.name,`<p>${esc(fmt(num(r.price),2))} ${esc(r.cur||S.cur)} · المتبقي ${esc(fmt(svcRestOf(r),2))}</p><ul class="clist docs">${svcDocs(r).map(d=>docRow(d,false)).join("")}</ul>${!activeSvcInv(r)&&canFin("issue.invoice")?'<button class="btn2 pri2" data-owner-inv>إصدار فاتورة</button>':""}${def>0.005&&canFin("pay")?`<label>مبلغ السند<input data-owner-amt type="number" min="0" step="0.01" value="${def}"></label><label>طريقة الدفع<select data-owner-pm>${PAYM.map(p=>`<option>${esc(p)}</option>`).join("")}</select></label><button class="btn2 pri2" data-owner-rcp>إصدار سند قبض</button>`:""}`,body=>{
     body.querySelector(".docs").addEventListener("click",e=>onDocClick(e,()=>ownerServiceFinance(id)));
     for(const [kind,perm] of [["inv","issue.invoice"],["rcp","pay"]]){
-      const b=body.querySelector("[data-owner-"+kind+"]");if(!b)continue;b.onclick=()=>{
+      const b=body.querySelector("[data-owner-"+kind+"]");if(!b)continue;b.onclick=async()=>{
         if(b.disabled||curRole()!=="finance"||!allowed(perm,"إصدار مستند"))return;
         if(r.cur&&r.cur!==S.cur){toast("غيّر العملة إلى عملة الطلب أولاً.");return}
-        b.disabled=true;try{if(kind==="inv")issueSvcInv(r);else issueSvcRcp(r,num(body.querySelector("[data-owner-amt]").value),body.querySelector("[data-owner-pm]").value);refreshAll();ownerServiceFinance(id);toast("تم حفظ المستند")}catch(e){b.disabled=false;toast("لم يتم الحفظ — راجع المبلغ وحالة الطلب.")}
+        b.disabled=true;try{if(kind==="inv")await issueSvcInvSafe(r);else await issueSvcRcpSafe(r,num(body.querySelector("[data-owner-amt]").value),body.querySelector("[data-owner-pm]").value);refreshAll();ownerServiceFinance(id);toast("تم حفظ المستند")}catch(e){b.disabled=false;toast("لم يتم الحفظ — راجع المبلغ وحالة الطلب.")}
       };
     }
   });
 }
-function issueSvcInv(r){
+function issueSvcInv(r,preview=false){
+  if(!preview&&typeof ledger!=="undefined"&&ledger?.on)throw Error("online financial transaction required");
   if(storageBlocked)throw new Error("storage blocked");
   r=svcRecord(r.id);
   if(!r||r.status!=="confirmed"||(r.cur&&r.cur!==S.cur))throw new Error("service order unavailable");
-  const existing=activeSvcInv(r);if(existing)return existing;
+  const existing=activeSvcInv(r);if(existing){if(preview&&ledgerFinExcluded()?.doc.has(existing.id))throw Error("financial conflict");return preview?{existing}:existing}
   const tot=+num(r.price).toFixed(2), v=vatPct(), vat=v?+(tot-tot/(1+v/100)).toFixed(2):0;
   const label=SVC_TYPES[r.type]||"خدمة";
   // Owner-only fields (Shopify payment status, gateway, sync alerts) never reach a customer document.
@@ -4944,15 +4983,18 @@ function issueSvcInv(r){
   const d={id:uid(),kind:"inv",svc:r.id,svcType:r.type,no:nextNo("inv"),t:today(),ts:Date.now(),name:r.name,phone:r.phone||"",
     lines:[{d:detail?`${label} — ${detail}`:label,m:"",q:1,amt:tot}],adj:[],total:tot,vatPct:v,vat,sub:+(tot-vat).toFixed(2),
     paid:+Math.min(num(r.paid),tot).toFixed(2),cur:S.cur,trn:v?String(S.trn||"").trim():"",due:r.due||""};
+  if(preview)return {doc:d,order:r};
   const before=clone(invs);
   try{invs.unshift(d);persistEntries([[K.inv,invs]])}
   catch(e){invs=before;throw e}
   return d;
 }
-function issueSvcRcp(r,amt,method){
+function issueSvcRcp(r,amt,method,preview=false){
+  if(!preview&&typeof ledger!=="undefined"&&ledger?.on)throw Error("online financial transaction required");
   if(storageBlocked)throw new Error("storage blocked");
   r=svcRecord(r.id);amt=+Number(amt).toFixed(2);
   if(!r||r.status!=="confirmed"||(r.cur&&r.cur!==S.cur)||!Number.isFinite(amt)||!(amt>0)||amt>num(r.price)-svcRcpSum(r)+0.005)throw new Error("invalid receipt");
+  if(preview)r=clone(r);
   const before=clone({invs,pro});
   const prevPaid=num(r.paid);
   const got=svcRcpSum(r)+amt;if(got>prevPaid)r.paid=+Math.min(got,num(r.price)).toFixed(2);
@@ -4960,10 +5002,53 @@ function issueSvcRcp(r,amt,method){
   const paidNow=num(r.paid), tot=+num(r.price).toFixed(2);
   const kindTxt=paidNow>=tot-0.005?(amt>=tot-0.005?"سداد كامل المبلغ":"سداد الباقي"):(got-amt<0.005?"عربون":"دفعة");
   const d={id:uid(),kind:"rcp",svc:r.id,svcType:r.type,no:nextNo("rcp"),t:today(),ts:Date.now(),name:r.name,phone:r.phone||"",amt:+amt.toFixed(2),method,for:kindTxt,total:tot,paid:+paidNow.toFixed(2),applied:+(paidNow-prevPaid).toFixed(2),cur:S.cur};
+  if(preview)return {doc:d,order:r};
   try{invs.unshift(d);persistEntries([[K.inv,invs],[K.pro,pro]])}
   catch(e){invs=before.invs;pro=before.pro;throw e}
   return d;
 }
+async function ledgerCommitDocument(make,action,ref){
+  if(!ledger?.on)return make(false);
+  if(!ledgerActive()||ledgerFinanceBusy||ledgerSecondary)throw Error("finance sync unavailable");
+  ledgerFinanceBusy=true;
+  try{
+    const pre=await ledgerSync();
+    if(!pre.ok||!ledgerFinanceReady||ledger.paused||ledgerBusy)throw Error("finance sync unavailable");
+    if(action!=="issue"&&!ledgerIsOwner()||action==="issue"&&!canFin(ref.includes("-rcp:")?"pay":"issue.invoice"))throw Error("finance role denied");
+    let pending=ledger.finIssue;
+    if(pending&&(pending.action!==action||pending.ref!==ref))throw Error("pending financial operation");
+    if(!pending){
+      const preview=make(true);
+      if(preview?.existing){const d=preview.existing;if(!ledger.ver.doc?.[d.id]||ledger.sh.doc?.[d.id]!==LG.hashOf(d)||LG.finExcluded(ledger).doc.has(d.id))throw Error("document not confirmed");return d}
+      const d=preview?.doc,order=preview?.order,kind=d?.job?"job":"svc",id=d?.job||d?.svc;
+      if(!d||!order||!id||LG.finExcluded(ledger).doc.has(d.id)||invs.some(x=>(x.job===id||x.svc===id)&&LG.finExcluded(ledger).doc.has(x.id)))throw Error("financial conflict");
+      const ver=ledger.ver[kind]?.[id];
+      if(!Number.isSafeInteger(ver)||ver<1||ledger.sh[kind]?.[id]!==LG.hashOf(kind==="job"?jobs.find(j=>j.id===id):svcById(id)))throw Error("order not synced");
+      const payload={financeProtocol:2,client:LG.ensureClient(ledger),action,doc:d,baseVersion:ledger.ver.doc?.[d.id]||0,orderVersion:ver,order:ledgerToWire(kind,order),audit:preview.audit||null,opId:"fin"+uid().replace(/[^A-Za-z0-9_-]/g,"").slice(0,32)};
+      ledger.finIssue={action,ref,payload};
+      if(!ledgerSave()){delete ledger.finIssue;throw Error("storage blocked")}
+      pending=ledger.finIssue;
+    }
+    const r=await proDeviceCall("/pro/ledger/finance/commit",{method:"POST",token:proDeviceToken(),body:pending.payload});
+    if(!r.ok){
+      // Definitive refusal writes nothing; a timeout or server error can
+      // hide a successful commit, so the frozen request survives retry.
+      if([400,409].includes(r.status)){delete ledger.finIssue;ledgerSave();await ledgerSync()}
+      throw Error("financial transaction unavailable");
+    }
+    const d=r.data.records?.find(x=>x.kind==="doc"&&x.id===pending.payload.doc.id);
+    if(!d||!Array.isArray(r.data.records))throw Error("missing financial response");
+    const applied=LG.applyPull(ledger,ledgerCols,r.data.records.map(ledgerIn));
+    delete ledger.finIssue;
+    if(!ledgerCommit(applied.changed)){ledgerRevert();ledgerReloadData();throw Error("storage blocked")}
+    ledgerMarkStaleDraft(applied.touched);refreshAll();
+    const saved=invs.find(x=>x.id===d.id);if(!saved||LG.finExcluded(ledger).doc.has(d.id))throw Error("confirmed receipt not applied locally");return saved;
+  }finally{ledgerFinanceBusy=false}
+}
+const issueInvSafe=j=>ledgerCommitDocument(p=>issueInv(j,p),"issue","job-inv:"+j.id);
+const issueRcpSafe=(j,a,m)=>ledgerCommitDocument(p=>issueRcp(j,a,m,p),"issue","job-rcp:"+j.id+":"+a+":"+m);
+const issueSvcInvSafe=r=>ledgerCommitDocument(p=>issueSvcInv(r,p),"issue","svc-inv:"+r.id);
+const issueSvcRcpSafe=(r,a,m)=>ledgerCommitDocument(p=>issueSvcRcp(r,a,m,p),"issue","svc-rcp:"+r.id+":"+a+":"+m);
 /* ----- receipt void / undo accounting (V8.5.2) -----
    A receipt drives the linked order's paid (the app says so on the receipt
    form itself: «السند يحدّث المدفوع في الطلب»), so voiding a receipt must move
@@ -5006,10 +5091,13 @@ function shiftLinkedPaid(d,delta){
    so undo works identically from the toast and from the ledger, at any
    time. Both are no-ops (returning false) when the document is already in
    the target state. */
-function voidDocument(d){
+function voidDocument(d,preview=false){
+  if(!preview&&typeof ledger!=="undefined"&&ledger?.on)return false;
   if(storageBlocked||curRole()!=="owner"||!d)return false;
   d=invs.find(x=>x.id===d.id);
   if(!d||d.void)return false;
+  const original={invs,audit,jobs,pro,draft};
+  if(preview){({invs,audit,jobs,pro,draft}=clone(original));d=invs.find(x=>x.id===d.id)}
   const before=clone({invs,audit,jobs,pro,draft});
   try{
     d.void=true;
@@ -5020,11 +5108,13 @@ function voidDocument(d){
     // order's paid back by the amount actually moved and remember it on
     // the doc, so un-voiding restores exactly that amount.
     if(d.kind==="rcp"){const moved=shiftLinkedPaid(d,-rcpApplied(d));if(moved!=null){d.paidDelta=-moved;entries.push([K.jobs,jobs],[K.pro,pro],[K.draft,draft])}}
+    if(preview){const result={doc:clone(d),order:clone(d.job?jobs.find(x=>x.id===d.job):svcById(d.svc)),audit:clone(audit[0])};({invs,audit,jobs,pro,draft}=original);return result}
     persistEntries(entries);
-  }catch(err){({invs,audit,jobs,pro,draft}=before);return false}
+  }catch(err){({invs,audit,jobs,pro,draft}=preview?original:before);return false}
   return true;
 }
-function unvoidDocument(d){
+function unvoidDocument(d,preview=false){
+  if(!preview&&typeof ledger!=="undefined"&&ledger?.on)return false;
   if(storageBlocked||curRole()!=="owner"||!d)return false;
   d=invs.find(x=>x.id===d.id);
   if(!d||!d.void)return false;
@@ -5036,6 +5126,8 @@ function unvoidDocument(d){
     const back=d.paidDelta!=null?num(d.paidDelta):rcpApplied(d);
     if(active+num(d.amt)>total+0.005||num(rec.paid)+back>total+0.005||num(rec.paid)+back+0.005<active+num(d.amt))return false;
   }
+  const original={invs,audit,jobs,pro,draft};
+  if(preview){({invs,audit,jobs,pro,draft}=clone(original));d=invs.find(x=>x.id===d.id)}
   const before=clone({invs,audit,jobs,pro,draft});
   try{
     d.void=false;
@@ -5043,8 +5135,9 @@ function unvoidDocument(d){
     audit.unshift({id:uid(),t:Date.now(),by:(curUser()||{}).name||"",role:curRole(),text:`${d.no}: تراجع عن الإلغاء`});
     const entries=[[K.inv,invs],[K.audit,audit]];
     if(d.kind==="rcp"){const back=d.paidDelta!=null?num(d.paidDelta):rcpApplied(d);delete d.paidDelta;if(shiftLinkedPaid(d,back)!=null)entries.push([K.jobs,jobs],[K.pro,pro],[K.draft,draft])}
+    if(preview){const result={doc:clone(d),order:clone(d.job?jobs.find(x=>x.id===d.job):svcById(d.svc)),audit:clone(audit[0])};({invs,audit,jobs,pro,draft}=original);return result}
     persistEntries(entries);
-  }catch(err){({invs,audit,jobs,pro,draft}=before);return false}
+  }catch(err){({invs,audit,jobs,pro,draft}=preview?original:before);return false}
   return true;
 }
 /* The order number of the order a document belongs to (V8.12.7), as a
@@ -5087,7 +5180,7 @@ function docText(d){
   if(S.shopLine)L.push("",S.shopLine);
   return L.join("\n");
 }
-function docWA(d){const n=waNumber(d.phone);openUrl(`https://wa.me/${n}?text=${encodeURIComponent(docText(d))}`);if(!n)toast("ما فيه رقم — اختر الزبون من واتساب")}
+function docWA(d){if(ledgerFinExcluded()?.doc.has(d.id)||ledger?.on&&!ledger.ver.doc?.[d.id]){toast("المستند ينتظر تأكيد الدفتر.");return}const n=waNumber(d.phone);openUrl(`https://wa.me/${n}?text=${encodeURIComponent(docText(d))}`);if(!n)toast("ما فيه رقم — اختر الزبون من واتساب")}
 async function docCanvas(d,style="ivory"){
   try{await Promise.all([...[400,500,700].map(w=>document.fonts.load(`${w} 20px "Tajawal"`,"فاتورة")),document.fonts.load('700 20px "Amiri"',"فاتورة")])}catch(e){}
   const B=PRO.INVOICE_THEMES[style]||PRO.INVOICE_THEMES.ivory;
@@ -5271,6 +5364,7 @@ async function docPdf(d,style){
   return jpegPdf(new Uint8Array(await jb.arrayBuffer()),c.width,c.height);
 }
 async function shareDoc(d,style="ivory"){
+  if(ledgerFinExcluded()?.doc.has(d.id)||ledger?.on&&!ledger.ver.doc?.[d.id]){toast("المستند ينتظر تأكيد الدفتر.");return}
   const blob=await docPdf(d,style);if(!blob){toast("ما قدرت أسوي الـ PDF");return}
   const name=`${d.no}-${String(d.name||"").replace(/[^\p{L}\p{N}]+/gu,"-").slice(0,30)}${style==="print"?"-print":""}.pdf`.replace(/-+(-print)?\.pdf$/,"$1.pdf");
   const file=new File([blob],name,{type:"application/pdf"});
@@ -5284,25 +5378,25 @@ function docRow(d,withName){
   return `<li data-doc="${esc(d.id)}"${d.void?' class="void"':""}><div><b><span class="num" dir="ltr">${esc(d.no)}</span> · ${esc(docTitle(d))}</b><small>${withName?esc(d.name)+" · ":""}<span class="num">${esc(d.t)}</span> · <b class="num">${esc(fmt(amt,2))}</b> ${esc(d.cur)}${d.kind==="inv"&&d.vat>0?` · ضريبة <span class="num">${esc(fmt(d.vat,2))}</span>`:""}</small><span>${chip}</span></div>
     <button type="button" class="btn2 sm" data-act="dpdf" aria-label="PDF عاجي للمشاركة">PDF</button><button type="button" class="btn2 sm" data-act="dprint" aria-label="PDF أبيض للطباعة">طباعة</button><button type="button" class="ib" data-act="dwa" aria-label="واتساب">${ICON.wa}</button>${d.void&&canFin("void.invoice")?`<button type="button" class="btn2 sm" data-act="dunvoid">استعادة</button>`:""}${d.void||!canFin("void.invoice")?"":`<button type="button" class="ib del" data-act="dvoid" aria-label="إلغاء">✕</button>`}</li>`;
 }
-function onDocClick(e,after){
+async function onDocClick(e,after){
   const b=e.target.closest("button[data-act]");if(!b)return;const li=b.closest("[data-doc]");if(!li)return;
   const d=invs.find(x=>x.id===li.dataset.doc);if(!d)return;
-  if(b.dataset.act==="dpdf"||b.dataset.act==="dprint"||b.dataset.act==="dwa"){if(!allowed("view.invoices","عرض المستندات المالية"))return}
+  if(b.dataset.act==="dpdf"||b.dataset.act==="dprint"||b.dataset.act==="dwa"){if(!allowed("view.invoices","عرض المستندات المالية")||ledgerFinExcluded()?.doc.has(d.id)){toast("المستند ينتظر حسم التعارض.");return}}
   if(b.dataset.act==="dpdf")shopGate(()=>shareDoc(d,"ivory"));
   if(b.dataset.act==="dprint")shopGate(()=>shareDoc(d,"print"));
   if(b.dataset.act==="dwa")shopGate(()=>docWA(d));
   if(b.dataset.act==="dvoid"){
     if(!allowed("void.invoice","إلغاء فاتورة"))return;
     // Approved documents never change silently: a void is logged with who and when, and the number is never reused.
-    if(!voidDocument(d))return;
+    try{if(!await ledgerCommitDocument(p=>voidDocument(d,p),"void",d.id))return}catch(e){toast("لم يكتمل إلغاء المستند؛ راجع الاتصال والدفتر.");return}
     after();renderInvs();renderJobs();
-    toast(`انلغت \u2066${d.no}\u2069 (الرقم ما يتكرر)`,"تراجع",()=>{const live=invs.find(x=>x.id===d.id);if(live&&unvoidDocument(live)){after();renderInvs();renderJobs()}})}
+    toast(`انلغت \u2066${d.no}\u2069 (الرقم ما يتكرر)`,"تراجع",async()=>{const live=invs.find(x=>x.id===d.id);try{if(live&&await ledgerCommitDocument(p=>unvoidDocument(live,p),"restore",live.id)){after();renderInvs();renderJobs()}}catch(e){toast("لم تكتمل الاستعادة؛ راجع الدفتر.")}})}
   if(b.dataset.act==="dunvoid"){
     if(!allowed("void.invoice","استعادة مستند ملغي"))return;
     // Persistent undo (V8.5.3): a voided document can be restored from its
     // ledger row at any time — the exact inverse of the void, not only
     // while the toast is still on screen.
-    if(!unvoidDocument(d)){toast("تعذر استعادة المستند: تحقق من الصلاحية والمدفوع والسندات الحالية.");return;}
+    if(!await ledgerCommitDocument(p=>unvoidDocument(d,p),"restore",d.id).catch(()=>false)){toast("تعذر استعادة المستند: تحقق من الصلاحية والمدفوع والسندات الحالية.");return;}
     after();renderInvs();renderJobs();
     toast(`رجعت \u2066${d.no}\u2069 سارية ✓`)}
 }
@@ -5321,21 +5415,21 @@ function invSheet(j){
     <button type="button" class="btn2 full" data-o="rcp" style="margin-top:10px">إصدار سند قبض</button>`:""}`,body=>{
     body.querySelector(".docs")?.addEventListener("click",e=>onDocClick(e,()=>invSheet(j)));
     const bi=body.querySelector('[data-o="inv"]');
-    if(bi)bi.onclick=()=>{
+    if(bi)bi.onclick=async()=>{
       if(!allowed("issue.invoice","إصدار فاتورة"))return;
       if(bi.disabled)return;bi.disabled=true;
-      let d;try{d=issueInv(j)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}
+      let d;try{d=await issueInvSafe(j)}catch(e){if(!storageBlocked){bi.disabled=false;toast("تعذر حفظ الفاتورة — أعد المحاولة.")}return}
       invSheet(j);renderInvs();renderJobs();toast(`انحفظت \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>{if(allowed("view.invoices","مشاركة المستند"))shopGate(()=>{if(canFin("view.invoices"))shareDoc(d)})});
     };
     const br=body.querySelector('[data-o="rcp"]');
-    if(br)br.onclick=()=>{
+    if(br)br.onclick=async()=>{
       if(!allowed("pay","إصدار سند قبض"))return;
       if(br.disabled)return;
       const amt=num(body.querySelector('[name="amt"]').value);
       if(!(amt>0)){toast("اكتب المبلغ");return}
       if(amt>j.R.total-rcpSum(j)+0.005){toast("المبلغ أكبر من قيمة الطلب");return}
       br.disabled=true;
-      let d;try{d=issueRcp(j,amt,body.querySelector('[name="pm"]').value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}
+      let d;try{d=await issueRcpSafe(j,amt,body.querySelector('[name="pm"]').value)}catch(e){if(!storageBlocked){br.disabled=false;toast("تعذر حفظ سند القبض — لم يتغير المدفوع. أعد المحاولة.")}return}
       if(draft.editId===j.id){fillTop();recalc()}
       invSheet(j);refreshAll();renderInvs();toast(`انحفظ \u2066${d.no}\u2069 ✓`,"مشاركة PDF",()=>{if(allowed("view.invoices","مشاركة المستند"))shopGate(()=>{if(canFin("view.invoices"))shareDoc(d)})});
     };
