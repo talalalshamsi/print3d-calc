@@ -325,10 +325,10 @@ test('internal journal keys never leak into any stage text (AR/EN)', () => {
 
 /* ---------- wiring & protected surfaces ---------- */
 
-test('version wiring: 9.0.1 / sw v84, guard loaded and cached', () => {
-  assert.match(appSource, /const APP_VERSION="9\.0\.1"/);
+test('version wiring: 9.0.2 / sw v85, guard loaded and cached', () => {
+  assert.match(appSource, /const APP_VERSION="9\.0\.2"/);
   const sw = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
-  assert.match(sw, /const VERSION = "v84"/);
+  assert.match(sw, /const VERSION = "v85"/);
   assert.match(sw, /"\.\/whatsapp-guard\.js"/);
   const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
   const iPro = html.indexOf('src="pro.js"'), iGuard = html.indexOf('src="whatsapp-guard.js"'), iApp = html.indexOf('src="app.js"');

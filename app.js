@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="9.0.1";
+const APP_VERSION="9.0.2";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -1651,22 +1651,29 @@ async function proDeviceCall(path,{method="GET",body,token}={},fetchImpl=(u,o)=>
 }
 async function proDeviceLogin(password,name,fetchImpl){
   if(typeof password!=="string"||!password)return {ok:false,reason:"empty"};
+  const prior=proDeviceToken(),owner=()=>typeof curRole!=="function"||curRole()==="owner";
+  if(!owner())return {ok:false,reason:"denied"};
   const r=await proDeviceCall("/pro/login",{method:"POST",body:{password,device:String(name||"").slice(0,40)}},fetchImpl);
-  if(r.ok&&PRO_DEVICE_TOKEN_RE.test(r.data.token||"")){setProDeviceToken(r.data.token);return {ok:true,device:r.data.device}}
+  if(r.ok&&PRO_DEVICE_TOKEN_RE.test(r.data.token||"")){
+    const stale=!owner()||proDeviceToken()!==prior;
+    if(!stale&&setProDeviceToken(r.data.token))return {ok:true,device:r.data.device};
+    const clean=await proDeviceCall("/pro/logout",{method:"POST",token:r.data.token},fetchImpl);
+    return {ok:false,reason:stale?"stale":"storage",cleanup:clean.ok||clean.status===401};
+  }
   return {ok:false,reason:r.status===401?"login":r.status===429?"locked":r.status===409?"full":r.status===503?"unconfigured":"connection",retryAfter:r.data.retryAfter||0};
 }
 async function proDeviceList(fetchImpl){
   const token=proDeviceToken();if(!token)return {ok:false,reason:"signed-out"};
   const r=await proDeviceCall("/pro/devices",{token},fetchImpl);
-  if(r.status===401){setProDeviceToken("");return {ok:false,reason:"expired"}}
+  if(r.status===401){if(proDeviceToken()===token)setProDeviceToken("");return {ok:false,reason:"expired"}}
   if(!r.ok||!Array.isArray(r.data.devices))return {ok:false,reason:"connection"};
   return {ok:true,devices:r.data.devices,max:r.data.max};
 }
 async function proDeviceRevoke(id,fetchImpl){
   const token=proDeviceToken();if(!token)return {ok:false,reason:"signed-out"};
   const r=await proDeviceCall("/pro/devices/revoke",{method:"POST",token,body:{id}},fetchImpl);
-  if(r.status===401){setProDeviceToken("");return {ok:false,reason:"expired"}}
-  if(r.ok&&r.data.current)setProDeviceToken("");
+  if(r.status===401){if(proDeviceToken()===token)setProDeviceToken("");return {ok:false,reason:"expired"}}
+  if(r.ok&&r.data.current&&proDeviceToken()===token)setProDeviceToken("");
   return r.ok?{ok:true,current:!!r.data.current}:{ok:false,reason:r.status===404?"missing":"connection"};
 }
 async function proDeviceLogout(fetchImpl){
@@ -1674,10 +1681,10 @@ async function proDeviceLogout(fetchImpl){
   const r=await proDeviceCall("/pro/logout",{method:"POST",token},fetchImpl);
   // Forget the key here even if the server could not be reached; it can be removed from another device.
   // If the key could not be removed from this device, do not say it signed out.
-  if(!setProDeviceToken(""))return {ok:false,stuck:true};
+  if(proDeviceToken()===token&&!setProDeviceToken(""))return {ok:false,stuck:true};
   return {ok:r.ok||r.status===401,offline:!r.ok&&r.status!==401};
 }
-const PRO_DEVICE_MSG={login:"كلمة المرور غلط",locked:"محاولات كثيرة، جرّب بعد شوي",full:"وصلت للحد الأقصى من الأجهزة، شيل جهاز قديم أول",unconfigured:"الدخول مو مفعّل في الخادم للحين",connection:"تعذر الاتصال — جرّب بعد شوي",empty:"اكتب كلمة المرور",expired:"انتهى دخول هالجهاز، ادخل من جديد"};
+const PRO_DEVICE_MSG={login:"كلمة المرور غلط",locked:"محاولات كثيرة، جرّب بعد شوي",full:"وصلت للحد الأقصى من الأجهزة، شيل جهاز قديم أول",unconfigured:"الدخول مو مفعّل في الخادم للحين",connection:"تعذر الاتصال — جرّب بعد شوي",empty:"اكتب كلمة المرور",stale:"تغير المستخدم أو الدخول أثناء الطلب، أعد فتح إعدادات الأجهزة.",denied:"إدارة الأجهزة للمالك بس.",storage:"ما قدر الجهاز يحفظ الدخول. إن ظهر الجهاز في أجهزتي فشيله من هناك وحاول مجددًا.",expired:"انتهى دخول هالجهاز، ادخل من جديد"};
 function proDeviceDate(sec){try{return new Date(sec*1000).toLocaleDateString("en-GB",{day:"2-digit",month:"2-digit",year:"numeric"})}catch(e){return ""}}
 async function renderProDevices(msg){
   const box=$("devBox");if(!box)return;
@@ -1687,24 +1694,26 @@ async function renderProDevices(msg){
     box.innerHTML=(msg?'<p class="note bad">'+esc(msg)+'</p>':'')+'<div class="grid"><div class="full"><label for="devPass">كلمة مرور لوحة الإدارة</label><input id="devPass" type="password" autocomplete="current-password" maxlength="200"></div><div class="full"><label for="devName">اسم هالجهاز</label><input id="devName" type="text" maxlength="40"></div></div><div class="btnrow"><button type="button" class="btn2 pri2" id="devLogin">دخول هالجهاز</button></div>';
     $("devName").value=proDeviceGuessName();
     $("devLogin").onclick=async()=>{
-      const pass=$("devPass"),btn=$("devLogin");btn.disabled=true;
+      if(curRole()!=="owner")return;const pass=$("devPass"),btn=$("devLogin");btn.disabled=true;
       const res=await proDeviceLogin(pass.value,$("devName").value);
       pass.value="";btn.disabled=false;
+      if(curRole()!=="owner")return;
       if(res.ok){toast("دخل هالجهاز ✓");renderProDevices();if(typeof autoSyncInbox==="function")autoSyncInbox(false)}else renderProDevices(PRO_DEVICE_MSG[res.reason]||PRO_DEVICE_MSG.connection);
     };
     return;
   }
   box.innerHTML='<p class="note">جاري التحميل…</p>';
   const res=await proDeviceList();
+  if(curRole()!=="owner"||proDeviceToken()!==token&&res.ok)return;
   if(!res.ok){if(res.reason==="expired"||res.reason==="signed-out"){renderProDevices(PRO_DEVICE_MSG.expired);return}box.innerHTML='<p class="note bad">'+esc(PRO_DEVICE_MSG.connection)+'</p><div class="btnrow"><button type="button" class="btn2" id="devRetry">حاول مرة ثانية</button></div>';$("devRetry").onclick=()=>renderProDevices();return}
   box.innerHTML=(msg?'<p class="note">'+esc(msg)+'</p>':'')+'<ul class="clist">'+res.devices.map(d=>'<li><div><b>'+esc(d.name)+(d.current?' · هالجهاز':'')+'</b><small>دخل '+esc(proDeviceDate(d.createdAt))+' · آخر استخدام '+esc(proDeviceDate(d.lastSeenAt))+'</small></div>'+(d.current?'':'<button type="button" class="btn2 sm warn" data-dev-revoke="'+esc(d.id)+'">إزالة</button>')+'</li>').join("")+'</ul><div class="btnrow"><button type="button" class="btn2" id="devLogout">تسجيل خروج هالجهاز</button></div>';
   box.querySelectorAll("[data-dev-revoke]").forEach(b=>b.onclick=async()=>{
-    const d=res.devices.find(x=>x.id===b.dataset.devRevoke);
+    if(curRole()!=="owner")return;const d=res.devices.find(x=>x.id===b.dataset.devRevoke);
     if(!d||!confirm("تشيل «"+d.name+"»؟ يطلع من التطبيق فورًا."))return;
     const r=await proDeviceRevoke(d.id);
     if(r.ok)renderProDevices("انشال «"+d.name+"»");else renderProDevices(PRO_DEVICE_MSG[r.reason]||PRO_DEVICE_MSG.connection);
   });
-  $("devLogout").onclick=async()=>{const r=await proDeviceLogout();if(r.stuck){toast("ما قدرت أمسح الدخول من هالجهاز، جرّب مرة ثانية");return}renderProDevices(r.offline?"طلعت من هالجهاز. ما وصلنا للخادم، فشيله من جهاز ثاني لو لزم":"")};
+  $("devLogout").onclick=async()=>{if(curRole()!=="owner")return;const r=await proDeviceLogout();if(r.stuck){toast("ما قدرت أمسح الدخول من هالجهاز، جرّب مرة ثانية");return}renderProDevices(r.offline?"طلعت من هالجهاز. ما وصلنا للخادم، فشيله من جهاز ثاني لو لزم":"")};
 }
 /* END PRO DEVICES */
 /* BEGIN LEDGER */
@@ -3637,6 +3646,69 @@ function ownerOpsSheet(type){
 $("opsStockAdd").onclick=()=>ownerOpsSheet("stock");
 $("opsSupplierAdd").onclick=()=>ownerOpsSheet("supplier");
 $("opsMaintenanceAdd").onclick=()=>ownerOpsSheet("maintenance");
+/* Manual, authenticated finance reconciliation. No writes to local records,
+   no automatic network call, no remote payment/financial record import. */
+let financeCheckSeq=0;
+function financeCheckOwner(){return curRole()==="owner"&&canFin("view.finance")}
+function financeCheckReset(){
+  const card=$("financeCheckCard");if(!card)return;
+  card.hidden=!financeCheckOwner();
+  if(card.hidden){
+    financeCheckSeq++;
+    for(const id of ["financeCheckStatus","financeCheckDevices","financeCheckResult"])$(id).textContent="";
+    for(const id of ["financeCheckList","financeCheckPublish"])$(id).disabled=false;
+  }
+}
+function financeCheckMeta(d){
+  return d&&typeof d.id==="string"&&/^[A-Za-z0-9_-]{16}$/.test(d.id)&&typeof d.name==="string"&&d.name.length<=40&&typeof d.current==="boolean"&&Number.isSafeInteger(d.revision)&&d.revision>=0&&(d.updatedAt===null||Number.isSafeInteger(d.updatedAt)&&d.updatedAt>0);
+}
+function financeCheckInfo(r){
+  return r.status===401?"دخول الجهاز انتهى. سجل الدخول من أجهزتي.":r.status===503||r.status===404?"المطابقة التجريبية ليست متاحة على الخادم الحالي.":r.status===409?"تغيرت بصمة الجهاز أثناء الرفع. اعرض الأجهزة وحاول مجددًا.":"تعذر الاتصال أو قراءة نتيجة المطابقة.";
+}
+function financeCheckLocal(){return IncFinanceCheck.manifest({jobs,services:pro.serviceDrafts||[],docs:invs,expenses:exps,stockLog:log})}
+function financeCheckDeviceRows(devices){
+  $("financeCheckDevices").innerHTML=devices.map(d=>`<div class="srow"><div><b data-noi18n>${esc(d.name)}</b><small>${d.current?"هالجهاز · ":""}${d.revision?"بصمة بتاريخ "+esc(proDeviceDate(d.updatedAt)):"لم تُرفع بصمة"}</small></div>${d.revision&&!d.current?`<button type="button" class="btn2 sm" data-fin-check="${esc(d.id)}">قارن</button>`:""}</div>`).join("");
+}
+async function financeCheckAction(action,target){
+  if(!financeCheckOwner())return;
+  const token=proDeviceToken(),status=$("financeCheckStatus"),result=$("financeCheckResult");
+  if(!token){status.textContent="سجل دخول جهاز المالك من الإعدادات ← أجهزتي أولًا.";return}
+  const seq=++financeCheckSeq,still=()=>seq===financeCheckSeq&&financeCheckOwner()&&proDeviceToken()===token;
+  const controls=[$("financeCheckList"),$("financeCheckPublish"),...$("financeCheckDevices").querySelectorAll("button")];
+  for(const b of controls)b.disabled=true;
+  status.textContent="جاري المطابقة…";result.textContent="";
+  try{
+    if(action==="compare"){
+      if(!/^[A-Za-z0-9_-]{16}$/.test(target||""))return;
+      const r=await proDeviceCall("/pro/finance-check?device="+encodeURIComponent(target),{token});if(!still())return;
+      if(!r.ok){status.textContent=financeCheckInfo(r);return}
+      if(!financeCheckMeta(r.data.device)||r.data.device.current||r.data.device.id!==target)throw Error("invalid response");
+      const local=await financeCheckLocal();if(!still())return;
+      const c=IncFinanceCheck.compare(local,r.data.manifest),labels={print:"طلبات الطباعة",service:"الخدمات",invoice:"الفواتير",receipt:"سندات القبض",expense:"المصروفات",purchase:"المشتريات"};
+      result.innerHTML=`<p><b data-noi18n>${esc(r.data.device.name)}</b> · ${esc(proDeviceDate(r.data.device.updatedAt))}</p><div class="kgrid">${[["مطابقة",c.total.same],["هالجهاز فقط",c.total.localOnly],["الجهاز الآخر فقط",c.total.remoteOnly],["اختلاف في البصمة",c.total.changed]].map(([l,n])=>`<div><small>${l}</small><b class="num">${n}</b></div>`).join("")}</div><ul class="legend2l">${Object.entries(c.byKind).map(([k,n])=>`<li><span>${labels[k]}</span><b class="num">${n.same} ✓</b><em>${n.localOnly} / ${n.remoteOnly} / ${n.changed}</em></li>`).join("")}</ul><p class="note">لكل نوع: موجود هنا فقط / هناك فقط / مختلف. لا تُجمع الأرصدة ولا تُغيّر أي بيانات. تطابق البصمات ليس إثبات تطابق جميع تفاصيل المستند.</p>`;
+      status.textContent="تمت المقارنة للّقطة المحفوظة.";return;
+    }
+    if(action==="publish"&&!confirm("رفع بصمات مالية لهذا الجهاز للمطابقة فقط؟ لن تُرفع السجلات الأصلية أو تغير المدفوعات.")){status.textContent="لم تُرفع بصمة.";return}
+    const r=await proDeviceCall("/pro/finance-check",{token});if(!still())return;
+    if(!r.ok){status.textContent=financeCheckInfo(r);return}
+    const list=r.data.devices;
+    if(!Array.isArray(list)||list.length>10||!list.every(financeCheckMeta)||list.filter(x=>x.current).length!==1||new Set(list.map(x=>x.id)).size!==list.length)throw Error("invalid response");
+    financeCheckDeviceRows(list);
+    if(action==="list"){status.textContent="اختر جهازًا له بصمة محفوظة.";return}
+    const current=list.find(x=>x.current),manifest=await financeCheckLocal();if(!still())return;
+    const sent=await proDeviceCall("/pro/finance-check",{method:"POST",token,body:{baseRevision:current.revision,manifest}});
+    if(!still())return;
+    if(!sent.ok){status.textContent=financeCheckInfo(sent);return}
+    const d=sent.data.device;if(!financeCheckMeta(d)||!d.current||d.id!==current.id||d.revision<1)throw Error("invalid response");
+    financeCheckDeviceRows(list.map(x=>x.id===d.id?d:x));
+    status.textContent="تم رفع بصمة هالجهاز للمطابقة فقط — "+manifest.records.length+" سجل.";
+  }catch(e){if(still())status.textContent="تعذر تجهيز بصمة موثوقة. راجع البيانات أو افتح التطبيق بمتصفح آمن. الحد ٢٠٠٠ سجل؛ لا يُرفع جزء منها."}
+  finally{if(seq===financeCheckSeq){if(!still()){for(const key of ["financeCheckStatus","financeCheckDevices","financeCheckResult"])$(key).textContent=""}for(const b of [$("financeCheckList"),$("financeCheckPublish"),...$("financeCheckDevices").querySelectorAll("button")])b.disabled=false}}
+}
+$("financeCheckList").onclick=()=>financeCheckAction("list");
+$("financeCheckPublish").onclick=()=>financeCheckAction("publish");
+$("financeCheckDevices").addEventListener("click",e=>{const b=e.target.closest("button[data-fin-check]");if(b)financeCheckAction("compare",b.dataset.finCheck)});
+
 function renderOwnerForecast(){
   const show=canFin("view.finance");$("ownerForecastCard").hidden=!show;$("ownerForecast").textContent="";
   if(!show)return;
@@ -5767,6 +5839,8 @@ function renderUsers(){
   $("userPill").hidden=!pro.users.length;
   $("userPill").textContent=u?`${u.name} · ${PRO.ROLES[u.role]}`:"";
   const role=curRole();document.body.dataset.role=role;
+  financeCheckReset();
+  if(role!=="owner")$("devBox").textContent="";
   document.querySelectorAll("[data-v]").forEach(a=>{a.hidden=roleBlocksView(a.dataset.v)});
   $("assistCard").hidden=role!=="owner";
   $("startNew").hidden=!canFin("view.calc");

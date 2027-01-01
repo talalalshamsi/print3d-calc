@@ -28,6 +28,15 @@
     "الحفظ بتاريخ الجهاز اليوم. لا يرسل أو يخصم أي دفعة.":"Saved with today's device date. Does not send or deduct payment.","المبالغ المتبقية حسب التسليم":"Outstanding amounts by delivery","توزيع المستحقات على مواعيد التسليم، وليس موعدًا مضمونًا للتحصيل أو توقعًا لرصيد البنك.":"Outstanding amounts by delivery dates; not guaranteed collection dates or bank balance forecast.",
     "تسليم متأخر":"Overdue delivery","من اليوم إلى ٧ أيام":"Today through 7 days","لاحقًا":"Later","بلا موعد صالح":"No valid date","آخر صيانة غير معروفة":"Last service unknown","موعد الصيانة المسجل حلّ":"Recorded service due"
   });
+  Object.assign(DICT,{
+    "مطابقة المالية بين الأجهزة (تجريبي)":"Cross-device financial reconciliation (experimental)",
+    "لأجهزة المالك المسجلة فقط. تُرفع بصمات رقمية SHA-256 للسجلات المختارة دون أسماء أو أرقام جوال أو مبالغ صريحة. المقارنة لا تنقل الفواتير ولا تغيّر المدفوعات أو المصروفات. لا تُرسل تلقائيًا.":"Registered owner devices only. SHA-256 fingerprints of selected records are uploaded, without names, phone numbers or explicit amounts. Comparison does not move invoices or change payments or expenses. Nothing is sent automatically.",
+    "عرض الأجهزة":"List devices","رفع بصمة هالجهاز":"Upload this device's fingerprint","قارن":"Compare","لم تُرفع بصمة":"No fingerprint uploaded",
+    "جاري المطابقة…":"Reconciling…","مطابقة":"Matching","هالجهاز فقط":"Only on this device","الجهاز الآخر فقط":"Only on the other device","اختلاف في البصمة":"Different fingerprint",
+    "تمت المقارنة للّقطة المحفوظة.":"Compared with the saved snapshot.","اختر جهازًا له بصمة محفوظة.":"Choose a device with a saved fingerprint.",
+    "المطابقة التجريبية ليست متاحة على الخادم الحالي.":"Experimental reconciliation is unavailable on the current server.",
+    "لكل نوع: موجود هنا فقط / هناك فقط / مختلف. لا تُجمع الأرصدة ولا تُغيّر أي بيانات. تطابق البصمات ليس إثبات تطابق جميع تفاصيل المستند.":"Per type: only here / only there / different. Balances are not combined and no data changes. Matching fingerprints do not prove every document detail is identical."
+  });
   const PATTERNS=[
     [/^(.*?)\s*درهم\/(كغ|ساعة|ك\.و\.س)$/,(m,a,u)=>(a?a+" ":"")+"AED/"+UNIT[u]],
     [/^(.+) \+(\d+) (.+)$/,(m,a,n,c)=>DICT[a]?DICT[a]+" +"+n+" "+c:m],

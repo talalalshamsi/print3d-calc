@@ -142,7 +142,7 @@ test('the guard component is unchanged', () => {
   assert.equal(h('../whatsapp-guard.js'), '8b95b7c284cb5455716e7c6c73bbfe8d699d3eb2cb7aefbe271fbce2c566557f');
 });
 
-test('version pins: 9.0.1 / sw v84', () => {
-  assert.match(appSource, /const APP_VERSION="9\.0\.1";/);
-  assert.match(sw, /const VERSION = "v84";/);
+test('version pins: 9.0.2 / sw v85', () => {
+  assert.match(appSource, /const APP_VERSION="9\.0\.2";/);
+  assert.match(sw, /const VERSION = "v85";/);
 });

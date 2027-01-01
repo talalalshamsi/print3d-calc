@@ -298,6 +298,12 @@
       <ul class="clist docs" id="invList"></ul>
       <button type="button" class="btn2 full" id="invCsv" style="margin-top:10px">تصدير الفواتير (Excel)</button>
     </details>
+    <details class="card rep fin" id="financeCheckCard" hidden>
+      <summary><h2>مطابقة المالية بين الأجهزة (تجريبي)</h2></summary>
+      <p class="note">لأجهزة المالك المسجلة فقط. تُرفع بصمات رقمية SHA-256 للسجلات المختارة دون أسماء أو أرقام جوال أو مبالغ صريحة. المقارنة لا تنقل الفواتير ولا تغيّر المدفوعات أو المصروفات. لا تُرسل تلقائيًا.</p>
+      <div class="btnrow"><button type="button" class="btn2" id="financeCheckList">عرض الأجهزة</button><button type="button" class="btn2" id="financeCheckPublish">رفع بصمة هالجهاز</button></div>
+      <p class="note" id="financeCheckStatus" role="status"></p><div id="financeCheckDevices"></div><div id="financeCheckResult"></div>
+    </details>
     <details class="card rep fin" id="ownerForecastCard" hidden>
       <summary><h2>المبالغ المتبقية حسب التسليم</h2></summary>
       <p class="note">توزيع المستحقات على مواعيد التسليم، وليس موعدًا مضمونًا للتحصيل أو توقعًا لرصيد البنك.</p>
@@ -544,6 +550,7 @@
 <script src="smart-scanner.js"></script>
 <script src="i18n.js"></script>
 <script src="owner-core.js"></script>
+<script src="finance-check.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
