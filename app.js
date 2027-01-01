@@ -2976,7 +2976,7 @@ $("imgModal").addEventListener("click",e=>{if(e.target.id==="imgModal")$("imgClo
 function shareDraftQuote(send){
   if(storageBlocked||!allowed("view.calc","مشاركة العرض"))return;
   const q=quoteState();
-  if(!hasPricingInput(draft)&&!q.preserved){toast("أدخل وزن القطعة أو وقتها أولًا");showJobErr();return}
+  if(!hasPricingInput(draft)&&!q.preserved){toast("أدخل وزن القطعة أو وقتها أولًا");showJobErr("share");return}
   const job=draftJob(), fingerprint=JSON.stringify([draft,job]);
   shopGate(()=>{
     if(storageBlocked||!allowed("view.calc","مشاركة العرض"))return;
@@ -3074,9 +3074,9 @@ function saveJob(){
 }
 // Waste, setup and labour costs alone do not constitute a printable part.
 function hasPricingInput(d){return !!d&&Array.isArray(d.parts)&&d.parts.some(p=>p&&(num(p.w)>0||num(p.h)>0))}
-function showJobErr(){
+function showJobErr(action="save"){
   const e=$("jobErr");if(!e)return;
-  e.textContent="لا يمكن حفظ الطلب بعد — اكتب وزن القطعة أو وقتها أولًا";
+  e.textContent=action==="share"?"لا يمكن مشاركة العرض بعد — اكتب وزن القطعة أو وقتها أولًا":"لا يمكن حفظ الطلب بعد — اكتب وزن القطعة أو وقتها أولًا";
   e.hidden=false;
   const parts=$("parts");if(!parts||!parts.querySelectorAll)return;
   for(const inp of parts.querySelectorAll('[data-k="w"],[data-k="h"]'))if(!(num(inp.value)>0)){const w=inp.closest(".in");if(w)w.classList.add("field-err")}

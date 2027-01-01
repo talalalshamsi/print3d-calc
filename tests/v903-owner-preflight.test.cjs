@@ -35,7 +35,7 @@ test("real application DOM: empty quote, all exits, stock states, permission and
   assert.equal($("legend").children.length,0);assert.equal($("priceSub").textContent,"أدخل وزن القطعة أو وقتها لعرض السعر");
   type($("jobName"),"Synthetic");type($("purge"),"200");type($("extra"),"50");type($("labMin"),"60");
   assert.equal($("price").textContent,"—");
-  for(const id of ["wa","img","copy","save"]){$(id).click();assert.ok($("sheet").hidden,id+" no identity prompt for empty calculation");assert.ok(!$("jobErr").hidden,id+" gives corrective error");assert.equal(jobs().length,0)}
+  for(const id of ["wa","img","copy","save"]){$(id).click();assert.ok($("sheet").hidden,id+" no identity prompt for empty calculation");assert.ok(!$("jobErr").hidden,id+" gives corrective error");assert.match($("jobErr").textContent,id==="save"?/حفظ الطلب/:/مشاركة العرض/);assert.equal(jobs().length,0)}
   assert.equal(w.__opened.length,0);assert.equal(w.__copied.length,0);assert.ok($("imgModal").hidden);
   nav("home");assert.match($("resumeBtn").textContent,/بيانات التسعير ناقصة/);
   nav("stock");assert.match($("stockStats").textContent,/غير مسجل/);assert.match($("shopAuto").textContent,/المخزون غير مسجل/);assert.equal($("shopAuto").querySelectorAll(".good").length,0);
