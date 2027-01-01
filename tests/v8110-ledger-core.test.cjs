@@ -253,8 +253,11 @@ test("saved state survives a reload and drops anything malformed",()=>{
   assert.equal(L.loadState({cursor:-3}).cursor,0);
 });
 
-test("invoices, receipts, expenses and the audit log are not ledger kinds",()=>{
-  assert.deepEqual(L.KINDS,["job","svc","spool","acc","stock","shop","cust"]);
+test("stage 3: invoices, receipts, expenses and the audit log are ledger kinds now",()=>{
+  // Was the stage-2 boundary pin ("not ledger kinds"); stage 3 (V9.1.0)
+  // lifts it deliberately. The stage-2 kinds keep their order at the
+  // head; the financial kinds ride at the end.
+  assert.deepEqual(L.KINDS,["job","svc","spool","acc","stock","shop","cust","doc","exp","aud"]);
 });
 
 // App wiring (source checks).
@@ -299,7 +302,7 @@ test("app: wired into settings, the page and the offline cache",()=>{
   assert.ok(html.indexOf('src="ledger-core.js"')>0&&html.indexOf('src="ledger-core.js"')<html.indexOf('src="app.js"'));
   assert.match(sw,/"\.\/ledger-core\.js"/);
   assert.match(app,/ledgerStart\(\);/);
-  assert.match(app,/const APP_VERSION="9\.0\.3";/);assert.match(sw,/const VERSION = "v87";/);
+  assert.match(app,/const APP_VERSION="9\.1\.0";/);assert.match(sw,/const VERSION = "v90";/);
 });
 test("app: an order open for editing that changes on another device cannot be saved over",()=>{
   assert.match(block,/function ledgerMarkStaleDraft\(touched\)\{/);

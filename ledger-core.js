@@ -1,11 +1,30 @@
 /* INCIRA PRO «الدفتر الواحد» — المرحلة 2 (V8.11.0, Talal 27 Dec 2026:
-   «خلاص قم انت بالعمل اللازم»). Pure sync logic, no DOM and no network, so
-   it runs the same in the browser and in the node tests.
+   «خلاص قم انت بالعمل اللازم») + المرحلة 3 (V9.1.0: المستندات المالية
+   وسجل التدقيق). Pure sync logic, no DOM and no network, so it runs the
+   same in the browser and in the node tests.
 
    What syncs: print orders (job), service orders (svc), spools (spool),
-   accessories stock (acc), the stock log (stock), the shopping list (shop)
-   and customer notes (cust). What stays on the device until stage 3:
-   invoices, receipts, expenses and the audit log.
+   accessories stock (acc), the stock log (stock), the shopping list (shop),
+   customer notes (cust), and — since stage 3 — the financial documents
+   (doc: invoices and receipts in the one documents ledger), the expenses
+   (exp) and the audit log (aud).
+
+   Stage 3 money rules (the reason it waited for its own stage):
+   - Sync moves financial records exactly as they are; it never changes a
+     price, an amount received or an invoice, and a record's bytes come
+     back identical after a round trip.
+   - A financial record (doc/exp) whose two copies disagree is never
+     settled silently for either side: the disagreement stays as an
+     unresolved conflict for the owner, and while it waits the record is
+     kept out of every total (finExcluded below; the owner cash snapshot
+     and the reports honour it). Only the owner settling the conflict —
+     putting their copy back, or accepting the copy on screen — lets the
+     record count again.
+   - A financial record deleted on one device and edited on another is
+     kept (an edit is never lost), but as an unresolved conflict too: it
+     counts in no total until the owner reviews it.
+   - The audit log is append-only: sync never sends a delete for it and
+     never removes an entry because the server tombstoned one.
 
    How it stays safe:
    - The app keeps working on its own arrays and localStorage exactly as
@@ -44,7 +63,12 @@
      field and every device converges on the same number. */
 (function(root){
 "use strict";
-const KINDS=["job","svc","spool","acc","stock","shop","cust"];
+const KINDS=["job","svc","spool","acc","stock","shop","cust","doc","exp","aud"];
+// Financial kinds (stage 3): a record of one of these kinds with an
+// unresolved conflict is kept out of every total until the owner settles
+// it (see finExcluded). The audit log is not a totals kind; it is here
+// only through its append-only delete guards below.
+const FIN_KINDS=new Set(["doc","exp"]);
 // Stock records where two devices taking from the same item both count:
 // the field that holds the amount left.
 const AMOUNT_FIELD={spool:"left",acc:"qty"};
@@ -127,7 +151,9 @@ function put(cols,kind,id,data){
   if(kind==="cust"){c[id]=data;return}
   const i=c.findIndex(r=>isRec(r)&&r.id===id);
   if(i>=0)c[i]=data;
-  else if(kind==="job"||kind==="stock")c.unshift(data);
+  // job/stock and the stage-3 newest-first arrays (documents, audit) take
+  // new records at the top, exactly as the app itself adds them.
+  else if(kind==="job"||kind==="stock"||kind==="doc"||kind==="aud")c.unshift(data);
   else c.push(data);
 }
 function remove(cols,kind,id){
@@ -161,6 +187,11 @@ const VALID={
   stock:d=>optStr(d.type)&&optNum(d.g)&&optNum(d.ts)&&optStr(d.mat)&&optStr(d.note),
   shop:d=>str(d.text)&&(d.done===undefined||typeof d.done==="boolean"),
   cust:d=>optStr(d.notes)&&optStr(d.prefs)&&optNum(d.t),
+  // Stage 3. A document is one of the two kinds the app issues into the
+  // same ledger; a receipt must carry its amount, an invoice its lines.
+  doc:d=>(d.kind==="inv"||d.kind==="rcp")&&str(d.no)&&optStr(d.job)&&optStr(d.svc)&&optStr(d.name)&&optStr(d.phone)&&optStr(d.t)&&optNum(d.ts)&&fin(d.total)&&optNum(d.paid)&&optStr(d.cur)&&(d.kind!=="rcp"||fin(d.amt))&&(d.kind!=="inv"||(Array.isArray(d.lines)&&d.lines.every(isRec)&&optArr(d.adj)))&&(d.void===undefined||typeof d.void==="boolean")&&optArr(d.hist)&&optNum(d.applied)&&optNum(d.paidDelta),
+  exp:d=>str(d.title)&&finOrNum(d.amt)&&optStr(d.t)&&optStr(d.date)&&optNum(d.ts)&&optStr(d.cat)&&optStr(d.cur),
+  aud:d=>fin(d.t)&&str(d.text)&&optStr(d.by)&&optStr(d.role),
 };
 function validFor(kind,id,data){
   if(!isRec(data))return null;
@@ -183,6 +214,22 @@ function recTime(rec){
   return t;
 }
 const openConflicts=s=>s.conflicts.filter(c=>!c.resolved).length;
+/* Stage 3: the financial records (doc/exp) an unresolved conflict is
+   holding out of every total. Derived from the conflicts list itself —
+   no second store — so settling a conflict (restore mine, or accept
+   the copy on screen) is by itself what lets the record count again.
+   The totals code (owner cash snapshot, reports) asks for this set and
+   skips those records entirely: neither copy of a disputed record is
+   ever inside a sum. */
+function finExcluded(s){
+  const doc=new Set(),exp=new Set();
+  for(const c of s.conflicts||[]){
+    if(!c||c.resolved)continue;
+    if(c.kind==="doc")doc.add(c.rid);
+    else if(c.kind==="exp")exp.add(c.rid);
+  }
+  return {doc,exp};
+}
 function addConflict(s,c){
   s.conflicts.unshift({id:"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:Date.now(),...c});
   // Only resolved entries are ever trimmed; an unresolved conflict stays.
@@ -251,7 +298,12 @@ function diff(s,cols,{allowDeletes=false}={}){
     }
     for(const id of Object.keys(ver)){
       if(seen.has(id))continue;
-      if(kind==="stock"){forget(s,kind,id);continue}
+      // Stock trimming and a locally missing audit entry are never sent
+      // as deletes: the stock log is cut on the device by design, and the
+      // audit log is append-only — an entry this device no longer holds
+      // (an old backup came back) is forgotten here, never erased from
+      // the ledger or from the other devices.
+      if(kind==="stock"||kind==="aud"){forget(s,kind,id);continue}
       dels.push({op:"del",kind,id,baseVersion:ver[id],size:120});
     }
   }
@@ -297,17 +349,32 @@ function resolve(s,cols,kind,id,srv,startText,out){
   const local=find(cols,kind,id);
   if(srv.deleted){
     if(!local){forget(s,kind,id);return}
+    if(kind==="aud"){
+      // Append-only: a tombstone never removes an audit entry here. The
+      // entry stays on this device, marked as the copy it is, so it is
+      // neither removed nor sent again; the fact is kept as information.
+      bucket(s,"ver",kind)[id]=srv.version;bucket(s,"sh",kind)[id]=hashOf(local);
+      addConflict(s,{kind,rid:id,note:"aud-tombstoned",mine:copy(local),theirs:null,resolved:true});
+      out.conflict=true;return;
+    }
     // Deleted elsewhere, changed here: the change wins and goes back up.
+    // A financial record is kept the same way, but its conflict stays
+    // unresolved — it counts in no total until the owner reviews it.
     bucket(s,"ver",kind)[id]=srv.version;delete bucket(s,"sh",kind)[id];
-    addConflict(s,{kind,rid:id,note:"deleted-elsewhere",mine:copy(local),theirs:null,resolved:true});
+    if(FIN_KINDS.has(kind))addConflict(s,{kind,rid:id,note:"fin-deleted-elsewhere",mine:copy(local),theirs:null});
+    else addConflict(s,{kind,rid:id,note:"deleted-elsewhere",mine:copy(local),theirs:null,resolved:true});
     out.conflict=true;return;
   }
   const theirs=validFor(kind,id,srv.data);
   if(!theirs){quarantine(s,kind,id,srv.version,srv.data);out.quarantined=true;return}
   if(!local){
-    // Deleted here, changed elsewhere: the change comes back to this device.
+    // Deleted here, changed elsewhere: the change comes back to this
+    // device. A financial record comes back flagged, not settled: its
+    // conflict stays unresolved, so it counts in no total until the
+    // owner accepts the copy on screen.
     put(cols,kind,id,copy(theirs));markSynced(s,kind,id,srv.version,theirs);
-    addConflict(s,{kind,rid:id,note:"changed-elsewhere-after-delete",mine:null,theirs,resolved:true});
+    if(FIN_KINDS.has(kind))addConflict(s,{kind,rid:id,note:"fin-changed-after-delete",mine:null,theirs});
+    else addConflict(s,{kind,rid:id,note:"changed-elsewhere-after-delete",mine:null,theirs,resolved:true});
     out.changed=out.conflict=true;return;
   }
   // A physical print posted in the meantime is not an independent manual
@@ -396,6 +463,14 @@ function applyPull(s,cols,records){
     // deleted it, so its latest wish is not lost to a pulled copy.
     if(pend&&pend.length)continue;
     if(rec.deleted){
+      if(kind==="aud"){
+        // Append-only: a pulled tombstone never removes an audit entry.
+        // A held entry is marked at this version with its own hash, so
+        // it is neither removed nor sent again; an unheld one is simply
+        // forgotten here.
+        if(local){ver[id]=version;sh[id]=hashOf(local)}else forget(s,kind,id);
+        continue;
+      }
       if(!local){forget(s,kind,id);continue}
       if(!dirty){remove(cols,kind,id);forget(s,kind,id);touch(kind,id);continue}
       const out={};resolve(s,cols,kind,id,rec,null,out);if(out.conflict)conflicts++;
@@ -404,8 +479,12 @@ function applyPull(s,cols,records){
     if(!validFor(kind,id,rec.data)){quarantine(s,kind,id,version,rec.data);skipped++;continue}
     if(!local){
       if(known!==undefined){
-        // Deleted here (delete not sent yet), changed elsewhere: it comes back.
-        addConflict(s,{kind,rid:id,note:"changed-elsewhere-after-delete",mine:null,theirs:rec.data,resolved:true});conflicts++;
+        // Deleted here (delete not sent yet), changed elsewhere: it comes
+        // back. A financial record comes back flagged, not settled (see
+        // resolve): unresolved, so it counts in no total until the owner
+        // accepts the copy on screen.
+        if(FIN_KINDS.has(kind)){addConflict(s,{kind,rid:id,note:"fin-changed-after-delete",mine:null,theirs:rec.data});conflicts++}
+        else{addConflict(s,{kind,rid:id,note:"changed-elsewhere-after-delete",mine:null,theirs:rec.data,resolved:true});conflicts++}
       }
       put(cols,kind,id,copy(rec.data));markSynced(s,kind,id,version,rec.data);touch(kind,id);continue;
     }
@@ -491,7 +570,7 @@ function allowHeld(s){s.heldOk=[...(s.heldOk||[]),...s.held];s.held=[];}
 // The user wants the held records back: forget them so the next full pull
 // brings them back from the ledger.
 function restoreHeld(s){for(const h of s.held)forget(s,h.kind,h.id);s.held=[];s.cursor=0;}
-const api={journal,recover,ensureClient,KINDS,HOLD_DELETES,STOCK_CAP,CONFLICT_CAP,CONFLICT_STOP,MAX_OPS,MAX_BATCH_BYTES,MAX_RECORD_BYTES,utf8Len,hashText,hashOf,emptyState,loadState,diff,markSent,batches,wire,applyResult,applyPull,restoreMine,dismissConflict,dismissAll,allowHeld,restoreHeld,mergeAmount,recTime,validFor,openConflicts};
+const api={journal,recover,ensureClient,KINDS,FIN_KINDS,finExcluded,HOLD_DELETES,STOCK_CAP,CONFLICT_CAP,CONFLICT_STOP,MAX_OPS,MAX_BATCH_BYTES,MAX_RECORD_BYTES,utf8Len,hashText,hashOf,emptyState,loadState,diff,markSent,batches,wire,applyResult,applyPull,restoreMine,dismissConflict,dismissAll,allowHeld,restoreHeld,mergeAmount,recTime,validFor,openConflicts};
 if(typeof module==="object"&&module.exports)module.exports=api;
 root.IncLedger=api;
 })(typeof self!=="undefined"?self:globalThis);

@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="9.0.3";
+const APP_VERSION="9.1.0";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -1717,15 +1717,18 @@ async function renderProDevices(msg){
 }
 /* END PRO DEVICES */
 /* BEGIN LEDGER */
-/* «الدفتر الواحد» — stage 2 (V8.11.0). Print orders, service orders, spools,
-   the stock log, the shopping list and customer notes sync through the
-   Worker's /pro/ledger with this device's «أجهزتي» key. The app keeps
-   working on its own data and localStorage as before; ledger-core.js turns
-   the differences into versioned writes. Off by default on every device:
-   the owner turns it on in Settings, a full backup file is made first, and
-   nothing is deleted from the device. Invoices, receipts, expenses and the
-   audit log stay on the device until stage 3. Turning it off leaves the
-   device working on its own data exactly as before. */
+/* «الدفتر الواحد» — stage 2 (V8.11.0) + stage 3 (V9.1.0). Print orders,
+   service orders, spools, the stock log, the shopping list and customer
+   notes sync through the Worker's /pro/ledger with this device's
+   «أجهزتي» key — and since stage 3 the financial documents, the expenses
+   and the audit log sync through the same ledger too. The app keeps
+   working on its own data and localStorage as before; ledger-core.js
+   turns the differences into versioned writes. Off by default on every
+   device: the owner turns it on in Settings, a full backup file is made
+   first, and nothing is deleted from the device. A financial record with
+   an unresolved conflict counts in no total until the owner settles it.
+   Turning it off leaves the device working on its own data exactly as
+   before. */
 const LEDGER_LS="p3dcalc_ledger_v1",LEDGER_ON_LS="p3dcalc_ledger_on_v1",LEDGER_JOURNAL_LS="p3dcalc_ledger_journal_v1";
 const LG=typeof IncLedger!=="undefined"?IncLedger:null;
 let ledgerEnableStep=0; // 0 off, 1 asked to turn on, 2 backup done
@@ -1756,6 +1759,9 @@ function ledgerReloadData(){
     const jb=readLS(K.jobs,[]);jobs=Array.isArray(jb)?jb:[];jobs.forEach(migrateJob);
     const lg=readLS(K.log,[]);log=Array.isArray(lg)?lg:[];
     const sh=readLS(K.shop,[]);shop=Array.isArray(sh)?sh:[];
+    const iv=readLS(K.inv,[]);invs=Array.isArray(iv)?iv:[];
+    const ex=readLS(K.exp,[]);exps=Array.isArray(ex)?ex:[];
+    const au=readLS(K.audit,[]);audit=Array.isArray(au)?au:[];
     pro={users:[],cur:"",tasks:[],acc:[],...readLS(K.pro,{})};if(!Array.isArray(pro.users))pro.users=[];if(!Array.isArray(pro.tasks))pro.tasks=[];if(!Array.isArray(pro.acc))pro.acc=[];if(!isRecord(pro.cust))pro.cust={};if(!Array.isArray(pro.plan))pro.plan=[];
   }catch(e){}
   if(typeof refreshAll==="function")try{refreshAll()}catch(e){}
@@ -1777,12 +1783,32 @@ const ledgerCols={get(kind){
   if(kind==="spool")return spools;
   if(kind==="stock")return log;
   if(kind==="shop")return shop;
+  if(kind==="doc")return invs;
+  if(kind==="exp")return exps;
+  if(kind==="aud")return audit;
   if(kind==="acc"){if(!Array.isArray(pro.acc))pro.acc=[];return pro.acc}
   if(kind==="svc"){if(!Array.isArray(pro.serviceDrafts))pro.serviceDrafts=[];return pro.serviceDrafts}
   if(kind==="cust"){if(!isRecord(pro.cust))pro.cust={};return pro.cust}
   return null;
 }};
-const LEDGER_SAVE_KEYS={job:()=>[K.jobs,jobs],svc:()=>[K.pro,pro],cust:()=>[K.pro,pro],acc:()=>[K.pro,pro],spool:()=>[K.spl,spools],stock:()=>[K.log,log],shop:()=>[K.shop,shop]};
+const LEDGER_SAVE_KEYS={job:()=>[K.jobs,jobs],svc:()=>[K.pro,pro],cust:()=>[K.pro,pro],acc:()=>[K.pro,pro],spool:()=>[K.spl,spools],stock:()=>[K.log,log],shop:()=>[K.shop,shop],doc:()=>[K.inv,invs],exp:()=>[K.exp,exps],aud:()=>[K.audit,audit]};
+/* Stage 3: the financial records an unresolved ledger conflict is
+   holding out of every total on this device (ledger-core finExcluded).
+   The owner cash snapshot takes the sets themselves; the reports take
+   the expenses with the held ones filtered out. With the ledger off or
+   no conflict waiting, both are the device's own records, unchanged. */
+function ledgerFinExcluded(){if(!LG||!ledger)return null;try{return LG.finExcluded(ledger)}catch(e){return null}}
+function finExps(){const x=ledgerFinExcluded();if(!x||!x.exp.size)return exps;return exps.filter(e=>!x.exp.has(e.id))}
+/* The documents twin of finExps (review F01): every sum over invoices
+   and receipts in the app reads through here — the period tax totals in
+   renderInvs and the per-order receipt sums below — so a document an
+   unresolved conflict is holding out is inside no sum either, exactly
+   like the expenses. With the ledger off or no conflict waiting, this is
+   the device's own documents array, unchanged. Call sites resolve it
+   through the same typeof guard ownerCash uses for ledgerFinExcluded,
+   so a context carrying the document code without the ledger section
+   sums the device's own documents, as it always did. */
+function finDocs(){const x=ledgerFinExcluded();if(!x||!x.doc.size)return invs;return invs.filter(d=>!x.doc.has(d.id))}
 /* The ledger's records and the state that says they are synced go to the
    device together (F14): the target state is written to a journal first,
    then the records and the state in one save that is undone as a whole if
@@ -1972,16 +1998,20 @@ async function ledgerSync(fetchImpl){
 }
 function ledgerName(kind,rec){
   if(!rec||typeof rec!=="object")return "";
-  const n=kind==="spool"?[rec.mat,rec.color].filter(Boolean).join(" "):kind==="acc"?rec.name:kind==="shop"?rec.text:kind==="stock"?rec.note||rec.mat:rec.name||rec.title||rec.customer||rec.text;
+  const n=kind==="spool"?[rec.mat,rec.color].filter(Boolean).join(" "):kind==="acc"?rec.name:kind==="shop"?rec.text:kind==="stock"?rec.note||rec.mat:kind==="doc"?(rec.no||rec.name):rec.name||rec.title||rec.customer||rec.text;
   return String(n||"").slice(0,60);
 }
-const LEDGER_KIND_AR={job:"طلب",svc:"طلب خدمة",spool:"بكرة",acc:"صنف في مخزون الإكسسوارات",stock:"حركة مخزون",shop:"غرض في قائمة المشتريات",cust:"ملاحظة عميل"};
+const LEDGER_KIND_AR={job:"طلب",svc:"طلب خدمة",spool:"بكرة",acc:"صنف في مخزون الإكسسوارات",stock:"حركة مخزون",shop:"غرض في قائمة المشتريات",cust:"ملاحظة عميل",doc:"مستند مالي",exp:"مصروف",aud:"قيد تدقيق"};
 function ledgerConflictText(c){
   const what=LEDGER_KIND_AR[c.kind]||"سجل",name=ledgerName(c.kind,c.mine||c.theirs)||(c.kind==="cust"?String(c.rid).replace(/^n:/,""):"");
   const label=what+(name?" «"+name+"»":"");
   if(c.note==="print-sync-review")return label+" تغيّر بسبب ربط طبعة. النسخة السابقة محفوظة للمراجعة؛ سوّ المخزون بالوزن دون إعادة الخصم.";
-  if(c.note==="kept-theirs")return label+" تغيّر من جهاز ثاني، فخليت النسخة الأحدث وحفظت نسخة هالجهاز هنا.";
-  if(c.note==="kept-mine")return label+" كان على هالجهاز أحدث، فرفعته وحفظت النسخة الثانية هنا.";
+  const finNote=(c.kind==="doc"||c.kind==="exp")?" ما يدخل أي مجموع لين تحسمه.":"";
+  if(c.note==="kept-theirs")return label+" تغيّر من جهاز ثاني، فخليت النسخة الأحدث وحفظت نسخة هالجهاز هنا."+finNote;
+  if(c.note==="kept-mine")return label+" كان على هالجهاز أحدث، فرفعته وحفظت النسخة الثانية هنا."+finNote;
+  if(c.note==="fin-deleted-elsewhere")return label+" انحذف من جهاز ثاني، وخليته لأنك عدّلته هنا. ما يدخل أي مجموع لين تراجعه.";
+  if(c.note==="fin-changed-after-delete")return label+" حذفته هنا بس تعدّل من جهاز ثاني، فرجّعته. ما يدخل أي مجموع لين تراجعه.";
+  if(c.note==="aud-tombstoned")return label+" محذوف من الدفتر، وخليته على هالجهاز: سجل التدقيق ما ينمسح بالمزامنة.";
   if(c.note==="deleted-elsewhere")return label+" انحذف من جهاز ثاني، وخليته لأنك عدّلته هنا.";
   if(c.note==="changed-elsewhere-after-delete")return label+" حذفته هنا بس تعدّل من جهاز ثاني، فرجّعته.";
   return label+" فيه تعارض.";
@@ -2002,7 +2032,7 @@ function renderLedger(){
       document.getElementById("ledgerOn").onclick=()=>{ledgerEnableStep=1;renderLedger()};
       return;
     }
-    const steps='<ol class="note"><li>أول شي تنزّل نسخة احتياطية كاملة وتحفظها.</li><li>بعدها أرفع طلبات هالجهاز ومخزونه وملاحظات العملاء للدفتر مرة وحدة.</li></ol><p class="note">ما ينمسح شي من هالجهاز، وتقدر تطفيه من هنا متى ما بغيت. الفواتير والسندات والمصاريف تظل على هالجهاز لين المرحلة الجاية، فأصدرها من جهاز واحد بس.</p>';
+    const steps='<ol class="note"><li>أول شي تنزّل نسخة احتياطية كاملة وتحفظها.</li><li>بعدها أرفع طلبات هالجهاز ومخزونه وملاحظات العملاء للدفتر مرة وحدة.</li></ol><p class="note">ما ينمسح شي من هالجهاز، وتقدر تطفيه من هنا متى ما بغيت. والفواتير والسندات والمصاريف وسجل التدقيق تتزامن بعد (المرحلة 3): أي سجل مالي فيه تعارض بين أجهزتك يوقف بره المجاميع لين تحسمه بنفسك من قائمة التعارضات.</p>';
     if(ledgerEnableStep===1){
       box.innerHTML=steps+'<div class="btnrow"><button type="button" class="btn2 pri2" id="ledgerBackup">١. نزّل النسخة الاحتياطية</button><button type="button" class="btn2" id="ledgerCancel">لا، خلّه مطفي</button></div>';
       document.getElementById("ledgerBackup").onclick=async()=>{
@@ -3338,7 +3368,7 @@ function renderReport(mine){
 /* ---------- expenses + monthly cash ---------- */
 const EXP_CATS=["أدوات وقطع","تغليف وتوصيل","إعلانات","صيانة","أخرى"];
 const saveExps=()=>writeLS(K.exp,exps);
-function ownerCash(from,to){return IncOwnerCore.cashSnapshot({jobs,services:pro.serviceDrafts||[],docs:invs,stockLog:log,expenses:exps,currency:S.cur,from,to})}
+function ownerCash(from,to){const fx=typeof ledgerFinExcluded==="function"?ledgerFinExcluded():null;return IncOwnerCore.cashSnapshot({jobs,services:pro.serviceDrafts||[],docs:invs,stockLog:log,expenses:exps,currency:S.cur,from,to,excludeDocs:fx?fx.doc:null,excludeExpenses:fx?fx.exp:null})}
 function cashMonths(mine,n){
   const months=[];const d=new Date();d.setDate(1);
   for(let i=n-1;i>=0;i--){const m=new Date(d.getFullYear(),d.getMonth()-i,1);months.push({k:ymd(m).slice(0,7),l:m.toLocaleString("ar",{month:"short"}),s:0,b:0,x:0})}
@@ -4830,7 +4860,7 @@ function nextNo(kind){
 }
 const jobDocs=j=>invs.filter(d=>d.job===j.id);
 const activeInv=j=>invs.find(d=>d.job===j.id&&d.kind==="inv"&&!d.void);
-const rcpSum=j=>invs.filter(d=>d.job===j.id&&d.kind==="rcp"&&!d.void).reduce((s,d)=>s+d.amt,0);
+const rcpSum=j=>(typeof finDocs==="function"?finDocs():invs).filter(d=>d.job===j.id&&d.kind==="rcp"&&!d.void).reduce((s,d)=>s+d.amt,0);
 function invLines(j){
   const R=j.R, adj=(R.adj||[]).filter(a=>Math.abs(a[1])>0.004);
   const base=R.total-adj.reduce((s,a)=>s+a[1],0), parts=(j.d&&j.d.parts)||[];
@@ -4883,7 +4913,7 @@ function issueRcp(j,amt,method){
 const SVC_TYPES={event:"تنسيق مناسبات",invite:"دعوات إلكترونية",gift:"هدايا وتوزيعات",design:"تصميم خاص",print3d:"طباعة ثلاثية الأبعاد",other:"طلب آخر"};
 const svcDocs=r=>invs.filter(d=>d.svc===r.id);
 const activeSvcInv=r=>invs.find(d=>d.svc===r.id&&d.kind==="inv"&&!d.void);
-const svcRcpSum=r=>invs.filter(d=>d.svc===r.id&&d.kind==="rcp"&&!d.void).reduce((s,d)=>s+d.amt,0);
+const svcRcpSum=r=>(typeof finDocs==="function"?finDocs():invs).filter(d=>d.svc===r.id&&d.kind==="rcp"&&!d.void).reduce((s,d)=>s+d.amt,0);
 const svcRestOf=r=>Math.max(0,num(r.price)-num(r.paid));
 const svcById=id=>(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).find(x=>x.id===id);
 const svcRecord=id=>(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).find(x=>x.id===id&&(x.user===pro.cur||(curRole()==="finance"&&canFin("view.invoices")&&IncOwnerCore.committedService(x))));
@@ -5322,7 +5352,7 @@ function renderInvs(){
   }
   const ym=today().slice(0,7), mo=+ym.slice(5,7), qs=Math.floor((mo-1)/3)*3+1;
   const qKey=t=>{const y=t.slice(0,4),m=+t.slice(5,7);return y===ym.slice(0,4)&&m>=qs&&m<qs+3};
-  const act=invs.filter(d=>d.kind==="inv"&&!d.void&&d.cur===S.cur);
+  const act=(typeof finDocs==="function"?finDocs():invs).filter(d=>d.kind==="inv"&&!d.void&&d.cur===S.cur);
   const vm=act.filter(d=>d.t.startsWith(ym)).reduce((s,d)=>s+d.vat,0), vq=act.filter(d=>qKey(d.t)).reduce((s,d)=>s+d.vat,0);
   $("invSum").textContent=invs.length?`${invs.filter(d=>d.kind==="inv").length} فاتورة · ${invs.filter(d=>d.kind==="rcp").length} سند`:"";
   $("invVat").innerHTML=act.some(d=>d.vat>0)||vatPct()>0?`<div class="stats s2"><div><small>ضريبة هالشهر (${esc(S.cur)})</small><b class="num">${esc(fmt(vm,2))}</b></div><div><small>ضريبة هالربع</small><b class="num">${esc(fmt(vq,2))}</b></div></div>`:"";
@@ -5820,7 +5850,7 @@ let repKind="month";
 // can label profits as estimates instead of counting an unknown cost as zero.
 const svcRepRows=()=>{const ymd=ms=>{const d=new Date(ms||0);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
   return (Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(r=>IncOwnerCore.committedService(r)).map(r=>({date:ymd(r.confirmedAt||r.created),total:num(r.price),cost:(r.cost==null?0:num(r.cost))+num(r.stockCost),costKnown:r.cost!=null,paid:num(r.paid),cur:r.cur||S.cur,name:r.name,type:r.type}))};
-function repData(kind){const r=PRO.periodRange(kind,Date.now()),sv=svcRepRows();return {r,sv,cur:PRO.reportAll(jobs.filter(IncOwnerCore.committed),sv,exps,r.from,r.to,S.cur),prev:PRO.reportAll(jobs.filter(IncOwnerCore.committed),sv,exps,r.prevFrom,r.prevTo,S.cur)}}
+function repData(kind){const r=PRO.periodRange(kind,Date.now()),sv=svcRepRows(),fx=finExps();return {r,sv,cur:PRO.reportAll(jobs.filter(IncOwnerCore.committed),sv,fx,r.from,r.to,S.cur),prev:PRO.reportAll(jobs.filter(IncOwnerCore.committed),sv,fx,r.prevFrom,r.prevTo,S.cur)}}
 function renderRep(){
   renderOwnerForecast();
   if(!canFin("view.finance")){$("repStats").innerHTML="";$("repBest").innerHTML="";return}
