@@ -1,6 +1,10 @@
 // Browser-portable pixel processing: no dependencies, accepts grayscale.
 function preprocess(gray,w,h) {
- const n=w*h, sigma=9, rad=Math.ceil(4*sigma), kernel=[];
+ // 9.0.5: the blur grows slower than the image (sqrt of the size ratio),
+ // so at the label reader's new 2560px working size small print keeps
+ // relatively more contrast instead of being washed out; at 1440px and
+ // below sigma is exactly the old 9 and nothing changes.
+ const n=w*h, sigma=9*Math.sqrt(Math.max(1,Math.max(w,h)/1440)), rad=Math.ceil(4*sigma), kernel=[];
  let sum=0; for(let k=-rad;k<=rad;k++){const x=Math.exp(-k*k/(2*sigma*sigma));kernel.push(x);sum+=x;}
  const temp=new Float32Array(n), blur=new Float32Array(n);
  function reflect(x,l){if(x<0)return -x-1;if(x>=l)return 2*l-1-x;return x}

@@ -21,7 +21,13 @@
   const COLOR_RE=new RegExp("\\b((?:(?:"+SHADE+")\\s+)?(?:"+COLORS+"))\\b","i");
   const CN_COLORS=[["黑","Black"],["白","White"],["红","Red"],["紅","Red"],["蓝","Blue"],["藍","Blue"],["绿","Green"],["綠","Green"],["黄","Yellow"],["黃","Yellow"],["灰","Grey"],["橙","Orange"],["紫","Purple"],["粉","Pink"],["棕","Brown"],["银","Silver"],["金","Gold"],["透明","Transparent"]];
   const UNIT="kg|kgs|grams?|gr|g|كغ|كجم|كيلو|غرام|جرام|غ|千克|公斤|克";
-  const NET_RE=new RegExp("(?:net\\s*(?:weight|wt\\.?)?|\\bn\\s*\\.?\\s*w\\b\\.?|filament\\s*weight|净重|淨重|الوزن\\s*الصافي)\\s*[:=]?\\s*(\\d+(?:[.,]\\d+)?)\\s*("+UNIT+")(?![a-z])","i");
+  // «Weight» (or 重量) alone is a net marker too (9.0.5): eSUN prints
+  // «Weight: 1kg N.W.», and a bare Weight line on a spool label is the
+  // filament weight. Gross/package/spool lines are refused in findWeight.
+  const NET_RE_G=new RegExp("(?:\\bnet\\s*(?:weight|wt\\.?)?|\\bn\\s*\\.?\\s*w\\b\\.?|filament\\s*weight|\\bweight\\b|\\bwt\\.?|净重|淨重|重量|الوزن\\s*الصافي)\\s*[:=]?\\s*(\\d+(?:[.,]\\d+)?)\\s*("+UNIT+")(?![a-z])","gi");
+  // The reversed order some makers print: the value first, then «N.W.».
+  const REV_NET_RE=new RegExp("(\\d+(?:[.,]\\d+)?)\\s*("+UNIT+")\\s*\\.?\\s*(?:\\bn\\s*\\.?\\s*w\\b\\.?|\\bnet\\b)","i");
+  const W_MARK=/(?:\bnet\b|\bn\s*\.?\s*w\b|\bweight\b|净重|淨重|重量|الوزن)/i;
   const ANY_W_RE=new RegExp("(^|[^0-9A-Za-z.,])(\\d+(?:[.,]\\d+)?)\\s*("+UNIT+")(?![a-z])","gi");
   const TEMP_LBL=/(?:print(?:ing)?\s*temp(?:erature)?|nozzle\s*temp(?:erature)?|extru\w*\s*temp\w*|打印温度|喷嘴温度|噴嘴溫度|حرارة\s*الطباعة)\s*[:=]?\s*(\d{3})\s*(?:°|˚|o)?\s*c?\s*[-~–—]\s*(\d{3})/i;
   const BED_LBL=/(?:hot\s*bed|heat(?:ed)?\s*bed|bed|build\s*plate|plate|热床|熱床)\s*temp\w*\s*[:=]?\s*(\d{2,3})\s*(?:°|˚|o)?\s*c?\s*[-~–—]\s*(\d{2,3})/i;
@@ -53,10 +59,33 @@
     }
     return hit(text);
   }
+  const COLOR_STOP=/^(?:pla|petg|abs|asa|tpu|nylon|diameter|weight|net|gross|print|temp|made|size|code|lot|filament)$/i;
+  const COLOR_BASE=new RegExp("^(?:"+COLORS+")$","i");
+  // 9.0.5: a «Color:» line carries the full commercial name as printed
+  // (PEACH PINK, Fire Engine Red) — up to three words, stopping at a
+  // number, a material or a field word, and only when the name ends in a
+  // known base colour. Anything else falls through to the older paths.
+  function commercialColor(v){
+    const words=[];
+    for(const raw of String(v).split(/\s+/)){
+      if(!raw)continue;
+      if(/\d/.test(raw))break;
+      const w=raw.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g,"");
+      if(!w)continue; // a Chinese colour word or punctuation: the CN map decides
+      if(!words.length&&/^colou?r$/i.test(w))continue; // the field name itself
+      if(COLOR_STOP.test(w))break;
+      if(!/^[A-Za-z][A-Za-z-]*$/.test(w))break;
+      words.push(w);
+      if(words.length===3)break;
+    }
+    if(words.length&&COLOR_BASE.test(words[words.length-1]))return words.join(" ");
+    return "";
+  }
   function findColor(text){
     const m=text.match(/(?:colou?r|颜色|顏色|اللون)\s*[:=：]?\s*([^\n\r]{1,40})/i);
     if(m){
       const v=m[1];
+      const full=commercialColor(v);if(full)return full;
       const k=v.match(COLOR_RE);if(k)return k[1].replace(/\s+/g," ");
       for(const [z,en] of CN_COLORS)if(v.includes(z))return en;
       const w=v.trim().match(/^([A-Za-z]{3,15}(?: [A-Za-z]{3,15})?)\b/);
@@ -67,13 +96,39 @@
     if(cn)for(const [z,en] of CN_COLORS)if(cn[1].includes(z))return en;
     return "";
   }
+  // 9.0.5: OCR-noise repairs that apply ONLY inside a weight context, so
+  // a serial number elsewhere is never turned into a weight: a unit glued
+  // to «N.W.» is separated anywhere («1kgN.W.»), and on a line carrying a
+  // weight marker, l/I/| before a unit reads as 1 («lkg») and a garbled
+  // unit letter is restored («1k9» -> «1 kg»).
+  function repairWeightNoise(text){
+    return text.split(/\r?\n/).map(line=>{
+      let l=line.replace(/(\d\s*(?:kg|kgs|grams?|gr|g))\s*(n\s*\.?\s*w\b\.?)/gi,"$1 $2");
+      if(W_MARK.test(l)){
+        l=l.replace(/(^|[^0-9A-Za-z])[lI|](?=\s*(?:kg|kgs)\b)/g,"$11")
+           .replace(/(^|[^0-9A-Za-z])[lI|](?=\s*g(?:rams?\b|\b))/g,"$11")
+           .replace(/(\d)\s*k9(?![0-9A-Za-z])/gi,"$1 kg");
+      }
+      return l;
+    }).join("\n");
+  }
   function findWeight(text){
-    const net=text.match(NET_RE);
-    if(net){const v=grams(net[1],net[2]);if(v>0&&v<=20000)return {grams:v,unclear:false,seen:true}}
-    const all=[...text.matchAll(ANY_W_RE)].map(m=>grams(m[2],m[3])).filter(v=>v>0&&v<=20000);
-    if(!all.length)return {grams:0,unclear:false,seen:false};
+    const t=repairWeightNoise(text);
+    for(const m of t.matchAll(NET_RE_G)){
+      // A marker that belongs to a gross/package/shipping line, or to the
+      // empty spool itself («Spool Weight»), is not the filament weight.
+      const ls=t.lastIndexOf("\n",Math.max(0,m.index-1))+1, pre=t.slice(ls,m.index);
+      if(/gross|毛重|package|shipping|تغليف|إجمالي/i.test(pre)||/spool\s*$/i.test(pre))continue;
+      const v=grams(m[1],m[2]);if(v>0&&v<=20000)return {grams:v,unclear:false,seen:true};
+    }
+    const rev=t.match(REV_NET_RE);
+    if(rev){const v=grams(rev[1],rev[2]);if(v>0&&v<=20000)return {grams:v,unclear:false,seen:true}}
+    const all=[...t.matchAll(ANY_W_RE)].map(m=>grams(m[2],m[3])).filter(v=>v>0&&v<=20000);
+    // No silence (9.0.5): a weight marker with no readable value asks for
+    // the net weight instead of leaving the field quietly empty.
+    if(!all.length)return {grams:0,unclear:W_MARK.test(t),seen:false};
     const uniq=[...new Set(all)];
-    if(uniq.length===1&&!/gross|package|shipping|spool\s*weight|毛重|تغليف|إجمالي/i.test(text))return {grams:uniq[0],unclear:false,seen:true};
+    if(uniq.length===1&&!/gross|package|shipping|spool\s*weight|毛重|تغليف|إجمالي/i.test(t))return {grams:uniq[0],unclear:false,seen:true};
     return {grams:0,unclear:true,seen:true};
   }
   function range(a,b,lo,hi){a=+a;b=+b;if(!(a>=lo&&b<=hi&&a<=b))return null;return [a,b]}

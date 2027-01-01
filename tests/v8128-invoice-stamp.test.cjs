@@ -98,8 +98,8 @@ test("no licence in settings: no licence line is invented",async()=>{
   assert.ok(!ctx().calls.fillText.some(t=>/رقم الرخصة/.test(t.s)),"empty S.license renders no licence line");
 });
 
-test("source pins: stamp anchor is W/2 and the version moved to 9.0.4 / sw v88",()=>{
+test("source pins: stamp anchor is W/2 and the version moved to 9.0.5 / sw v89",()=>{
   assert.match(source,/const sx=W\/2,cy=topY\+150,r=118/);
-  assert.match(source,/const APP_VERSION="9\.0\.4";/);
-  assert.match(fs.readFileSync(path.join(__dirname,"../sw.js"),"utf8"),/const VERSION = "v88";/);
+  assert.match(source,/const APP_VERSION="9\.0\.5";/);
+  assert.match(fs.readFileSync(path.join(__dirname,"../sw.js"),"utf8"),/const VERSION = "v89";/);
 });

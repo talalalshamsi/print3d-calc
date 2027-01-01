@@ -46,7 +46,7 @@ function saveFlow(){
  const seg=source.slice(source.indexOf('function buySheet'),source.indexOf('function failSheet'));
  const m=seg.match(/save\.onclick=\(\)=>\{[\s\S]*?\n    \};/);
  assert.ok(m,'buySheet ok handler found');
- const fields={mat:{value:'PLA'},n:{value:'1'},size:{value:'1000'},price:{value:'120'},color:{value:'Black'}};
+ const fields={mat:{value:'PLA'},n:{value:'1'},size:{value:'1000'},price:{value:'120'},color:{value:'Black'},brand:{value:''}};
  const mats=[{n:'PLA',p:120}]; // 120 = the suggested per-kg price, prefilled in the sheet
  const spools=[],toasts=[],btn={};
  const ctx={save:btn,open:true,busy:false,saving:false,storageBlocked:false,scanned:false,body:{querySelector:()=>btn},g:k=>fields[k],matByName:n=>mats.find(x=>x.n===n),mats,

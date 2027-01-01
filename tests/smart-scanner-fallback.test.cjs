@@ -7,7 +7,7 @@ function element(value=''){
   const events={};return {value,hidden:true,disabled:false,open:false,files:[],options:[{value:'PLA'},{value:'ABS'}],classList:{add(){},remove(){}},addEventListener(k,f){(events[k]??=[]).push(f)},emit(k){for(const f of events[k]||[])f()},closest(){return this},prepend(o){this.options.unshift(o)},removeAttribute(){},focus(){},click(){this.onclick?.()}};
 }
 function setup(){
-  const fields=Object.fromEntries(Object.entries({mat:'PLA',color:'',n:'1',size:'1000',price:'120'}).map(([k,v])=>[k,element(v)]));
+  const fields=Object.fromEntries(Object.entries({mat:'PLA',color:'',brand:'',n:'1',size:'1000',price:'120'}).map(([k,v])=>[k,element(v)]));
   const controls=Object.fromEntries(['res','ok','spoolText','spoolHint','spoolPreview','spoolProgress','spoolPhoto','spoolGallery','scanCamera','scanGallery','parseSpool','pasteSpool','visionLaunch','spoolTextDetails'].map(k=>[k,element()]));
   const mats=[{n:'PLA',p:120},{n:'ABS',p:90}],spools=[],pending=[],messages=[];let close=()=>{},clipboard=async()=>'',href='https://example.test/#stock';
   const location={get href(){return href},set href(v){href=v},hash:'#stock'};

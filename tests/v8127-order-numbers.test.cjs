@@ -148,8 +148,8 @@ test("service invoice carries the service order's number; a numberless one rende
 
 /* ---------- C. the customer-facing surfaces are wired to the number ---------- */
 test("display surfaces use ordLabel and never the hex ref for a numbered order",()=>{
-  assert.match(source,/const APP_VERSION="9\.0\.4";/);
-  assert.match(fs.readFileSync(path.join(__dirname,"../sw.js"),"utf8"),/const VERSION = "v88";/);
+  assert.match(source,/const APP_VERSION="9\.0\.5";/);
+  assert.match(fs.readFileSync(path.join(__dirname,"../sw.js"),"utf8"),/const VERSION = "v89";/);
   assert.match(source,/\$\{ordLabel\(j\)\?`<span class="num">\$\{esc\(ordLabel\(j\)\)\}<\/span>`:""\}/,"job card shows the number");
   assert.match(source,/ordLabel\(record\)\?'<p>رقم الطلب:/,"service summary leads with the number");
   assert.match(source,/ref:ordLabel\(record\)\|\|\(record\.webId\|\|record\.id\)/,"payment request prefers the number over the hex ref");
