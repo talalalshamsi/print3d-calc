@@ -55,6 +55,7 @@
     </section>
     <section class="card pro" id="inboxCard" hidden>
       <div class="ch"><h2>الوارد <i class="badge" id="inboxCount" hidden></i></h2><small class="note0" id="inboxSum"></small></div>
+      <p class="note bad" id="inboxAlert" role="status" hidden></p>
       <ul class="clist" id="inboxList"></ul>
       <div class="btnrow"><button type="button" class="btn2" id="inboxAll" hidden>عرض الكل</button><button type="button" class="btn2" id="inboxSync">مزامنة الآن</button><button type="button" class="btn2" id="inboxPush" hidden>تفعيل الإشعارات</button></div>
     </section>
@@ -504,6 +505,7 @@
     <section class="card">
       <h2>البيانات والنسخ الاحتياطي</h2>
       <p class="note">بياناتك محفوظة في هالجهاز بس. التطبيق يذكرك كل أسبوع تاخذ نسخة. <span id="lastBk"></span></p>
+      <p class="note" id="storageSafe" role="status"></p>
       <div class="btnrow">
         <button type="button" class="btn2" id="expJson">تصدير نسخة احتياطية</button>
         <label class="btn2" for="impFile">استعادة نسخة (JSON)</label><input id="impFile" type="file" accept="application/json,.json" hidden>
@@ -555,6 +557,7 @@
 <script src="i18n.js"></script>
 <script src="owner-core.js"></script>
 <script src="finance-check.js"></script>
+<script src="device-health.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

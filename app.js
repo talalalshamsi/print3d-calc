@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="9.0.5";
+const APP_VERSION="9.0.6";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -4508,6 +4508,7 @@ function renderInbox(){
   const rows=inboxRows(),canSync=canSyncWebOrders();
   card.hidden=!rows.length&&!canSync;
   if(card.hidden)return;
+  renderSyncAlert();
   $("inboxCount").hidden=!rows.length;$("inboxCount").textContent=String(rows.length);
   const ab=$("inboxAll");if(ab)ab.hidden=!rows.length;
   const cfg=webSyncConfig();
@@ -4625,6 +4626,34 @@ function openPrintFromWeb(id){
   if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{try{persistEntries([[K.draft,prev]])}catch(e){return}draft=prev;fillTop();renderParts();recalc()});
 }
 let inboxSyncing=false,inboxRejectedShown=false;
+/* V9.0.6: device health. Automatic website-order sync failures were silent
+   (only a manual tap showed an error). After 3 failed tries in a row over
+   30 minutes the inbox card shows one plain line; the first success clears
+   it. The state is per device and holds only counts, times and a reason. */
+const SYNC_HEALTH_KEY="p3dcalc_synchealth_v1";
+var syncHealth=(()=>{try{return globalThis.IncDeviceHealth?IncDeviceHealth.clean(JSON.parse(localStorage.getItem(SYNC_HEALTH_KEY)||"{}")):null}catch(e){return null}})();
+function noteSyncHealth(res){
+  if(!globalThis.IncDeviceHealth)return;
+  syncHealth=IncDeviceHealth.noteSync(syncHealth,res,Date.now());
+  try{localStorage.setItem(SYNC_HEALTH_KEY,JSON.stringify(syncHealth))}catch(e){/* the line still shows for this session */}
+  renderSyncAlert();
+}
+function renderSyncAlert(){
+  const el=$("inboxAlert");if(!el)return;
+  const a=globalThis.IncDeviceHealth&&canSyncWebOrders()?IncDeviceHealth.syncAlert(syncHealth,Date.now()):null;
+  el.hidden=!a;el.textContent=a?a.text:"";
+}
+var storageSafeState="";
+function renderStorageSafe(){
+  const el=$("storageSafe");if(!el||!globalThis.IncDeviceHealth||!storageSafeState)return;
+  const standalone=!!(globalThis.matchMedia&&matchMedia("(display-mode: standalone)").matches)||navigator.standalone===true;
+  const l=IncDeviceHealth.storageLine(storageSafeState,standalone);
+  el.textContent=l.text;el.className=l.ok?"note good":"note";
+}
+function requestStorageSafe(){
+  if(!globalThis.IncDeviceHealth)return;
+  IncDeviceHealth.persistStorage(navigator).then(st=>{storageSafeState=st;renderStorageSafe()}).catch(()=>{});
+}
 async function autoSyncInbox(manual){
   if(inboxSyncing||storageBlocked)return;
   if(!restoreWebSyncKey()){if(manual)openWebSync();return}
@@ -4633,6 +4662,7 @@ async function autoSyncInbox(manual){
   let shopRes=null;
   if(res&&res.ok){try{shopRes=await syncShopifyOrders((u,o)=>fetch(u,o))}catch(e){shopRes=null}}
   inboxSyncing=false;
+  noteSyncHealth(res);
   if(res.ok){inboxRejectedShown=false;const addedTotal=res.added+(shopRes&&shopRes.ok?shopRes.added:0),shopChanged=shopRes&&shopRes.ok?shopRes.changed||0:0,shopReview=shopRes&&shopRes.ok?shopRes.review||0:0;if(shopChanged&&!addedTotal){refreshAll();toast(shopChanged+" طلب تغيّر في Shopify بعد السحب"+(shopReview?" · "+shopReview+" يحتاج مراجعتك":""),"افتح",()=>{location.hash="home"});return}if(addedTotal){if(shopChanged)setTimeout(()=>toast(shopChanged+" طلب تغيّر في Shopify بعد السحب"+(shopReview?" · "+shopReview+" يحتاج مراجعتك":"")),3500);refreshAll();toast("وصل "+addedTotal+" طلب جديد في «الوارد»","افتح",()=>{location.hash="home"})}else{renderInbox();if(manual)toast("لا توجد طلبات جديدة")}return}
   if((res.reason==="device"||res.reason==="unsupported")&&!inboxRejectedShown){inboxRejectedShown=true;toast(WEB_SYNC_DEVICE_MSG[res.reason]);renderInbox();return}
   if((res.reason==="unauthorized"||res.reason==="expired")&&!inboxRejectedShown){inboxRejectedShown=true;toast(res.reason==="expired"?"انتهت صلاحية مفتاح القراءة — أدخله من جديد":"مفتاح القراءة غير مقبول — أدخله من جديد");renderInbox();return}
@@ -4643,7 +4673,7 @@ async function autoSyncInbox(manual){
 function fillSettings(){
   for(const k of IN_IDS)$(k).value=S[k];
   $("shopSub").textContent=S.shopName||"طباعة ثلاثية الأبعاد";
-  renderLogo();if(typeof renderStamp==="function")renderStamp();renderMats();renderPrinters();renderProds();renderFailHint();renderLastBk();renderOL();
+  renderLogo();if(typeof renderStamp==="function")renderStamp();renderMats();renderPrinters();renderProds();renderFailHint();renderLastBk();if(typeof renderStorageSafe==="function")renderStorageSafe();renderOL();
 }
 for(const k of IN_IDS)$(k).addEventListener("input",()=>{
   if(k==="cur"&&$(k).value!==S.cur&&(jobs.length||invs.length||exps.length||(pro.serviceDrafts||[]).length)){ $(k).value=S.cur;toast("لا يمكن تغيير العملة مع وجود سجلات مالية.");return; }
@@ -6246,6 +6276,7 @@ try{
   if("serviceWorker" in navigator)navigator.serviceWorker.addEventListener("message",e=>{const d=e.data;if(d&&d.type==="open-order"&&typeof d.ref==="string"&&/^[A-Za-z0-9-]{1,64}$/.test(d.ref))location.hash="order/"+d.ref});
   // New website orders arrive by themselves while the app is open (owner, key in memory or remembered).
   setTimeout(()=>autoSyncInbox(false),1500);
+  requestStorageSafe();
   ledgerStart();
   ordNoStart();
   setInterval(()=>{if(document.visibilityState==="visible")autoSyncInbox(false)},180000);
