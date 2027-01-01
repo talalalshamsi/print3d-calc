@@ -65,9 +65,9 @@ const job=(parts,extra={})=>({id:"j1",name:"طلب تجريبي",st:"confirmed",
   R:{total:100,cur:"درهم",w:0,h:0},d:{parts,purge:""},hist:[],...extra});
 function reset(jobs,spools){ctx.jobs=jobs;ctx.spools=spools;ctx.log=[];ctx.audit=[];captured=null;closedCount=0;toasts.length=0}
 
-test('version pins: 9.0.3 / sw v87',()=>{
-  assert.match(source,/const APP_VERSION="9\.0\.3";/);
-  assert.match(sw,/const VERSION = "v87";/);
+test('version pins: 9.1.0 / sw v90',()=>{
+  assert.match(source,/const APP_VERSION="9\.1\.0";/);
+  assert.match(sw,/const VERSION = "v90";/);
 });
 
 test('zero-weight part: warning sheet appears BEFORE any deduction and names the part',()=>{
