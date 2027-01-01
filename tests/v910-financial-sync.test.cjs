@@ -251,9 +251,9 @@ test("a financial record the app could not load is quarantined, never stored",()
   assert.equal(ipad.s.quarantine[0].kind,"doc");
 });
 
-test("version pins: 9.1.0 / sw v90",()=>{
+test("version pins: 9.1.1 / sw v91",()=>{
   const app=fs.readFileSync(path.join(__dirname,"..","app.js"),"utf8");
   const sw=fs.readFileSync(path.join(__dirname,"..","sw.js"),"utf8");
-  assert.match(app,/const APP_VERSION="9\.1\.0";/);
-  assert.match(sw,/const VERSION = "v90";/);
+  assert.match(app,/const APP_VERSION="9\.1\.1";/);
+  assert.match(sw,/const VERSION = "v91";/);
 });

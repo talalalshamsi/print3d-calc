@@ -245,7 +245,7 @@ test("requests stay within the Worker limits",()=>{
 });
 
 test("saved state survives a reload and drops anything malformed",()=>{
-  const s=L.loadState({on:true,initial:false,cursor:7,ver:{job:{a:2},evil:{x:1}},sh:{job:{a:"h"}},conflicts:[{id:"c1"},"x"],held:[{kind:"job",id:"a"},{kind:"nope",id:"b"}],paused:true});
+  const s=L.loadState({financeProtocol:2,on:true,initial:false,cursor:7,ver:{job:{a:2},evil:{x:1}},sh:{job:{a:"h"}},conflicts:[{id:"c1"},"x"],held:[{kind:"job",id:"a"},{kind:"nope",id:"b"}],paused:true});
   assert.equal(s.on,true);assert.equal(s.initial,false);assert.equal(s.cursor,7);
   assert.deepEqual(s.ver.job,{a:2});assert.ok(!s.ver.evil);
   assert.equal(s.conflicts.length,1);assert.deepEqual(s.held,[{kind:"job",id:"a"}]);
@@ -280,7 +280,7 @@ test("app: off by default, owner turns it on, a backup comes first",()=>{
   assert.ok(!/removeItem\((K\.|"p3dcalc_(jobs|spools|log|shop|pro))/.test(off),"turning off deletes nothing");
 });
 test("app: uses the device key and the pinned Worker only",()=>{
-  assert.match(block,/proDeviceCall\("\/pro\/ledger\?since="/);
+  assert.match(block,/proDeviceCall\("\/pro\/ledger\?financeProtocol=2&since="/);
   assert.match(block,/proDeviceCall\("\/pro\/ledger\/push"/);
   assert.ok(!/fetch\(/.test(block.replace(/fetchImpl/g,"")),"no direct fetch");
   assert.ok(!/SYNC_READ|webSyncCred|readToken/.test(block),"never the read-only key");
@@ -302,7 +302,7 @@ test("app: wired into settings, the page and the offline cache",()=>{
   assert.ok(html.indexOf('src="ledger-core.js"')>0&&html.indexOf('src="ledger-core.js"')<html.indexOf('src="app.js"'));
   assert.match(sw,/"\.\/ledger-core\.js"/);
   assert.match(app,/ledgerStart\(\);/);
-  assert.match(app,/const APP_VERSION="9\.1\.0";/);assert.match(sw,/const VERSION = "v90";/);
+  assert.match(app,/const APP_VERSION="9\.1\.1";/);assert.match(sw,/const VERSION = "v91";/);
 });
 test("app: an order open for editing that changes on another device cannot be saved over",()=>{
   assert.match(block,/function ledgerMarkStaleDraft\(touched\)\{/);
@@ -320,7 +320,7 @@ test("pull reports which records were replaced, so the app can warn an open form
 test("app: service orders cross devices as the owner's and website drafts are not doubled",()=>{
   assert.match(block,/const LEDGER_OWNER="@owner";/);
   assert.match(block,/LG\.wire\(op,ledgerToWire\)/);
-  assert.match(block,/r\.data\.records\.map\(ledgerIn\)/);
+  assert.match(block,/r\.data\.records\.filter\([\s\S]+?\)\.map\(ledgerIn\)/);
   assert.match(block,/function ledgerDedupeWebDrafts\(\)\{/);
 });
 
