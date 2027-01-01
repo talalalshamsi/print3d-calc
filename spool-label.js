@@ -26,6 +26,9 @@
   // filament weight. Gross/package/spool lines are refused in findWeight.
   const NET_RE_G=new RegExp("(?:\\bnet\\s*(?:weight|wt\\.?)?|\\bn\\s*\\.?\\s*w\\b\\.?|filament\\s*weight|\\bweight\\b|\\bwt\\.?|净重|淨重|重量|الوزن\\s*الصافي)\\s*[:=]?\\s*(\\d+(?:[.,]\\d+)?)\\s*("+UNIT+")(?![a-z])","gi");
   // The reversed order some makers print: the value first, then «N.W.».
+  // The end of a value («1.25kg») or a separator on a line: what comes
+  // before it belongs to another weight.
+  const SEG_END_RE=new RegExp("\\d+(?:[.,]\\d+)?\\s*(?:"+UNIT+")(?![a-z])|[|;•·]","gi");
   const REV_NET_RE=new RegExp("(\\d+(?:[.,]\\d+)?)\\s*("+UNIT+")\\s*\\.?\\s*(?:\\bn\\s*\\.?\\s*w\\b\\.?|\\bnet\\b)","i");
   const W_MARK=/(?:\bnet\b|\bn\s*\.?\s*w\b|\bweight\b|净重|淨重|重量|الوزن)/i;
   const ANY_W_RE=new RegExp("(^|[^0-9A-Za-z.,])(\\d+(?:[.,]\\d+)?)\\s*("+UNIT+")(?![a-z])","gi");
@@ -117,7 +120,11 @@
     for(const m of t.matchAll(NET_RE_G)){
       // A marker that belongs to a gross/package/shipping line, or to the
       // empty spool itself («Spool Weight»), is not the filament weight.
-      const ls=t.lastIndexOf("\n",Math.max(0,m.index-1))+1, pre=t.slice(ls,m.index);
+      // 9.0.7: only the words since the previous value on the same line
+      // count, so «Gross: 1.25kg Net: 1kg» reads the net 1kg, not the gross.
+      const ls=t.lastIndexOf("\n",Math.max(0,m.index-1))+1, before=t.slice(ls,m.index);
+      let cut=0;for(const e of before.matchAll(SEG_END_RE))cut=e.index+e[0].length;
+      const pre=before.slice(cut);
       if(/gross|毛重|package|shipping|تغليف|إجمالي/i.test(pre)||/spool\s*$/i.test(pre))continue;
       const v=grams(m[1],m[2]);if(v>0&&v<=20000)return {grams:v,unclear:false,seen:true};
     }

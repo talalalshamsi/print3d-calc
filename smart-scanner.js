@@ -39,6 +39,7 @@
       }),30000,signal);
     }finally{if(worker)worker.terminate()}
   }
+  const ENLARGE_MAX_PX=4000000; // 2x enlargement stays under 16,000,000 pixels
   async function read(file,{loadScript,names=[],signal,onProgress=()=>{}}){
     stopped(signal);
     if(!file||file.size>30*1024*1024)throw new Error("file too large");
@@ -67,7 +68,9 @@
       // pixels than the old pipeline's 2x enlargement of a 1440px photo
       // did, so it is recognised as-is instead of being enlarged further.
       let enlarged=cleaned;
-      if(r.width<=1800){enlarged=canvas(r.width*2,r.height*2);const ec=enlarged.getContext("2d");ec.imageSmoothingEnabled=true;ec.drawImage(cleaned,0,0,enlarged.width,enlarged.height)}
+      // 9.0.7: also cap by area, so a tall photo (1800x2560) never asks for
+      // a 2x canvas over 16 million pixels, which iPhone Safari draws blank.
+      if(r.width<=1800&&r.width*r.height<=ENLARGE_MAX_PX){enlarged=canvas(r.width*2,r.height*2);const ec=enlarged.getContext("2d");ec.imageSmoothingEnabled=true;ec.drawImage(cleaned,0,0,enlarged.width,enlarged.height)}
       progress("أحمّل محرك القراءة المجاني على جهازك…",25);
       await bounded(loadScript("smart-ocr/tesseract.min.js"),30000,signal);
       stopped(signal);
@@ -82,7 +85,7 @@
       return await bestRead(recogn,enlarged,source,root.IncSpoolLabel,names);
     }finally{done=true;URL.revokeObjectURL(url);if(worker)await worker.terminate().catch(()=>{})}
   }
-  const api={parseLabel,score,bestRead,read};
+  const api={parseLabel,score,bestRead,read,ENLARGE_MAX_PX};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;
   else root.IncSmartScanner=api;
 })(typeof globalThis!=="undefined"?globalThis:this);
