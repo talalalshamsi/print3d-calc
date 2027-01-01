@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="9.0.4";
+const APP_VERSION="9.0.5";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -3753,7 +3753,7 @@ function renderStock(){
     const days=isFinite(f.days)?`يكفي ~${Math.max(0,Math.round(f.days))} يوم`:(num(u[k])>0?"الاستهلاك مسجل — بيانات التوقع غير كافية":"ما فيه استهلاك مسجل");
     return `<div class="mg${low?" low":""}"><div class="mg-h"><b>${esc(k)}</b><span class="num">${esc(gtxt(tot))}</span><small>${esc(days)} · الحد ${esc(gtxt(min))}</small></div>
       ${spools.filter(s=>s.mat===k).map(s=>{const pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0;return `<div class="spr" data-sid="${esc(s.id)}">
-        <div class="spr-t"><span class="dot" style="--c:${esc(colorOf(s.color))}"></span><button type="button" class="spn" data-act="info">${esc(s.color||"بدون اسم")}</button><span class="num">${esc(gtxt(s.left))}</span><small class="num">/ ${esc(gtxt(s.size))}</small></div>
+        <div class="spr-t"><span class="dot" style="--c:${esc(colorOf(s.color))}"></span><button type="button" class="spn" data-act="info">${esc(s.brand?s.brand+" · ":"")}${esc(s.color||"بدون اسم")}</button><span class="num">${esc(gtxt(s.left))}</span><small class="num">/ ${esc(gtxt(s.size))}</small></div>
         <div class="meter"><i style="width:${pct}%"></i></div>
         <div class="spr-a"><button type="button" class="btn2 sm" data-act="weigh">وزنتها</button><button type="button" class="btn2 sm" data-act="label">ملصق QR</button><button type="button" class="btn2 sm" data-act="editSpool">تعديل</button></div>
       </div>`}).join("")}
@@ -3802,12 +3802,13 @@ function editSpoolSheet(s){
   sheet("تعديل البكرة",`<div class="grid">
     <div><label>المادة</label><div class="in">${matSelect("mat",s.mat)}</div></div>
     <div><label>اللون أو الاسم</label><div class="in"><input name="color" type="text" value="${esc(s.color)}"></div></div>
+    <div><label>الشركة</label><div class="in"><input name="brand" type="text" maxlength="40" value="${esc(s.brand||"")}"></div></div>
     <div><label>الباقي</label><div class="in"><input name="left" type="number" inputmode="decimal" min="0" step="any" value="${esc(s.left)}"><span>غرام</span></div></div>
     <div><label>حجم البكرة</label><div class="in"><input name="size" type="number" inputmode="decimal" min="1" step="any" value="${esc(s.size)}"><span>غرام</span></div></div>
     <div><label>البكرة الفاضية</label><div class="in"><input name="empty" type="number" inputmode="decimal" min="0" step="any" value="${esc(s.empty)}"><span>غرام</span></div></div>
     </div><div class="btnrow"><button type="button" class="btn2 pri2" data-o="ok">حفظ</button><button type="button" class="btn2 warn" data-o="del">حذف البكرة</button></div>`,body=>{
     const v=n=>body.querySelector(`[name="${n}"]`).value;
-    body.querySelector('[data-o="ok"]').onclick=()=>{const old=s.left;Object.assign(s,{mat:v("mat"),color:v("color").trim(),left:num(v("left")),size:num(v("size"),1000)||1000,empty:num(v("empty"))});
+    body.querySelector('[data-o="ok"]').onclick=()=>{const old=s.left;Object.assign(s,{mat:v("mat"),color:v("color").trim(),brand:v("brand").trim().slice(0,40),left:num(v("left")),size:num(v("size"),1000)||1000,empty:num(v("empty"))});
       if(Math.abs(old-s.left)>0.05)addLog({type:"adjust",mat:s.mat,spool:s.id,g:+(old-s.left).toFixed(1),note:"تعديل يدوي"});
       saveStock();closeSheet();refreshAll();renderParts();toast("انحفظت البكرة")};
     body.querySelector('[data-o="del"]').onclick=()=>{const i=spools.indexOf(s);spools.splice(i,1);saveStock();closeSheet();refreshAll();renderParts();toast("انحذفت البكرة","تراجع",()=>{spools.splice(i,0,s);saveStock();refreshAll();renderParts()})};
@@ -3863,6 +3864,8 @@ function spoolLabelApply(t,ctx){
   if(r.mat&&!touched.has("mat")){g("mat").value=r.mat;found.push("المادة");mark("mat")}
   if(r.grams&&!touched.has("size")){g("size").value=String(r.grams);found.push("الوزن");mark("size")}
   if(r.color&&!touched.has("color")){g("color").value=r.color;found.push("اللون");mark("color")}
+  // 9.0.5: the brand the reader extracted fills its own field, like the rest.
+  if(r.brand&&!touched.has("brand")){g("brand").value=r.brand;found.push("الشركة");mark("brand")}
   // 8.12.6: the suggested spool price follows the material AND the weight
   // (PLA 120/kg on a 500 g label is 60, not 120); a hand-typed price stays.
   if((found.includes("المادة")||found.includes("الوزن"))&&ctx.onMat)ctx.onMat();
@@ -3890,10 +3893,11 @@ function buySheet(mat,n){
   sheet("اشتريت بكرات",`<div class="grid"><div class="full"><label>مسح ملصق البكرة</label>
     <div class="btnrow"><button type="button" class="btn2 pri2" data-o="scanCamera">تصوير الملصق</button><button type="button" class="btn2" data-o="scanGallery">اختيار صورة</button><input type="file" hidden accept="image/*" capture="environment" data-o="spoolPhoto" aria-label="تصوير ملصق البكرة"><input type="file" hidden accept="image/*" data-o="spoolGallery" aria-label="اختيار صورة الملصق"></div>
     <img data-o="spoolPreview" hidden alt="صورة ملصق البكرة" style="max-width:100%;max-height:220px;object-fit:contain">
-    <p data-o="spoolHint" role="status">صوّر الملصق؛ تُقرأ الصورة على جهازك وتُقترح البيانات تلقائيًا دون نسخ أو لصق.</p>
+    <p data-o="spoolHint" role="status">صوّر الملصق نفسه وقرّب لين يملأ الشاشة؛ تُقرأ الصورة على جهازك وتُقترح البيانات تلقائيًا دون نسخ أو لصق.</p>
     <progress data-o="spoolProgress" max="100" hidden aria-label="تقدم قراءة الملصق"></progress>
     <details data-o="spoolTextDetails"><summary>النص الذي تمت قراءته</summary><textarea data-o="spoolText" rows="3" maxlength="4000" placeholder="الصق نص الملصق هنا (مثال: PLA 1kg Black)"></textarea><div class="btnrow"><button type="button" class="btn2" data-o="parseSpool">استخراج البيانات من النص</button><button type="button" class="btn2" data-o="visionLaunch">مسح بالاختصار (Apple Vision)</button><button type="button" class="btn2" data-o="pasteSpool">لصق نص الملصق</button></div><p class="note">في الآيفون: «مسح بالاختصار» يشغّل اختصار INCIRA Label Scanner ويقرأ الملصق في الجوال نفسه، ولما ترجع هني اضغط «لصق نص الملصق». أو اضغط في الخانة واختر «مسح النص».</p></details></div>
     <div class="full"><h3>راجع البيانات قبل الحفظ</h3></div>
+    <div class="full"><label>الشركة</label><div class="in"><input name="brand" type="text" maxlength="40" placeholder="مثلاً: eSUN"></div></div>
     <div><label>المادة</label><div class="in">${matSelect("mat",m.n)}</div></div>
     <div><label>اللون</label><div class="in"><input name="color" type="text" maxlength="40" placeholder="مثلاً: أسود"></div></div>
     <div><label>عدد البكرات</label><div class="in"><input name="n" type="number" inputmode="numeric" min="1" step="1" value="${esc(n||1)}"></div></div>
@@ -3904,7 +3908,7 @@ function buySheet(mat,n){
     const upd=()=>{const kg=num(g("size").value)/1000||1,cnt=Math.max(1,Math.round(num(g("n").value,1)));res.innerHTML=`الإجمالي <b class="num">${esc(fmt(num(g("price").value)*cnt,2))} ${esc(S.cur)}</b> · سعر الكيلو بيصير <b class="num">${esc(fmt(num(g("price").value)/kg,2))}</b>`};
     ["n","size","price"].forEach(k=>g(k).addEventListener("input",upd));
     const touched=new Set(), mark=k=>{const w=g(k).closest(".in");if(w)w.classList.add("filled")};
-    ["mat","color","size","price"].forEach(k=>{const el=g(k);const on=()=>{touched.add(k);const w=el.closest(".in");if(w)w.classList.remove("filled")};el.addEventListener("input",on);el.addEventListener("change",on)});
+    ["mat","brand","color","size","price"].forEach(k=>{const el=g(k);const on=()=>{touched.add(k);const w=el.closest(".in");if(w)w.classList.remove("filled")};el.addEventListener("input",on);el.addEventListener("change",on)});
     const matPrice=()=>{const mm=matByName(g("mat").value);if(mm&&!touched.has("price")&&num(g("size").value)>0)g("price").value=fmt(mm.p*num(g("size").value,1000)/1000,0).replace(/,/g,"")};
     const area=q("spoolText"),hint=q("spoolHint"),preview=q("spoolPreview"),progress=q("spoolProgress");
     const apply=()=>spoolLabelApply(area.value,{g,mats,hint,upd,touched,mark,onMat:matPrice});
@@ -3915,8 +3919,8 @@ function buySheet(mat,n){
     const current=c=>open&&controller===c&&!c.signal.aborted&&!storageBlocked;
     const emptyProposal=(clearText=true)=>{
       if(!touched.has("mat")){if(!Array.from(g("mat").options).some(o=>o.value==="")){const opt=document.createElement("option");opt.value="";opt.textContent="اختر المادة";g("mat").prepend(opt)}g("mat").value=""}
-      ["color","size","price"].forEach(k=>{if(!touched.has(k))g(k).value=""});
-      ["mat","color","size","price"].forEach(k=>{if(!touched.has(k)){const w=g(k).closest(".in");if(w)w.classList.remove("filled")}});
+      ["brand","color","size","price"].forEach(k=>{if(!touched.has(k))g(k).value=""});
+      ["mat","brand","color","size","price"].forEach(k=>{if(!touched.has(k)){const w=g(k).closest(".in");if(w)w.classList.remove("filled")}});
       if(clearText)area.value="";upd();
     };
     const readPhoto=async f=>{
@@ -3962,8 +3966,8 @@ function buySheet(mat,n){
       if(!open||busy||saving||storageBlocked)return;
       if(scanned&&(!matByName(g("mat").value)||!g("color").value.trim()||!(num(g("size").value)>0))){hint.textContent="راجع المادة واللون والوزن الصافي وأكمل الناقص قبل الحفظ.";return}
       saving=true;
-      const mm=matByName(g("mat").value)||mats[0], cnt=Math.max(1,Math.round(num(g("n").value,1))), size=num(g("size").value,1000)||1000, price=num(g("price").value), color=g("color").value.trim();
-      for(let i=0;i<cnt;i++)spools.push({id:uid(),mat:mm.n,color,left:size,size,empty:num(S.emptyG,250),price,bought:today()});
+      const mm=matByName(g("mat").value)||mats[0], cnt=Math.max(1,Math.round(num(g("n").value,1))), size=num(g("size").value,1000)||1000, price=num(g("price").value), color=g("color").value.trim(), brand=g("brand").value.trim().slice(0,40);
+      for(let i=0;i<cnt;i++)spools.push({id:uid(),mat:mm.n,color,brand,left:size,size,empty:num(S.emptyG,250),price,bought:today()});
       addLog({type:"buy",mat:mm.n,g:-size*cnt,amt:+(price*cnt).toFixed(2),cur:S.cur,note:`${cnt} بكرة${color?" "+color:""}${price?` · ${fmt(price*cnt,0)} ${S.cur}`:""}`});
       if(price>0){mm.p=+(price/(size/1000)).toFixed(2);writeLS(K.mats,mats)}
       shop.forEach(s=>{if(!s.done&&s.text.includes(mm.n))s.done=true});writeLS(K.shop,shop);
@@ -4154,7 +4158,7 @@ function a4Pdf(jpgs,w,h){
 }
 function spoolSheet(s){
   const pct=s.size>0?Math.max(0,Math.min(100,s.left/s.size*100)):0, uses=log.filter(e=>e.spool===s.id).slice(0,5);
-  sheet(`${s.mat}${s.color?" · "+s.color:""}`,`
+  sheet(`${s.mat}${s.brand?" · "+s.brand:""}${s.color?" · "+s.color:""}`,`
     <div class="spinfo"><span class="dot big" style="--c:${esc(colorOf(s.color))}"></span><div><b class="num">${esc(gtxt(s.left))}</b><small>باقي من <span class="num">${esc(gtxt(s.size))}</span>${s.bought?` · اشتريتها <span class="num">${esc(s.bought)}</span>`:""}</small></div></div>
     <div class="meter big"><i style="width:${pct}%"></i></div>
     ${spoolStatus(s)}

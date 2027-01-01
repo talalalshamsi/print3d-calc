@@ -62,7 +62,8 @@ test('a material that is not in his list is named, not guessed',()=>{
 test('wiring: the sheet fields fill, each filled field is marked, extras show in the hint',()=>{
   const r=H.parse(HIS_LABEL,{mats:MY_MATS.map(n=>({n}))});
   assert.equal(r.fields.mat.value,'ABS');assert.equal(r.fields.size.value,'1000');assert.equal(r.fields.color.value,'White');
-  assert.deepEqual(r.marked.sort(),['color','mat','size']);
+  assert.equal(r.fields.brand.value,'Creality','9.0.5: the extracted brand fills its own field');
+  assert.deepEqual(r.marked.sort(),['brand','color','mat','size']);
   assert.match(r.hint,/^تم اقتراح: المادة، الوزن، اللون/);
   assert.match(r.hint,/Creality/);assert.match(r.hint,/القطر 1\.75 مم/);assert.match(r.hint,/230–270°/);
   assert.equal(r.matHook,1,'material change refreshes the suggested price');
@@ -71,7 +72,7 @@ test('wiring: fields he changed by hand keep his value',()=>{
   const r=H.parse(HIS_LABEL,{mats:MY_MATS.map(n=>({n})),touched:new Set(['color','size']),fields:{color:{value:'أبيض مطفي'},size:{value:'750'}}});
   assert.equal(r.fields.color.value,'أبيض مطفي');assert.equal(r.fields.size.value,'750');
   assert.equal(r.fields.mat.value,'ABS');
-  assert.deepEqual(r.marked,['mat']);
+  assert.deepEqual(r.marked,['mat','brand'],'9.0.5: the brand still fills; his hand edits stay his');
 });
 test('8.12.7: weight read without a material still rescales the suggested price',()=>{
   const r=H.parse('Net weight: 500g');
@@ -122,10 +123,10 @@ test('the misleading «يُقرأ من الصورة تلقائيًا» text is g
   assert.ok(!app.includes('صوّر الملصق وسيقرأ التطبيق نصّه ويعبّي الحقول تلقائيًا'));
   assert.ok(app.includes('«مسح النص»'));
 });
-test('spool-label.js is loaded before app.js and cached offline; version pins 9.0.4 / sw v88',()=>{
+test('spool-label.js is loaded before app.js and cached offline; version pins 9.0.5 / sw v89',()=>{
   assert.ok(indexHtml.indexOf('<script src="spool-label.js"></script>')>0);
   assert.ok(indexHtml.indexOf('spool-label.js')<indexHtml.indexOf('<script src="app.js">'));
   assert.ok(sw.includes('"./spool-label.js"'));
-  assert.match(app,/const APP_VERSION="9\.0\.4";/);
-  assert.match(sw,/const VERSION = "v88";/);
+  assert.match(app,/const APP_VERSION="9\.0\.5";/);
+  assert.match(sw,/const VERSION = "v89";/);
 });

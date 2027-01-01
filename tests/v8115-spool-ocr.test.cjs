@@ -34,14 +34,14 @@ test('camera and gallery run OCR automatically and no worker starts on page load
 test('exact tested OCR engine and preprocessing assets are local and service-worker cached',()=>{
  const hashes={
  'smart-ocr/eng.traineddata.gz':'4c2eca50c078bff5714711eec96f229a5ee4d1eeae063bb67409a0e214d6e376',
- 'smart-ocr/preprocess.js':'c1773b5ca8dfe93424d8f4105be0f9e34b4fcdacabf60e5a067f73449109c7bd',
+ 'smart-ocr/preprocess.js':'bdb7ce34680a5ed573bd6fa7cc612059da22e2af8c087e33a7de3dd54bde4d58',
  'smart-ocr/tesseract-core-lstm.js':'6510efc4e8b45c5465df30679b9911ffe0071cd2ee982fa064e6f5136ef2de85',
  'smart-ocr/tesseract-core-lstm.wasm':'66b17df6e20c5329a17ffa9c202a47eaa3e32500b253d4c7f38e7f2bc01457c3',
  'smart-ocr/tesseract.min.js':'000c27d9cd0def655f77b36c72a389c0ab13793aa31cb4d7aab56d09c0afbc7e',
  'smart-ocr/worker.min.js':'576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d',
- 'spool-label.js':'670b7171c96f8b841861875c6429510d3d760181e50fdd1e48c308157ce04907'};
+ 'spool-label.js':'055512273db7f3a16f27ba7387f3bd2d0e015dc27fdf7926dadbe542936a4b4f'};
  for(const [p,hash] of Object.entries(hashes)){assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(root,p))).digest('hex'),hash,p);assert.ok(sw.includes('./'+p),p+' cached')}
- assert.match(sw,/const VERSION = "v88"/);
+ assert.match(sw,/const VERSION = "v89"/);
 });
 test('preprocess worker removes broad horizontal rules and returns valid pixels',()=>{
  const n=100,w=n,h=n,gray=new Uint8Array(w*h).fill(255);for(let x=8;x<92;x++)gray[50*w+x]=0;

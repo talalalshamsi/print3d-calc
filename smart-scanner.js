@@ -49,7 +49,10 @@
     try{
       progress("أجهّز الصورة…",5);
       const img=await bounded(new Promise((resolve,reject)=>{const image=new Image();image.onload=()=>resolve(image);image.onerror=()=>reject(new Error("unsupported image"));image.src=url}),15000,signal);
-      const scale=Math.min(1,1440/Math.max(img.naturalWidth,img.naturalHeight));
+      // 9.0.5: this reader serves the spool label only, so its photo keeps
+      // up to 2560px (was 1440): a label photographed small in the frame
+      // reaches the engine with roughly twice the pixels per line.
+      const scale=Math.min(1,2560/Math.max(img.naturalWidth,img.naturalHeight));
       const w=Math.max(1,Math.round(img.naturalWidth*scale)),h=Math.max(1,Math.round(img.naturalHeight*scale));
       if(w<37||h<37)throw new Error("image too small");
       const source=canvas(w,h),ctx=source.getContext("2d",{willReadFrequently:true});
@@ -60,7 +63,11 @@
       const cleaned=canvas(r.width,r.height),cx=cleaned.getContext("2d"),d=cx.createImageData(r.width,r.height);
       for(let i=0;i<r.data.length;i++){d.data[i*4]=d.data[i*4+1]=d.data[i*4+2]=r.data[i];d.data[i*4+3]=255}
       cx.putImageData(d,0,0);
-      const enlarged=canvas(r.width*2,r.height*2),ec=enlarged.getContext("2d");ec.imageSmoothingEnabled=true;ec.drawImage(cleaned,0,0,enlarged.width,enlarged.height);
+      // Past 1800px wide the cleaned image already hands the engine more
+      // pixels than the old pipeline's 2x enlargement of a 1440px photo
+      // did, so it is recognised as-is instead of being enlarged further.
+      let enlarged=cleaned;
+      if(r.width<=1800){enlarged=canvas(r.width*2,r.height*2);const ec=enlarged.getContext("2d");ec.imageSmoothingEnabled=true;ec.drawImage(cleaned,0,0,enlarged.width,enlarged.height)}
       progress("أحمّل محرك القراءة المجاني على جهازك…",25);
       await bounded(loadScript("smart-ocr/tesseract.min.js"),30000,signal);
       stopped(signal);
