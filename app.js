@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="9.0.2";
+const APP_VERSION="9.0.3";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -491,7 +491,7 @@ $("parts").addEventListener("input",e=>{
 });
 $("parts").addEventListener("input",()=>{ // v8.5.5: clear the persistent save error once a weight or a time exists
   const e=$("jobErr");if(!e||e.hidden)return;
-  const R=quoteState().R;if(R.w>0||R.h>0)clearJobErr();
+  if(hasPricingInput(draft)||quoteState().preserved)clearJobErr();
 });
 $("parts").addEventListener("change",e=>{if(e.target.dataset.k==="spool"){const [,p]=partOf(e.target);if(p){p.spool=e.target.value;saveDraft()}}});
 $("parts").addEventListener("click",e=>{
@@ -2851,30 +2851,32 @@ function recalc(){
   document.querySelectorAll(".cur-k").forEach(e=>e.textContent=cur+"/ك.و.س");
   document.querySelectorAll(".cur-h").forEach(e=>e.textContent=cur+"/ساعة");
   const q=quoteState(), R=q.R;
-  $("price").textContent=quoteMoney(R,R.total);
+  const ready=hasPricingInput(draft)||q.preserved;
+  $("price").textContent=ready?quoteMoney(R,R.total):"—";
   const pricingNote=q.preserved?"السعر المحفوظ — لا يتغير بتعديل بيانات العميل":q.existing?`السعر السابق ${quoteMoney(q.existing.R,q.existing.R.total)} — راجع التعديل قبل الحفظ`:"";
   const catalogNote=!q.existing&&draft.catalogEstimate?`تقدير الكتالوج المحلي وقت الاستيراد: ${quoteMoney(draft.catalogEstimate,draft.catalogEstimate.total)} — راجع الفرق`:"";
-  $("priceSub").textContent=[R.q>1?`${R.q} قطع · متوسط القطعة ${quoteMoney(R,R.total/R.q)} (تكلفتها ${quoteMoney(R,R.totalCost/R.q)})`:"",pricingNote,catalogNote].filter(Boolean).join(" · ");
+  const partial=ready&&!q.preserved&&(!draft.parts.some(p=>num(p.w)>0)||!draft.parts.some(p=>num(p.h)>0)||draft.parts.some(p=>!(num(p.w)>0||num(p.h)>0)));
+  $("priceSub").textContent=!ready?"أدخل وزن القطعة أو وقتها لعرض السعر":[partial?"تقدير مبدئي — راجع الوزن والوقت":"",R.q>1?`${R.q} قطع · متوسط القطعة ${quoteMoney(R,R.total/R.q)} (تكلفتها ${quoteMoney(R,R.totalCost/R.q)})`:"",pricingNote,catalogNote].filter(Boolean).join(" · ");
   $("reprice").hidden=!q.existing||!q.same;
   $("reprice").textContent=draft.reprice?"الرجوع للسعر المحفوظ":"إعادة حساب السعر الحالي";
-  $("cost").textContent=fmt(R.totalCost,2);
-  $("profit").textContent=fmt(R.total-R.totalCost,2);
-  $("pm").textContent=R.total>0?`(${Math.round((R.total-R.totalCost)/R.total*100)}%)`:"";
-  const pph=R.h>0?(R.total-R.totalCost)/R.h:null, tgt=num(S.targetPH);
+  $("cost").textContent=ready?fmt(R.totalCost,2):"—";
+  $("profit").textContent=ready?fmt(R.total-R.totalCost,2):"—";
+  $("pm").textContent=ready&&R.total>0?`(${Math.round((R.total-R.totalCost)/R.total*100)}%)`:"";
+  const pph=ready&&R.h>0?(R.total-R.totalCost)/R.h:null, tgt=num(S.targetPH);
   $("pph").textContent=pph==null?"—":fmt(pph,1);
   $("pph").className="num"+(pph==null||!tgt?"":pph>=tgt?" good":" bad");
-  const pw=PRO.priceWarnings(R.total,R.totalCost,S.minMargin);
+  const pw=ready?PRO.priceWarnings(R.total,R.totalCost,S.minMargin):[];
   $("priceWarn").hidden=!pw.length;$("priceWarn").className="pwarn "+(pw[0]?pw[0].level:"");$("priceWarn").textContent=pw.map(w=>w.text).join(" · ");
-  $("adj").innerHTML=R.adj.map(([t,v])=>`<li><span>${esc(t)}</span><b class="num">${v<0?"−":"+"}${esc(fmt(Math.abs(v),2))}</b></li>`).join("");
+  $("adj").innerHTML=(ready?R.adj:[]).map(([t,v])=>`<li><span>${esc(t)}</span><b class="num">${v<0?"−":"+"}${esc(fmt(Math.abs(v),2))}</b></li>`).join("");
   $("customTxt").textContent=`تخصيص (اسم أو شعار) +${fmt(num(S.customFee),0)} ${S.cur}`;
   $("rushBox").hidden=!R.rush;
   if(R.rush){$("rushOn").checked=!draft.noRush;$("rushTxt").textContent=`التسليم قريب: أضف رسوم استعجال ${fmt(num(S.rushPct),0)}%`}
   $("wt").textContent=`${fmt(R.w,0)}g · ${hm(R.h)}`;
-  $("cost2").textContent=quoteMoney(R,R.totalCost);
+  $("cost2").textContent=ready?quoteMoney(R,R.totalCost):"—";
   $("marginV").textContent=$("margin").value+"%";
   document.querySelectorAll("#mChips button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.m===String($("margin").value)));
-  $("bar").innerHTML=R.parts.map((p,i)=>R.totalCost>0&&p[1]>0?`<i style="width:${p[1]/R.totalCost*100}%;background:${COLS[i]}"></i>`:"").join("");
-  $("legend").innerHTML=R.parts.map((p,i)=>`<li><i style="background:${COLS[i]}"></i><span>${p[0]}</span><b class="num">${fmt(p[1],2)}</b><em class="num">${R.totalCost>0?Math.round(p[1]/R.totalCost*100):0}%</em></li>`).join("");
+  $("bar").innerHTML=(ready?R.parts:[]).map((p,i)=>R.totalCost>0&&p[1]>0?`<i style="width:${p[1]/R.totalCost*100}%;background:${COLS[i]}"></i>`:"").join("");
+  $("legend").innerHTML=(ready?R.parts:[]).map((p,i)=>`<li><i style="background:${COLS[i]}"></i><span>${p[0]}</span><b class="num">${fmt(p[1],2)}</b><em class="num">${R.totalCost>0?Math.round(p[1]/R.totalCost*100):0}%</em></li>`).join("");
   renderNeed();
   $("partsSum").textContent=draft.parts.length>1?`${draft.parts.length} أنواع · ${R.q} قطعة`:"";
   const paid=num(draft.paid), rest=R.total-paid;
@@ -2911,9 +2913,11 @@ function waNumber(ph){
 function shopGate(done){
   const miss=[];if(!String(S.shopName||"").trim())miss.push("اسم المتجر");if(!String(S.shopWa||"").trim())miss.push("رقم واتساب المحل");
   if(!miss.length){done();return}
+  let active=true;
   sheet("هوية المتجر ناقصة",`<p class="note">${miss.join(" و")} فاضي في الإعدادات. هالمستند بيصدر بهوية عامة، بدون اسم متجرك ورقمك.</p><button type="button" class="btn2 pri2" data-gate-setup>كمّل الإعداد</button> <button type="button" class="btn2" data-gate-once>متابعة مرة وحدة</button>`,body=>{
-    body.querySelector("[data-gate-setup]").onclick=()=>{closeSheet();location.hash="settings"};
-    body.querySelector("[data-gate-once]").onclick=()=>{closeSheet();done()};
+    body.querySelector("[data-gate-setup]").onclick=()=>{if(!active)return;active=false;closeSheet();location.hash="settings"};
+    body.querySelector("[data-gate-once]").onclick=()=>{if(!active)return;active=false;closeSheet();done()};
+    return ()=>{active=false};
   });
 }
 function openWA(j){
@@ -2969,9 +2973,20 @@ async function shareImage(j){
 }
 $("imgClose").onclick=()=>{$("imgModal").hidden=true;URL.revokeObjectURL($("imgOut").src)};
 $("imgModal").addEventListener("click",e=>{if(e.target.id==="imgModal")$("imgClose").click()});
-$("wa").onclick=()=>shopGate(()=>openWA(draftJob()));
-$("img").onclick=()=>shopGate(()=>shareImage(draftJob()));
-$("copy").onclick=()=>shopGate(()=>copyText(quoteText(draftJob())));
+function shareDraftQuote(send){
+  if(storageBlocked||!allowed("view.calc","مشاركة العرض"))return;
+  const q=quoteState();
+  if(!hasPricingInput(draft)&&!q.preserved){toast("أدخل وزن القطعة أو وقتها أولًا");showJobErr("share");return}
+  const job=draftJob(), fingerprint=JSON.stringify([draft,job]);
+  shopGate(()=>{
+    if(storageBlocked||!allowed("view.calc","مشاركة العرض"))return;
+    if(JSON.stringify([draft,draftJob()])!==fingerprint){toast("تغيّر العرض — افتح المشاركة مرة ثانية");return}
+    send(job);
+  });
+}
+$("wa").onclick=()=>shareDraftQuote(openWA);
+$("img").onclick=()=>shareDraftQuote(shareImage);
+$("copy").onclick=()=>shareDraftQuote(j=>copyText(quoteText(j)));
 
 /* ============ share the app ============ */
 async function shareApp(){
@@ -2997,7 +3012,7 @@ const restOf=j=>Math.max(0,j.R.total-num(j.paid));
 function saveJob(){
   if(storageBlocked)return;
   const q=quoteState(), {R,existing:ex,preserved}=q;
-  if(!(R.w>0)&&!(R.h>0)){toast("اكتب وزن ووقت القطعة أول");showJobErr();return}
+  if(!hasPricingInput(draft)&&!preserved){toast("أدخل وزن القطعة أو وقتها أولًا");showJobErr();return}
   clearJobErr();
   if(ex&&!preserved&&hasPriceChange(ex.R,R)){
     // An in-app dialog works even when native browser dialogs are unavailable/suppressed.
@@ -3057,9 +3072,11 @@ function saveJob(){
   }
   commitJob(q);
 }
-function showJobErr(){
+// Waste, setup and labour costs alone do not constitute a printable part.
+function hasPricingInput(d){return !!d&&Array.isArray(d.parts)&&d.parts.some(p=>p&&(num(p.w)>0||num(p.h)>0))}
+function showJobErr(action="save"){
   const e=$("jobErr");if(!e)return;
-  e.textContent="لا يمكن حفظ الطلب بعد — اكتب وزن القطعة أو وقتها أولًا";
+  e.textContent=action==="share"?"لا يمكن مشاركة العرض بعد — اكتب وزن القطعة أو وقتها أولًا":"لا يمكن حفظ الطلب بعد — اكتب وزن القطعة أو وقتها أولًا";
   e.hidden=false;
   const parts=$("parts");if(!parts||!parts.querySelectorAll)return;
   for(const inp of parts.querySelectorAll('[data-k="w"],[data-k="h"]'))if(!(num(inp.value)>0)){const w=inp.closest(".in");if(w)w.classList.add("field-err")}
@@ -3541,7 +3558,7 @@ $("search").addEventListener("input",renderJobs);
 $("ownerType").addEventListener("change",renderJobs);
 $("ownerServices").addEventListener("click",e=>{const b=e.target.closest("[data-svc-open]");if(!b)return;const r=ownerServiceRows().find(x=>x.id===b.dataset.svcOpen);if(!r)return;if(curRole()==="finance")ownerServiceFinance(r.id);else if(canFin("view.calc")&&r.user===pro.cur){if(r.status==="confirmed")openServiceOrderSummary(r.id);else openServiceDrafts()}});
 
-$("save").onclick=saveJob;
+$("save").onclick=()=>{if(allowed("edit.orders","حفظ الطلب"))saveJob()};
 
 /* ============ stock page ============ */
 /* Optional manual owner operations: persisted inside the existing profile backup. */
@@ -3721,12 +3738,12 @@ function renderStock(){
   const st=stockByMat(), fc=forecast(), auto=shopAuto(), {u,fail,used}=usage(30);
   const total=spools.reduce((a,s)=>a+num(s.left),0), use30=Object.values(u).reduce((a,b)=>a+b,0);
   const realFail=used+fail>0?fail/(used+fail)*100:null;
-  $("stockStats").innerHTML=`<div><small>المخزون</small><b class="num">${esc(gtxt(total))}</b></div>
-    <div class="${auto.length?"late":""}"><small>لازم تشتري</small><b class="num">${auto.length}</b></div>
+  $("stockStats").innerHTML=`<div><small>المخزون</small><b class="num">${spools.length?esc(gtxt(total)):"غير مسجل"}</b></div>
+    <div class="${auto.length?"late":""}"><small>لازم تشتري</small><b class="num">${!spools.length&&!auto.length?"—":auto.length}</b></div>
     <div><small>استهلاك ٣٠ يوم</small><b class="num">${esc(gtxt(use30))}</b></div>
     <div><small>الفشل الفعلي</small><b class="num">${realFail==null?"—":fmt(realFail,1)+"%"}</b></div>`;
   // shopping list
-  $("shopAuto").innerHTML=auto.length?auto.map(a=>`<div class="srow${a.urgent?" urgent":""}"><div><b>${esc(a.mat)}</b><span>${a.why.map(esc).join(" · ")}</span><small>اقتراح: <b class="num">${a.n}</b> بكرة 1kg · عندك <span class="num">${esc(gtxt(a.stock))}</span></small></div><button type="button" class="btn2 sm" data-buy="${esc(a.mat)}" data-n="${a.n}">اشتريت</button></div>`).join(""):`<p class="note good">المخزون تمام، ما تحتاج تشتري فلامنت الحين 👌</p>`;
+  $("shopAuto").innerHTML=(!spools.length?`<p class="note">المخزون غير مسجل — سجّل البكرات لتقييم احتياجات الشراء.</p>`:"")+(auto.length?auto.map(a=>`<div class="srow${a.urgent?" urgent":""}"><div><b>${esc(a.mat)}</b><span>${a.why.map(esc).join(" · ")}</span><small>اقتراح: <b class="num">${a.n}</b> بكرة 1kg · عندك <span class="num">${esc(gtxt(a.stock))}</span></small></div><button type="button" class="btn2 sm" data-buy="${esc(a.mat)}" data-n="${a.n}">اشتريت</button></div>`).join("") :!spools.length?"":total<=0?`<p class="note">لا يوجد فلامنت متبقٍ في البكرات المسجلة.</p>`:`<p class="note good">لا توجد تنبيهات شراء للبكرات المسجلة.</p>`);
   $("shopManual").innerHTML=shop.map(s=>`<li data-sid="${esc(s.id)}"><label class="ck"><input type="checkbox"${s.done?" checked":""}><span>${esc(s.text)}</span></label><button type="button" class="delx" data-act="rmShop" aria-label="حذف">×</button></li>`).join("");
   // spools grouped by material
   const groups=[...new Set(spools.map(s=>s.mat))].sort((a,b)=>(st[a]||0)-(st[b]||0));
@@ -4155,7 +4172,7 @@ function spoolStatus(s){
   const res=reservedBy("")[s.mat]||0, auto=shopAuto().find(a=>a.mat===s.mat);
   const days=isFinite(f.days)?`يكفي ~${Math.max(0,Math.round(f.days))} يوم`:"";
   const head=auto?`<div class="sst bad"><b>لازم تشتري ${esc(s.mat)}</b><span>${auto.why.map(esc).join(" · ")}</span><button type="button" class="btn2 sm" data-o="buy">اشتريت</button></div>`
-    :`<div class="sst good"><b>${esc(s.mat)} يكفي، ما تحتاج تشتري</b><span>${esc(days)}</span></div>`;
+    :st<=0?`<div class="sst bad"><b>لا يوجد فلامنت متبقٍ في البكرات المسجلة.</b></div>`:`<div class="sst good"><b>${esc(s.mat)} يكفي، ما تحتاج تشتري</b><span>${esc(days)}</span></div>`;
   return head+`<div class="kgrid"><div><small>كل ${esc(s.mat)} عندك</small><b class="num">${esc(gtxt(st))}</b><span>${spools.filter(x=>x.mat===s.mat).length} بكرة</span></div><div><small>محجوز لطلبات جديدة</small><b class="num">${esc(gtxt(res))}</b><span>الحد الأدنى ${esc(gtxt(min))}</span></div></div>`;
 }
 function scanSheet(onSpool){
@@ -4378,7 +4395,7 @@ async function contentBlob(){
   x.fillStyle="#6f7f87";x.font=`400 22px ${F}`;x.fillText("انحسبت بـ "+CREDIT+" — @incira.ae",W/2,H-50);
   return await new Promise(r=>c.toBlob(r,"image/png"));
 }
-$("content").onclick=async()=>{if(!(quoteState().R.w>0)){toast("احسب قطعة أول");return}try{shareBlob(await contentBlob(),`content-${today()}.png`)}catch(e){toast("ما قدرت أسوي الصورة")}};
+$("content").onclick=async()=>{if(!allowed("view.calc","صورة المحتوى"))return;if(!draft.parts.some(p=>num(p.w)>0)){toast("احسب قطعة أول");return}try{shareBlob(await contentBlob(),`content-${today()}.png`)}catch(e){toast("ما قدرت أسوي الصورة")}};
 
 /* ============ home ============ */
 function renderHome(){
@@ -4386,7 +4403,7 @@ function renderHome(){
   $("homeDate").textContent=now.toLocaleDateString("ar-AE-u-nu-latn",{weekday:"long",day:"numeric",month:"long"});
   $("homeHello").textContent=(h<12?"صباح الخير":"مساء الخير")+(S.shopName?" · "+S.shopName:"")+" 👋";
   const rb=$("resumeBtn");
-  if(canFin("view.calc")&&hasContent(draft)){const R=quoteState().R;rb.hidden=false;rb.innerHTML=`<small>${draft.editId?"كمّل تعديل":"كمّل الطلب"}</small><b>${esc(draft.name.trim()||"طلب بدون اسم")}</b><span class="num">${esc(quoteMoney(R,R.total))}</span>`}else rb.hidden=true;
+  if(canFin("view.calc")&&hasContent(draft)){const q=quoteState(),R=q.R;rb.hidden=false;rb.innerHTML=`<small>${draft.editId?"كمّل تعديل":"كمّل الطلب"}</small><b>${esc(draft.name.trim()||"طلب بدون اسم")}</b><span class="num">${esc(hasPricingInput(draft)||q.preserved?quoteMoney(R,R.total):"بيانات التسعير ناقصة")}</span>`}else rb.hidden=true;
   // onboarding
   const steps=[[!!S.shopName,"اكتب اسم محلك وحط شعارك","#settings"],[spools.length>0,"سجّل البكرات اللي عندك","#stock"],[jobs.length>0,"احسب أول طلب واحفظه","#calc"]];
   $("onboard").hidden=steps.every(s=>s[0]);
