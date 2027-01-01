@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="9.0.3";
+const APP_VERSION="9.0.4";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -3176,7 +3176,7 @@ function renderOwnerServices(q){
   const el=$("ownerServices"), type=$("ownerType").value;
   const list=ownerServiceRows().filter(r=>(!q||[r.name,r.phone,r.webId,ordLabel(r)].some(v=>String(v||"").toLowerCase().includes(q)))&&(filter==="all"||(filter==="open"?!["done","cancel"].includes(ownerSvcStatus(r)):filter==="unpaid"?canFin("pay")&&IncOwnerCore.committedService(r)&&ownerSvcStatus(r)!=="cancel"&&svcRestOf(r)>0.005:ownerSvcStatus(r)===filter)));
   el.hidden=type==="print";
-  el.innerHTML=type==="print"?"":list.map(r=>`<li><div><b>${esc(r.name)}</b><small>${esc(SVC_TYPES[r.type]||r.type)} · ${esc(PRO.SERVICE_STAGES[PRO.serviceStage(r)]||"مسودة")} · ${esc(r.due||"")}</small>${canFin("pay")?`<small>${esc(fmt(num(r.price),2))} ${esc(r.cur||S.cur)} · متبقٍ ${esc(fmt(svcRestOf(r),2))}</small>`:""}</div>${canFin("view.calc")&&r.user===pro.cur||curRole()==="finance"?`<button class="btn2 sm" data-svc-open="${esc(r.id)}" type="button">فتح</button>`:""}</li>`).join("");
+  el.innerHTML=type==="print"?"":list.map(r=>{const openable=canFin("view.calc")&&r.user===pro.cur||curRole()==="finance";return `<li class="orow-item"${openable?` data-svc-open="${esc(r.id)}"`:""}><div class="o-main"><div class="o-line1"><b>${esc(r.name)}</b><span class="obadge">${esc(PRO.SERVICE_STAGES[PRO.serviceStage(r)]||"مسودة")}</span></div><div class="o-line2"><span>${esc(SVC_TYPES[r.type]||r.type)}</span>${canFin("pay")?`<span class="num">${esc(fmt(num(r.price),2))} ${esc(r.cur||S.cur)} · متبقٍ ${esc(fmt(svcRestOf(r),2))}</span>`:""}${r.due?`<span class="num">${esc(r.due)}</span>`:""}</div></div>${openable?`<button class="btn2 sm" data-svc-open="${esc(r.id)}" type="button">فتح</button>`:""}</li>`}).join("");
   return list.length;
 }
 function renderJobs(){
@@ -3194,8 +3194,8 @@ function renderJobs(){
   const late=open.filter(j=>j.due&&daysTo(j.due)<0).length;
   const srv=ownerServiceRows().filter(r=>!["done","cancel"].includes(ownerSvcStatus(r)));
   const R=canFin("view.finance")?repData("month").cur:null;
-  $("stats").innerHTML=`<div><small>طلبات مفتوحة</small><b class="num">${open.length+srv.length}</b></div>
-    <div class="${late?"late":""}"><small>متأخرة</small><b class="num">${late+srv.filter(r=>r.due&&daysTo(r.due)<0).length}</b></div>`+(R?`<div class="acc"><small>قيمة الطلبات المؤكدة هذا الشهر</small><b class="num">${esc(fmt(R.revenue,2))}</b></div><div><small>متبقٍ على طلبات الشهر</small><b class="num">${esc(fmt(R.receivable,2))}</b></div>`:"");
+  $("stats").innerHTML=`<button type="button" class="ostat" data-ostat="open"><small>طلبات مفتوحة</small><b class="num">${open.length+srv.length}</b></button><button type="button" class="ostat${late?" late":""}" data-ostat="late"><small>متأخرة</small><b class="num">${late+srv.filter(r=>r.due&&daysTo(r.due)<0).length}</b></button>`+(R?`<button type="button" class="ostat acc" data-ostat="fin"><small>قيمة الطلبات المؤكدة هذا الشهر</small><b class="num">${esc(fmt(R.revenue,2))}</b></button><button type="button" class="ostat" data-ostat="fin"><small>متبقٍ على طلبات الشهر</small><b class="num">${esc(fmt(R.receivable,2))}</b></button>`:"");
+  const dc=$("svcDraftsCount");if(dc){const linked=new Set(jobs.map(j=>j&&j.webId).filter(Boolean));const dn=(Array.isArray(pro.serviceDrafts)?pro.serviceDrafts:[]).filter(x=>x.user===pro.cur&&x.status!=="confirmed"&&!(x.status==="web-pending"&&linked.has(x.webId))).length;dc.hidden=!dn;dc.textContent=dn?String(dn):""}
   renderReport(mine);
   renderCash(mine);
   renderNeedAll();
@@ -3554,6 +3554,7 @@ function onJobClick(e){
 $("saved").addEventListener("click",onJobClick);
 $("saved").addEventListener("change",e=>{const s=e.target.closest("select.st");if(!s)return;const j=jobs.find(x=>x.id===s.closest("li").dataset.id);if(j)setStatus(j,s.value)});
 $("fChips").addEventListener("click",e=>{const b=e.target.closest("button[data-f]");if(!b)return;filter=b.dataset.f;document.querySelectorAll("#fChips button").forEach(x=>x.setAttribute("aria-pressed",x===b));renderJobs()});
+$("stats").addEventListener("click",e=>{const b=e.target.closest("[data-ostat]");if(!b)return;if(b.dataset.ostat==="fin"){location.hash="finance";return}filter="open";document.querySelectorAll("#fChips button").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.f==="open")));renderJobs();const l=$("saved");if(l&&l.scrollIntoView)try{l.scrollIntoView({block:"start"})}catch(_){}});
 $("search").addEventListener("input",renderJobs);
 $("ownerType").addEventListener("change",renderJobs);
 $("ownerServices").addEventListener("click",e=>{const b=e.target.closest("[data-svc-open]");if(!b)return;const r=ownerServiceRows().find(x=>x.id===b.dataset.svcOpen);if(!r)return;if(curRole()==="finance")ownerServiceFinance(r.id);else if(canFin("view.calc")&&r.user===pro.cur){if(r.status==="confirmed")openServiceOrderSummary(r.id);else openServiceDrafts()}});
