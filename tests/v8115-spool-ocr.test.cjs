@@ -39,9 +39,9 @@ test('exact tested OCR engine and preprocessing assets are local and service-wor
  'smart-ocr/tesseract-core-lstm.wasm':'66b17df6e20c5329a17ffa9c202a47eaa3e32500b253d4c7f38e7f2bc01457c3',
  'smart-ocr/tesseract.min.js':'000c27d9cd0def655f77b36c72a389c0ab13793aa31cb4d7aab56d09c0afbc7e',
  'smart-ocr/worker.min.js':'576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d',
- 'spool-label.js':'055512273db7f3a16f27ba7387f3bd2d0e015dc27fdf7926dadbe542936a4b4f'};
+ 'spool-label.js':'aa990b30adc378e49903ce2fb68142fc5f1d9a61680e8827d04edfe7a9d50f73'};
  for(const [p,hash] of Object.entries(hashes)){assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(root,p))).digest('hex'),hash,p);assert.ok(sw.includes('./'+p),p+' cached')}
- assert.match(sw,/const VERSION = "v90"/);
+ assert.match(sw,/const VERSION = "v91"/);
 });
 test('preprocess worker removes broad horizontal rules and returns valid pixels',()=>{
  const n=100,w=n,h=n,gray=new Uint8Array(w*h).fill(255);for(let x=8;x<92;x++)gray[50*w+x]=0;

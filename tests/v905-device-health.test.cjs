@@ -76,7 +76,7 @@ test('wiring: loaded before app.js, cached offline, app tracks every automatic s
   const s = app.indexOf('async function autoSyncInbox'), e = app.indexOf('/* ============ settings', s);
   assert.match(app.slice(s, e), /inboxSyncing=false;\n  noteSyncHealth\(res\);/);
   assert.match(app, /requestStorageSafe\(\);/);
-  assert.match(app, /const APP_VERSION="9\.0\.6";/); assert.match(sw, /const VERSION = "v90";/);
+  assert.match(app, /const APP_VERSION="9\.0\.7";/); assert.match(sw, /const VERSION = "v91";/);
 });
 test('device-health.js sends nothing and holds no customer fields', () => {
   const src = fs.readFileSync(path.join(root, 'device-health.js'), 'utf8');

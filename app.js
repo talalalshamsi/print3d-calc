@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="9.0.6";
+const APP_VERSION="9.0.7";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
