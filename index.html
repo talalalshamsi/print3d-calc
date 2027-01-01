@@ -184,12 +184,15 @@
 <!-- ======================= ORDERS ======================= -->
 <main class="view" id="v-orders" hidden>
   <div class="wrap">
-    <div class="stats" id="stats"></div>
-    <div class="tools">
-      <label for="ownerType">نوع الطلب</label><div class="in"><select id="ownerType"><option value="all">كل الطلبات</option><option value="print">الطباعة ثلاثية الأبعاد</option><option value="services">الخدمات</option></select></div>
-      <div class="in search"><input id="search" type="search" placeholder="بحث بالاسم أو الرقم" aria-label="بحث في الطلبات"></div>
-      <button type="button" class="btn2 full" id="svcDraftsBtn" style="margin-bottom:10px">مسودات الخدمات</button>
-      <div class="chips" id="fChips" role="group" aria-label="تصفية الطلبات">
+    <div class="stats ostats" id="stats"></div>
+    <div class="tools otools">
+      <div class="orow">
+        <label class="vh" for="ownerType">نوع الطلب</label><div class="in otype"><select id="ownerType"><option value="all">كل الطلبات</option><option value="print">الطباعة ثلاثية الأبعاد</option><option value="services">الخدمات</option></select></div>
+        <div class="in search"><input id="search" type="search" placeholder="بحث بالاسم أو الرقم" aria-label="بحث في الطلبات"></div>
+      </div>
+      <div class="orow2">
+        <span class="odrafts"><button type="button" class="btn2 sm" id="svcDraftsBtn">مسودات الخدمات</button><span class="ocount num" id="svcDraftsCount" hidden></span></span>
+        <div class="chips ochips" id="fChips" role="group" aria-label="تصفية الطلبات">
         <button type="button" data-f="open" aria-pressed="true">المفتوحة</button>
         <button type="button" data-f="pre" aria-pressed="false">قبل الإنتاج</button>
         <button type="button" data-f="printing" aria-pressed="false">قيد الإنتاج</button>
@@ -198,6 +201,7 @@
         <button type="button" data-f="done" aria-pressed="false">تم التسليم</button>
         <button type="button" data-f="cancel" aria-pressed="false">ملغى</button>
         <button type="button" data-f="all" aria-pressed="false">الكل</button>
+        </div>
       </div>
     </div>
     <ul id="saved" class="olist"></ul>
