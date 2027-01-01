@@ -1,6 +1,6 @@
 "use strict";
 {
-const APP_VERSION="9.0.5";
+const APP_VERSION="9.0.6";
 const APP_URL="https://talalalshamsi.github.io/print3d-calc/";
 const CREDIT="INCIRA PRO · فخامة التفاصيل… تبدأ بهدوء.";
 /* ============ constants ============ */
@@ -4626,7 +4626,7 @@ function openPrintFromWeb(id){
   if(hasContent(prev)&&!prev.editId)toast("بديت طلب جديد","رجّع السابق",()=>{try{persistEntries([[K.draft,prev]])}catch(e){return}draft=prev;fillTop();renderParts();recalc()});
 }
 let inboxSyncing=false,inboxRejectedShown=false;
-/* V9.0.5: device health. Automatic website-order sync failures were silent
+/* V9.0.6: device health. Automatic website-order sync failures were silent
    (only a manual tap showed an error). After 3 failed tries in a row over
    30 minutes the inbox card shows one plain line; the first success clears
    it. The state is per device and holds only counts, times and a reason. */

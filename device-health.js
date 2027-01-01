@@ -1,4 +1,4 @@
-/* INCIRA PRO 9.0.5: device health.
+/* INCIRA PRO 9.0.6: device health.
    1) Ask the browser to keep this device's data (persistent storage), so
       Safari/Chrome do not clear it on their own when space runs low or the
       site is not opened for a while.
