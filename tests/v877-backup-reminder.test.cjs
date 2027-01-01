@@ -33,6 +33,8 @@ test('a backup in the last 7 days hides it; 7 days or more shows it again', () =
   assert.equal(r({ serviceDrafts: s, lastBackup: 0 }).ago, null, 'never backed up');
 });
 test('the home screen uses the helper, with service orders and documents passed in', () => {
-  assert.match(source, /backupReminder\(\{jobs,spools,exps,invs,serviceDrafts:pro&&pro\.serviceDrafts,lastBackup:S\.lastBackup,now:Date\.now\(\)\}\)/);
+  assert.match(source, /backupReminder\(\{jobs,spools,exps,invs,serviceDrafts:pro&&pro\.serviceDrafts,ownerOps:pro&&pro\.ownerOps,lastBackup:S\.lastBackup,now:Date\.now\(\)\}\)/);
   assert.doesNotMatch(source, /const hasData=jobs\.length\|\|spools\.length\|\|exps\.length,/, 'the old jobs-only check is gone');
 });
+
+test("operations-only data triggers owner backup reminder",()=>{assert.equal(r({ownerOps:{v:1,events:[{id:"q"}]}}).show,true)});

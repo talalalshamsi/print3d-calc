@@ -15,7 +15,7 @@ function setup(){
   const state={S:{emptyG:250,cur:"AED"},mats:[{n:"PLA",d:1.24,p:100}],printers:[{id:"p",name:"Test"}],spools:[{id:"s1",mat:"PLA",left:100}],logo:"",draft:{printer:"p",parts:[]},jobs:[],log:[],shop:[],prods:[],exps:[],invs:[],pro:{users:[],cur:"",tasks:[]},audit:[]};
   const buttons=Object.fromEntries(["save","cancel","apply"].map(x=>[x,{disabled:false,onclick:null}]));
   const events=[];
-  const sandbox={PRO:require("../pro.js"),storageBlocked:false,blockStorage(){sandbox.storageBlocked=true;events.push(["blocked"])},...JSON.parse(JSON.stringify(state)),SET_DEF:JSON.parse(JSON.stringify(state.S)),K:Object.fromEntries(keys.map(k=>[k,k])),localStorage:storage,clone:x=>JSON.parse(JSON.stringify(x)),num:(x,def=0)=>Number.isFinite(parseFloat(x))&&parseFloat(x)>=0?parseFloat(x):def,today:()=>"2026-01-01",EXP_CATS:[],migrateJob:()=>{},esc:x=>String(x).replace(/</g,"&lt;"),fillSettings(){},fillTop(){},renderParts(){},recalc(){},refreshAll(){},toast:(x)=>events.push(["toast",x]),closeSheet:()=>events.push(["close"]),sheet:(title,html,mount)=>{events.push(["sheet",title,html]);mount({querySelector(selector){return buttons[selector.match(/data-o="([^"]+)"/)[1]]}})},$:(id)=>elements[id]??(elements[id]={addEventListener(type,fn){this.listener=fn},click(){events.push(["click",id])}})};
+  const sandbox={isRecord:v=>v!==null&&typeof v==="object"&&!Array.isArray(v),IncOwnerCore:require("../owner-core.js"),allowed:()=>true,PRO:require("../pro.js"),storageBlocked:false,blockStorage(){sandbox.storageBlocked=true;events.push(["blocked"])},...JSON.parse(JSON.stringify(state)),SET_DEF:JSON.parse(JSON.stringify(state.S)),K:Object.fromEntries(keys.map(k=>[k,k])),localStorage:storage,clone:x=>JSON.parse(JSON.stringify(x)),num:(x,def=0)=>Number.isFinite(parseFloat(x))&&parseFloat(x)>=0?parseFloat(x):def,today:()=>"2026-01-01",EXP_CATS:[],migrateJob:()=>{},esc:x=>String(x).replace(/</g,"&lt;"),fillSettings(){},fillTop(){},renderParts(){},recalc(){},refreshAll(){},toast:(x)=>events.push(["toast",x]),closeSheet:()=>events.push(["close"]),sheet:(title,html,mount)=>{events.push(["sheet",title,html]);mount({querySelector(selector){return buttons[selector.match(/data-o="([^"]+)"/)[1]]}})},$:(id)=>elements[id]??(elements[id]={addEventListener(type,fn){this.listener=fn},click(){events.push(["click",id])}})};
   vm.createContext(sandbox);
   vm.runInContext(block+"\nthis.inspect=inspectBackup;this.commit=commitBackupStorage;this.apply=applyImportedBackup;this.capture=captureBackupState;this.inventoryConflict=backupInventoryConflict;",sandbox);
   const map={set:"S",mats:"mats",prn:"printers",spl:"spools",logo:"logo",draft:"draft",jobs:"jobs",log:"log",shop:"shop",prod:"prods",exp:"exps",inv:"invs",pro:"pro",audit:"audit"};
@@ -116,4 +116,15 @@ test("backup with an invalid service draft is rejected before any change",async(
   await choose(x,d);
   assert.equal(x.events[0][0],"toast");
   assert.equal(snap(x),a);assert.equal(stored(x),b);
+});
+
+test("restore confirmation rechecks permission without writing",async()=>{const x=setup(),a=snap(x),b=stored(x);await choose(x,fixture());x.sandbox.allowed=()=>false;x.buttons.apply.onclick();assert.equal(snap(x),a);assert.equal(stored(x),b)});
+
+test("owner operations backup preserves prefix and rejects a divergent journal before writes",()=>{
+ const x=setup(),C=x.sandbox.IncOwnerCore;
+ const event=(id,delta)=>({id,type:"stock",ref:"p",name:"QA stock",date:"2027-01-01",note:"Synthetic",delta});
+ const a=C.opsAppend(undefined,event("first",8)),b=C.opsAppend(a,event("second",-2)),c=C.opsAppend(a,event("third",-3));
+ x.sandbox.pro.ownerOps=b;
+ const d=fixture();d.pro={ownerOps:a};assert.ok(x.sandbox.inspect(d).merges.includes("سجل تشغيل الورشة"));x.sandbox.apply(d);assert.equal(x.sandbox.pro.ownerOps.events.length,2);
+ d.pro.ownerOps=c;const old=snap(x),storage=stored(x);assert.throws(()=>x.sandbox.inspect(d),/تعارض/);assert.throws(()=>x.sandbox.apply(d),/تعارض/);assert.equal(snap(x),old);assert.equal(stored(x),storage);
 });

@@ -29,7 +29,7 @@ test("F01: shopGate keeps the approved one-time behaviour and stores no exemptio
 });
 
 test("F01: all four post-issue «مشاركة PDF» toast actions pass through shopGate", () => {
-  const gated = src.match(/"مشاركة PDF",\(\)=>shopGate\(\(\)=>shareDoc\(d\)\)/g) || [];
+  const gated = src.split("\n").filter(l=>l.includes('"مشاركة PDF",()=>{if(allowed("view.invoices","مشاركة المستند"))shopGate(()=>{if(canFin("view.invoices"))shareDoc(d)})}'));
   const bare = src.match(/"مشاركة PDF",\(\)=>shareDoc\(d\)/g) || [];
   assert.equal(bare.length, 0, "no post-issue toast action may call shareDoc ungated");
   assert.equal(gated.length, 4, "service invoice, service receipt, print invoice and print receipt are all gated");

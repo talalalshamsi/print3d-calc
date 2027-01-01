@@ -8,7 +8,7 @@ const fs=require("fs"),path=require("path");
 const root=process.argv[2];
 const errors=[];
 const vc=new VirtualConsole();vc.on("jsdomError",e=>{const m=String(e.message||e);if(/Not implemented: navigation/.test(m))return; /* download links: jsdom limit */errors.push("jsdom: "+m)});vc.on("error",e=>errors.push("console.error: "+e));
-const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link rel="stylesheet" href="styles.css">',()=>"<style>"+fs.readFileSync(path.join(root,"styles.css"),"utf8").replace(/@font-face\{[^}]*\}/g,"")+"</style>").replace(/<script src="([^"]+)"><\/script>/g,(m,src)=>`<script>${(src==="app.js"?fs.readFileSync(path.join(root,src),"utf8").replace(/}\s*$/,"window.__printTestEval=code=>eval(code);\n}"):fs.readFileSync(path.join(root,src),"utf8"))}<\/script>`);
+const html=fs.readFileSync(path.join(root,"index.html"),"utf8").replace('<link rel="stylesheet" href="styles.css">',()=>"<style>"+fs.readFileSync(path.join(root,"styles.css"),"utf8").replace(/@font-face\{[^}]*\}/g,"")+"</style>").replace(/<script src="([^"]+)"><\/script>/g,(m,src)=>`<script>${(src==="app.js"?fs.readFileSync(path.join(root,src),"utf8").replace('catch(e){blockStorage("تعذر قراءة أو تهيئة البيانات المحلية.','catch(e){console.error(e.stack||String(e));blockStorage("تعذر قراءة أو تهيئة البيانات المحلية.').replace(/}\s*$/,"window.__printTestEval=code=>eval(code);\n}"):fs.readFileSync(path.join(root,src),"utf8"))}<\/script>`);
 const dom=new JSDOM(html,{url:"https://talalalshamsi.github.io/print3d-calc/#home",runScripts:"dangerously",resources:new LocalLoader(),pretendToBeVisual:true,virtualConsole:vc,
   beforeParse(w){w.scrollTo=()=>{};w.matchMedia=()=>({matches:false,addEventListener(){}});w.__draw={text:[],rects:0};w.HTMLCanvasElement.prototype.getContext=function(){const rec=w.__draw;return new Proxy({},{get(t,k){if(k==="measureText")return s=>({width:String(s).length*10});if(k==="fillText")return s=>rec.text.push(String(s));if(k==="fillRect")return ()=>{rec.rects++};if(k in t)return t[k];return ()=>{}},set(t,k,v){t[k]=v;return true}})};w.HTMLCanvasElement.prototype.toBlob=function(cb){cb({arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer})};w.document.fonts={load:async()=>[]};w.TextEncoder=TextEncoder;w.navigator.canShare=()=>false;w.URL.createObjectURL=()=>"blob:x";w.URL.revokeObjectURL=()=>{};w.open=()=>({});w.localStorage.setItem("p3dcalc_spools_v1",JSON.stringify([{id:"s1",mat:"PLA",color:"أبيض",left:1000,size:1000,empty:250,price:120}]));w.localStorage.setItem("p3dcalc_set_v4",JSON.stringify({shopName:"INCIRA",shopWa:"971507538825"}));}});
 const w=dom.window,d=w.document,$=id=>d.getElementById(id);
@@ -16,7 +16,7 @@ const w=dom.window,d=w.document,$=id=>d.getElementById(id);
 const ok=(c,m)=>{if(!c){errors.push("FAIL: "+m)}else console.log("ok -",m)};
 const nav=h=>{w.location.hash=h;w.dispatchEvent(new w.HashChangeEvent("hashchange"))};
 const type=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event("input",{bubbles:true}))};
-ok($("ver").textContent==="v8.12.16","version shows v8.12.16");
+ok($("ver").textContent==="v9.0.2","version shows v9.0.2");
 ok(d.title.startsWith("INCIRA PRO"),"title INCIRA PRO");
 ok(!$("assistCard").hidden&&$("tips").children.length>0,"assistant card renders a tip on empty data");
 // add a spool
@@ -37,7 +37,7 @@ nav("orders");
 const sel=d.querySelector("#saved select.st");ok(sel&&sel.options.length===8,"status select has 8 statuses");
 sel.value="confirmed";sel.dispatchEvent(new w.Event("change",{bubbles:true}));
 ok(jobs()[0].st==="confirmed","status → confirmed");
-nav("home");
+nav("stock");
 ok(!$("queueCard").hidden&&$("queue").children.length===1,"production queue shows the confirmed order");
 $("queue").querySelector('[data-q="start"]').click();
 ok(jobs()[0].st==="printing","queue start → printing");
@@ -51,7 +51,7 @@ ok(jobs()[0].st==="ready"&&jobs()[0].actual.g===98,"print result recorded, order
 nav("orders");d.querySelector('#saved [data-act="hist"]').click();
 ok(/نتيجة الطباعة/.test($("sheetBody").textContent),"order history sheet lists the print result");
 $("sheetX").click();
-nav("home");
+nav("finance");
 ok(/\d/.test($("repStats").textContent),"report card renders numbers");
 d.querySelector('#repSeg [data-r="week"]').click();ok(d.querySelector('#repSeg [data-r="week"]').getAttribute("aria-pressed")==="true","report period switch");
 // users
@@ -61,7 +61,7 @@ ok(pro().users.length===2&&pro().users[0].role==="owner","adding first staff use
 ok(!$("userPill").hidden,"user pill appears");
 $("userPill").click();const btns=[...d.querySelectorAll("#sheetBody button[data-uid]")];btns[1].click();
 ok(d.body.dataset.role==="production","switched to production role");
-ok(d.querySelector('.tabbar [data-v="settings"]').hidden&&d.querySelector('.tabbar [data-v="calc"]').hidden,"settings and calculator hidden for production");
+ok(d.querySelector('#v-more [data-v="settings"]').hidden&&d.querySelector('.tabbar [data-v="calc"]').hidden,"settings and calculator hidden for production");
 nav("settings");ok($("v-settings").hidden&&!$("v-home").hidden,"blocked route falls back to home");
 ok(w.getComputedStyle($("repCard")).display==="none","finance report hidden for production");
 $("userPill").click();[...d.querySelectorAll("#sheetBody button[data-uid]")][0].click();
@@ -73,7 +73,7 @@ ok(pro().acc[0].qty===7,"accessory movement recorded");ok(/Synthetic magnet/.tes
 ok(JSON.parse(w.localStorage.getItem("p3dcalc_audit_v1")).some(a=>/Synthetic magnet: -5/.test(a.text)),"movement reason in audit log");
 // product details
 nav("calc");d.querySelector('.part [data-k="name"]').value="Synthetic keychain";d.querySelector('.part [data-k="name"]').dispatchEvent(new w.Event("input",{bubbles:true}));d.querySelector('.part [data-act="saveProd"]').click();
-nav("settings");d.querySelector('#prodList [data-act="prodMeta"]').click();d.querySelector('#sheetBody [name="sku"]').value="kc-1";d.querySelector('#sheetBody [name="occ"]').value="العيد";d.querySelector('#sheetBody [data-o="ok"]').click();
+nav("products");d.querySelector('#prodList [data-act="prodMeta"]').click();d.querySelector('#sheetBody [name="sku"]').value="kc-1";d.querySelector('#sheetBody [name="occ"]').value="العيد";d.querySelector('#sheetBody [data-o="ok"]').click();
 const prods=JSON.parse(w.localStorage.getItem("p3dcalc_products_v1"));ok(prods[0].sku==="KC-1"&&prods[0].occ==="العيد","product details saved");
 // invoices: issue, void is logged and owner-only, two PDF buttons
 nav("orders");d.querySelector('#saved [data-act="inv"]').click();d.querySelector('#sheetBody [data-o="inv"]').click();
@@ -92,7 +92,7 @@ ok(JSON.parse(w.localStorage.getItem("p3dcalc_audit_v1")).some(a=>/INV-0001: إ�
 $("sheetX").click();
 ok(w.__draw.text.some(t=>/INVOICE/.test(t))&&w.__draw.text.some(t=>/Bill to/.test(t)),"invoice labels are bilingual");
 // customer notes + search
-nav("orders");d.querySelector('#custList2 [data-act="cinfo"]').click();d.querySelector('#sheetBody [name="notes"]').value="Synthetic: evening pickup";d.querySelector('#sheetBody [data-o="ok"]').click();
+nav("clients");d.querySelector('#custList2 [data-act="cinfo"]').click();d.querySelector('#sheetBody [name="notes"]').value="Synthetic: evening pickup";d.querySelector('#sheetBody [data-o="ok"]').click();
 ok(Object.values(pro().cust).some(c=>/evening pickup/.test(c.notes)),"customer note saved");
 $("custQ").value="evening";$("custQ").dispatchEvent(new w.Event("input"));ok(d.querySelectorAll("#custList2 li[data-key]").length===1,"customer search finds the note");
 $("custQ").value="zzz";$("custQ").dispatchEvent(new w.Event("input"));ok(d.querySelectorAll("#custList2 li[data-key]").length===0,"customer search filters");
@@ -100,7 +100,7 @@ $("custQ").value="zzz";$("custQ").dispatchEvent(new w.Event("input"));ok(d.query
 nav("settings");ok(/350/.test($("svcList").textContent)&&/العين/.test($("svcList").textContent),"default services listed");
 d.querySelector('#svcList [data-svc="edit"]').click();d.querySelector('#sheetBody [name="max"]').value="800";d.querySelector('#sheetBody [data-o="ok"]').click();
 ok(pro().svc[0].max===800,"service price edited");
-nav("home");$("planNew").click();ok(pro().plan.length===30&&$("planList").children.length===7,"30-day plan made, next 7 shown");
+nav("products");$("planNew").click();ok(pro().plan.length===30&&$("planList").children.length===7,"30-day plan made, next 7 shown");
 d.querySelector('#planList [data-p="done"]').click();ok(pro().plan.filter(x=>x.done).length===1,"plan item marked posted (manually)");
 nav("stock");w.__draw.rects=0;$("a4Labels").click();await new Promise(r=>setTimeout(r,400));
 ok(w.__draw.rects>100&&w.__draw.text.length>0,"A4 label sheet draws the spool QR labels");
@@ -134,15 +134,17 @@ ok(sDrafts()===sBefore,"deposit with empty price: nothing saved");
 await new Promise(r=>setTimeout(r,2700));
 ok(!errEl().hidden,"validation error still visible after the old toast window");
 setF("price","200");
-ok(errEl().hidden,"correcting the price clears the error");
-setF("paid","100"); // V8.7.4: the deposit is half the total
+ok(!errEl().hidden&&/بسند قبض/.test(errEl().textContent),"positive deposit still requires a receipt");
+setF("paid","0");
+ok(errEl().hidden,"clearing unsustained payment clears the error");
 clickSave();
 ok(sDrafts()===sBefore+1,"corrected service draft saved");
 const savedSvc=pro().serviceDrafts.at(-1);
-ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===100,"saved draft carries the corrected values");
+ok(savedSvc.name==="عميلة اختبار"&&savedSvc.price===200&&savedSvc.paid===0,"saved draft carries the corrected values");
 // v8.6.3: all gates default on; an exemption is explicit, individual, and audited.
 ok(!!d.querySelector("#sheetBody [data-confirm-now]"),"post-save sheet offers confirm now");
 d.querySelector("#sheetBody [data-confirm-now]").click();
+const receiptAmount=d.querySelector("#sheetBody [data-svc-amt]");receiptAmount.value="100";d.querySelector("#sheetBody [data-svc-rcp]").click();
 const gateBoxes=()=>[...d.querySelectorAll("#sheetBody [data-svc-gate]")];
 ok(gateBoxes().length===3&&gateBoxes().every(b=>b.checked),"confirmed summary shows three mandatory gates");
 ok(/العربون المطلوب \(50%\): 100\.00/.test(d.querySelector("#sheetBody").textContent)&&/المستلم: 100\.00/.test(d.querySelector("#sheetBody").textContent),"summary shows the 50% deposit required and the amount received");
@@ -261,7 +263,7 @@ ok(!!d.querySelector('#sheetBody [data-web-file]')&&!!d.querySelector('#sheetBod
   ok(/550/.test($("inboxList").textContent)&&/بانتظار التسعير/.test($("inboxList").textContent),"package price arrives; the 3D request waits for pricing");
   ok(w.localStorage.getItem("p3dcalc_websync_remember_v1:"+encodeURIComponent(pro().cur))===RO_SMOKE,"remembered key stored only under its own key when ticked");
   w.location.hash="order/aaaaaaaa-1111-4111-8111-111111111111";await new Promise(r=>setTimeout(r,80)); // native hashchange only, as in a browser
-  ok($("sheetTitle").textContent==="تسعير طلب الموقع"&&d.querySelector('#sheetBody [data-price]').value==="550"&&/aaaaaaaa-1111/.test($("sheetBody").textContent),"#order/<ref> opens that order's card with the price filled in");
+  ok($("sheetTitle").textContent==="تسعير طلب الموقع"&&d.querySelector('#sheetBody [data-price]').value==="550"&&/زبونة تنسيق/.test($("sheetBody").textContent)&&/aaaaaaaa/.test($("sheetBody").textContent),"#order/<ref> opens that order's card with the price filled in");
   // V8.7.5: the pricing sheet shows the required deposit only; no received-amount field.
   ok(!d.querySelector('#sheetBody [data-paid]')&&/العربون المطلوب \(50%\): 275\.00/.test(d.querySelector('#sheetBody [data-dep-req]').textContent),"pricing sheet shows the 50% deposit due (275.00) and has no received-amount field");
   { const pr=d.querySelector('#sheetBody [data-price]');pr.value="600";pr.dispatchEvent(new w.Event("input",{bubbles:true})); }
@@ -370,8 +372,8 @@ nav("home");
   ok(d.body.dataset.role==="production","switched to production for the backup check");
   const before=blobs.length;
   $("backupNow").click();
-  bk=await lastBackup();
-  ok(blobs.length===before+1&&bk&&!("ideas" in bk)&&!JSON.stringify(bk).includes("فكرة سرية"),"a production profile's backup from the same button carries no ideas");
+  await new Promise(r=>setTimeout(r,30));
+  ok(blobs.length===before&&$("backupCard").hidden,"production cannot export a full backup or private records even by invoking the hidden button");
   $("userPill").click();[...d.querySelectorAll("#sheetBody button[data-uid]")][0].click();
   ok(d.body.dataset.role==="owner","back to owner after the backup check");
   w.localStorage.removeItem("p3dcalc_ideas_cache_v1");
@@ -381,7 +383,7 @@ nav("home");
 const store={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);store[k]=w.localStorage.getItem(k)}
 store.p3dcalc_lang_v1="en";
 const dom2=new JSDOM(html,{url:"https://talalalshamsi.github.io/print3d-calc/#orders",runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc,
-  beforeParse(w2){w2.scrollTo=()=>{};w2.matchMedia=()=>({matches:false,addEventListener(){}});w2.HTMLCanvasElement.prototype.getContext=()=>null;for(const k in store)w2.localStorage.setItem(k,store[k])}});
+  beforeParse(w2){w2.scrollTo=()=>{};w2.matchMedia=()=>({matches:false,addEventListener(){}});w2.HTMLCanvasElement.prototype.getContext=()=>null;w2.TextEncoder=TextEncoder;w2.document.fonts={load:async()=>[]};w2.URL.createObjectURL=()=>"blob:qa";w2.URL.revokeObjectURL=()=>{};for(const k in store)w2.localStorage.setItem(k,store[k])}});
 const w2=dom2.window,d2=w2.document;
 ok(d2.documentElement.dir==="ltr"&&d2.documentElement.lang==="en","English switches to LTR");
 ok(d2.querySelector('.tabbar [data-v="orders"]').textContent.includes("Orders"),"tab bar in English");

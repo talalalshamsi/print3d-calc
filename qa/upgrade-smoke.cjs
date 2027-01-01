@@ -10,7 +10,7 @@ function page(dir,store,hash){
   const vc=new VirtualConsole();vc.on("jsdomError",e=>{const m=String(e.message||e);if(!/Not implemented: navigation/.test(m))errors.push(path.basename(dir)+" jsdom: "+m)});
   const html=fs.readFileSync(path.join(dir,"index.html"),"utf8").replace(/<script src="([^"]+)"><\/script>/g,(m,src)=>`<script>${fs.readFileSync(path.join(dir,src),"utf8")}<\/script>`);
   const dom=new JSDOM(html,{url:"https://talalalshamsi.github.io/print3d-calc/#"+(hash||"home"),runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc,
-    beforeParse(w){w.scrollTo=()=>{};w.matchMedia=()=>({matches:false,addEventListener(){}});w.HTMLCanvasElement.prototype.getContext=()=>null;for(const k in store)w.localStorage.setItem(k,store[k])}});
+    beforeParse(w){w.scrollTo=()=>{};w.matchMedia=()=>({matches:false,addEventListener(){}});w.HTMLCanvasElement.prototype.getContext=()=>null;w.TextEncoder=TextEncoder;w.document.fonts={load:async()=>[]};w.confirm=()=>true;for(const k in store)w.localStorage.setItem(k,store[k])}});
   return dom.window;
 }
 const dump=w=>{const o={};for(let i=0;i<w.localStorage.length;i++){const k=w.localStorage.key(i);o[k]=w.localStorage.getItem(k)}return o};

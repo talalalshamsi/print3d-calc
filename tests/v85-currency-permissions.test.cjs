@@ -46,7 +46,7 @@ test("historical documents keep their stored currency and legacy rows inherit th
 });
 
 test("CSV order details exclude cancelled orders just like report totals", () => {
-  assert.ok(appSrc.includes('jobs.filter(j=>j.st!=="cancel"&&inR(j.date))'));
+  assert.ok(appSrc.includes('jobs.filter(j=>IncOwnerCore.committed(j)&&j.R.cur===S.cur&&inR(j.date))'));
 });
 
 /* ---------- permissions matrix ---------- */

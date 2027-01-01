@@ -154,3 +154,20 @@ test('version 8.8.0 or later with service worker cache v55 or later',()=>{
   const [a,b]=[Number(v[1]),Number(v[2])];assert.ok(a>8||a===8&&b>=8,v[0]);
   const c=sw.match(/const VERSION = "v(\d+)";/);assert.ok(c&&Number(c[1])>=55,c&&c[1]);
 });
+
+test("failed persistence never claims login succeeded and revokes newly issued device",async()=>{
+ const {api,ctx,store}=load(),calls=[];ctx.localStorage.setItem=()=>{throw Error("quota")};
+ const r=await api.proDeviceLogin("synthetic","test",async(url,opts)=>{calls.push({url,opts});return url.endsWith("/login")?{status:200,ok:true,json:async()=>({ok:true,token:TOKEN})}:{status:200,ok:true,json:async()=>({ok:true})}});
+ assert.equal(r.ok,false);assert.equal(r.reason,"storage");assert.equal(r.cleanup,true);assert.equal(store.size,0);assert.equal(calls.length,2);assert.equal(calls[1].opts.headers.Authorization,"Bearer "+TOKEN);
+});
+test("stale logout or 401 may not erase a newer login",async()=>{
+ const {api}=load(),newer="pd1."+"C".repeat(16)+"."+"d".repeat(43);api.setProDeviceToken(TOKEN);
+ await api.proDeviceList(async()=>{api.setProDeviceToken(newer);return {status:401,ok:false,json:async()=>({})}});assert.equal(api.proDeviceToken(),newer);
+ api.setProDeviceToken(TOKEN);await api.proDeviceLogout(async()=>{api.setProDeviceToken(newer);return {status:200,ok:true,json:async()=>({ok:true})}});assert.equal(api.proDeviceToken(),newer);
+});
+
+test("a late login response cannot overwrite a newer session; unused server token is revoked",async()=>{
+ const {api}=load(),newer="pd1."+"C".repeat(16)+"."+"d".repeat(43),calls=[];
+ const r=await api.proDeviceLogin("synthetic","test",async(url,opts)=>{calls.push({url,opts});if(url.endsWith("/login")){api.setProDeviceToken(newer);return {status:200,ok:true,json:async()=>({ok:true,token:TOKEN})}}return {status:200,ok:true,json:async()=>({ok:true})}});
+ assert.equal(r.reason,"stale");assert.equal(api.proDeviceToken(),newer);assert.equal(calls[1].opts.headers.Authorization,"Bearer "+TOKEN);
+});

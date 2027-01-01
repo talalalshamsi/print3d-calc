@@ -35,7 +35,7 @@
     <div class="bar-t"><b id="viewTitle">الرئيسية</b><small id="shopSub">طباعة ثلاثية الأبعاد</small></div>
     <button type="button" class="userpill" id="userPill" hidden></button>
     <nav class="toptabs" aria-label="الأقسام">
-      <a href="#home" data-v="home">الرئيسية</a><a href="#orders" data-v="orders">الطلبات</a><a href="#calc" data-v="calc">الحاسبة</a><a href="#ideas" data-v="ideas">أفكار الطباعة</a><a href="#stock" data-v="stock">المخزون</a><a href="#settings" data-v="settings">الإعدادات</a>
+      <a href="#home" data-v="home">الرئيسية</a><a href="#orders" data-v="orders">الطلبات</a><a href="#calc" data-v="calc">الحاسبة</a><a href="#ideas" data-v="ideas">أفكار الطباعة</a><a href="#stock" data-v="stock">المصنع</a><a href="#finance" data-v="finance">المالية</a><a href="#more" data-v="more">المزيد</a>
     </nav>
   </div>
 </header>
@@ -48,34 +48,20 @@
       <button type="button" class="bigbtn" id="startNew"><span>+</span>طلب جديد</button>
       <button type="button" class="resume" id="resumeBtn" hidden></button>
     </div>
+    <section class="stats" id="homeMonth"></section>
+    <section class="card">
+      <div class="ch"><h2>التسليمات</h2><a href="#orders" class="lnk">كل الطلبات</a></div>
+      <div id="homeToday"></div>
+    </section>
     <section class="card pro" id="inboxCard" hidden>
       <div class="ch"><h2>الوارد <i class="badge" id="inboxCount" hidden></i></h2><small class="note0" id="inboxSum"></small></div>
       <ul class="clist" id="inboxList"></ul>
       <div class="btnrow"><button type="button" class="btn2" id="inboxAll" hidden>عرض الكل</button><button type="button" class="btn2" id="inboxSync">مزامنة الآن</button><button type="button" class="btn2" id="inboxPush" hidden>تفعيل الإشعارات</button></div>
     </section>
-    <section class="card pro" id="printInboxCard" hidden>
-      <div class="ch"><h2>وارد طبعات</h2><small class="note0">SimplyPrint</small></div>
-      <button type="button" class="btn2" id="printInboxOpen">عرض الطبعات المكتملة</button>
-    </section>
     <section class="card pro" id="assistCard">
       <div class="ch"><h2>المساعد</h2><small class="note0">من بياناتك على الجهاز فقط</small></div>
       <ul class="tips" id="tips"></ul>
       <div id="tasksBox"></div>
-    </section>
-    <section class="card pro" id="queueCard" hidden>
-      <div class="ch"><h2>طابور الإنتاج</h2><small class="note0" id="queueSum"></small></div>
-      <ol class="queue" id="queue"></ol>
-    </section>
-    <section class="card pro" id="mktCard">
-      <div class="ch"><h2>التسويق</h2><button type="button" class="lnk" id="planNew">خطة 30 يوم</button></div>
-      <p class="note">أفكار ونصوص من مناسباتك ومنتجاتك. التطبيق ما ينشر شي بنفسه: تنسخ النص وتنشره أنت.</p>
-      <ol class="queue" id="planList"></ol>
-    </section>
-    <section class="card pro fin" id="repCard">
-      <div class="ch"><h2>التقرير</h2><button type="button" class="lnk" id="repCsv">تصدير CSV</button></div>
-      <div class="seg" id="repSeg" role="group" aria-label="الفترة"><button type="button" data-r="day" aria-pressed="false">اليوم</button><button type="button" data-r="week" aria-pressed="false">آخر ٧ أيام</button><button type="button" data-r="month" aria-pressed="true">هالشهر</button></div>
-      <div class="stats" id="repStats"></div>
-      <div id="repBest"></div>
     </section>
     <section class="card warnc" id="backupCard" hidden>
       <div class="ch"><h2>خذ نسخة احتياطية</h2></div>
@@ -86,37 +72,13 @@
       <h2>جهّز التطبيق في ٣ خطوات</h2>
       <ol class="steps" id="onSteps"></ol>
     </section>
-    <section class="card season" id="seasonCard" hidden><div id="seasonBody"></div></section>
     <section class="card" id="homeAlerts" hidden>
       <div class="ch"><h2>تحتاج تشتري</h2><a href="#stock" class="lnk">قائمة المشتريات</a></div>
       <div id="homeBuy"></div>
     </section>
-    <section class="card">
-      <div class="ch"><h2>التسليمات</h2><a href="#orders" class="lnk">كل الطلبات</a></div>
-      <div id="homeToday"></div>
-    </section>
     <section class="card" id="homeInvCard">
       <div class="ch"><h2>الفواتير</h2><button type="button" class="lnk" id="homeInvGo">فتح الفواتير</button></div>
       <p class="note" id="homeInvCount"></p>
-    </section>
-    <section class="card" id="homePrintCard" hidden>
-      <div class="ch"><h2>قيد الطباعة</h2></div>
-      <div id="homePrinting"></div>
-    </section>
-    <section class="stats" id="homeMonth"></section>
-    <section class="card" id="idleCard" hidden>
-      <div class="ch"><h2>طابعتك فاضية</h2></div>
-      <div id="idleBody"></div>
-    </section>
-    <section class="card" id="revCard" hidden>
-      <div class="ch"><h2>اطلب رأيهم</h2></div>
-      <p class="note">سلّمت طلباتهم من كم يوم. رسالة رأي مع خصم للطلب الجاي تجيب لك زباين جدد.</p>
-      <ul class="clist" id="revList"></ul>
-    </section>
-    <section class="card" id="winCard" hidden>
-      <div class="ch"><h2>زباين تقدر ترجعهم</h2><a href="#orders" class="lnk" id="winAll">كل الزباين</a></div>
-      <p class="note">ما طلبوا منك من شهرين أو أكثر. رسالة بسيطة ممكن ترجّعهم.</p>
-      <div id="winList"></div>
     </section>
   </div>
 </main>
@@ -202,10 +164,10 @@
       <section class="card">
         <h2>الدفع</h2>
         <div class="grid">
-          <div><label for="paid">المدفوع أو العربون</label><div class="in"><input id="paid" type="number" inputmode="decimal" min="0" step="any" placeholder="0"><span class="cur"></span></div></div>
+          <div><label for="paid">المدفوع أو العربون</label><div class="in"><input id="paid" readonly type="number" inputmode="decimal" min="0" step="any" placeholder="0"><span class="cur"></span></div></div>
           <div class="payst" id="payState"></div>
         </div>
-        <div class="chips" id="payChips"><button type="button" data-p="0">ما دفع</button><button type="button" data-p="50">عربون 50%</button><button type="button" data-p="100">دفع كامل</button></div>
+        <div class="chips" id="payChips"><button type="button" data-p="0">مسح دفعة مسودة غير محفوظة</button><button type="button" data-p="100">تسجيل دفعة بسند قبض</button></div>
       </section>
     </div>
   </div>
@@ -223,52 +185,8 @@
 <main class="view" id="v-orders" hidden>
   <div class="wrap">
     <div class="stats" id="stats"></div>
-    <section class="card" id="needCard" hidden>
-      <div class="ch"><h2>احتياج الفلامنت</h2><small class="note0" id="needSum"></small></div>
-      <p class="note">للطلبات الجديدة اللي ما بدأت طباعتها، مقارنة بمخزونك.</p>
-      <div class="need" id="needAll"></div>
-    </section>
-    <details class="card rep" id="invCard">
-      <summary><h2>الفواتير</h2><span class="note0" id="invSum"></span></summary>
-      <div id="invVat"></div>
-      <div class="chips" id="iChips"><button type="button" data-i="all" aria-pressed="true">الكل</button><button type="button" data-i="inv" aria-pressed="false">فواتير</button><button type="button" data-i="rcp" aria-pressed="false">سندات قبض</button><button type="button" data-i="unpaid" aria-pressed="false">عليها فلوس</button></div>
-      <ul class="clist docs" id="invList"></ul>
-      <button type="button" class="btn2 full" id="invCsv" style="margin-top:10px">تصدير الفواتير (Excel)</button>
-    </details>
-    <details class="card rep" id="custCard">
-      <summary><h2>الزباين</h2><span class="note0" id="custSum"></span></summary>
-      <div class="chips" id="cChips"><button type="button" data-c="all" aria-pressed="true">الكل</button><button type="button" data-c="top" aria-pressed="false">الأكثر صرفاً</button><button type="button" data-c="idle" aria-pressed="false">ما طلبوا من شهرين</button></div>
-      <div class="in" style="margin-bottom:10px"><input id="custQ" type="search" placeholder="بحث بالاسم أو الرقم أو الملاحظة" aria-label="بحث في الزباين"></div>
-      <ul class="clist" id="custList2"></ul>
-    </details>
-    <details class="card rep fin" id="costCard">
-      <summary><h2>تكاليف التشغيل</h2><span class="note0" id="costSum"></span></summary>
-      <div class="chips" id="pChips"><button type="button" data-p="month" aria-pressed="true">هالشهر</button><button type="button" data-p="d90" aria-pressed="false">آخر ٣ شهور</button><button type="button" data-p="all" aria-pressed="false">من البداية</button></div>
-      <div id="costBody"></div>
-    </details>
-    <details class="card rep fin" id="bestCard">
-      <summary><h2>أربح المنتجات</h2><span class="note0" id="bestSum"></span></summary>
-      <p class="note">ربح ساعة الطابعة = الربح ÷ ساعات الطباعة. هذا أهم رقم: يقول لك أي شغل يستاهل وقت طابعتك.</p>
-      <div id="bestList"></div>
-    </details>
-    <details class="card rep fin" id="rep">
-      <summary><h2>الأداء الشهري</h2><span class="note0" id="repSum"></span></summary>
-      <div class="chart" id="chart"></div>
-      <div class="legend2"><span><i class="s"></i>المبيعات</span><span><i class="p"></i>الربح</span></div>
-      <h3>أكثر المواد استخداماً</h3>
-      <div id="matUse"></div>
-    </details>
-    <details class="card rep fin" id="cashCard">
-      <summary><h2>المصاريف والكاش</h2><span class="note0" id="cashSum"></span></summary>
-      <p class="note">الكاش = مبيعات الشهر ناقص شراء الفلامنت والمصاريف الثانية. المبيعات تنحسب بتاريخ الطلب.</p>
-      <div id="cashMonth"></div>
-      <button type="button" class="btn2 pri2 full" id="spendAdd" style="margin-top:12px">+ سجّل مصروف</button>
-      <h3>آخر ٦ شهور</h3>
-      <div id="cashTable"></div>
-      <h3>آخر المصاريف</h3>
-      <ul class="log spend" id="spendList"></ul>
-    </details>
     <div class="tools">
+      <label for="ownerType">نوع الطلب</label><div class="in"><select id="ownerType"><option value="all">كل الطلبات</option><option value="print">الطباعة ثلاثية الأبعاد</option><option value="services">الخدمات</option></select></div>
       <div class="in search"><input id="search" type="search" placeholder="بحث بالاسم أو الرقم" aria-label="بحث في الطلبات"></div>
       <button type="button" class="btn2 full" id="svcDraftsBtn" style="margin-bottom:10px">مسودات الخدمات</button>
       <div class="chips" id="fChips" role="group" aria-label="تصفية الطلبات">
@@ -283,6 +201,7 @@
       </div>
     </div>
     <ul id="saved" class="olist"></ul>
+    <ul id="ownerServices" class="clist card"></ul>
     <div id="empty" class="empty">
       <svg viewBox="0 0 64 64" aria-hidden="true"><rect x="10" y="50" width="44" height="5" rx="2.5" fill="currentColor" opacity=".25"/><rect x="18" y="42" width="28" height="5" rx="2.5" fill="#ff6a13" opacity=".5"/><rect x="22" y="34" width="20" height="5" rx="2.5" fill="#ff6a13" opacity=".35"/></svg>
       <b>ما فيه طلبات للحين</b>
@@ -294,6 +213,28 @@
 <!-- ======================= STOCK ======================= -->
 <main class="view" id="v-stock" hidden>
   <div class="wrap narrow">
+    <section class="card pro" id="printInboxCard" hidden>
+      <div class="ch"><h2>وارد طبعات</h2><small class="note0">SimplyPrint</small></div>
+      <button type="button" class="btn2" id="printInboxOpen">عرض الطبعات المكتملة</button>
+    </section>
+    <section class="card pro" id="queueCard" hidden>
+      <div class="ch"><h2>طابور الإنتاج</h2><small class="note0" id="queueSum"></small></div>
+      <ol class="queue" id="queue"></ol>
+    </section>
+    <section class="card" id="homePrintCard" hidden>
+      <div class="ch"><h2>قيد الطباعة</h2></div>
+      <div id="homePrinting"></div>
+    </section>
+    <section class="card" id="idleCard" hidden>
+      <div class="ch"><h2>طابعتك فاضية</h2></div>
+      <div id="idleBody"></div>
+    </section>
+    <section class="card" id="needCard" hidden>
+      <div class="ch"><h2>احتياج الفلامنت</h2><small class="note0" id="needSum"></small></div>
+      <p class="note">للطلبات الجديدة اللي ما بدأت طباعتها، مقارنة بمخزونك.</p>
+      <div class="need" id="needAll"></div>
+    </section>
+
     <div class="stats" id="stockStats"></div>
     <div class="btnrow wide">
       <button type="button" class="btn2 pri2" id="buyBtn">+ اشتريت بكرات</button>
@@ -319,6 +260,18 @@
       <p class="note">مغناطيس، حلقات ميداليات، علب، أكياس، كروت شكر… كل صنف بكميته وحدّه الأدنى.</p>
       <div id="accList"></div>
     </section>
+    <details class="card rep" id="ownerOpsCard" hidden>
+      <summary><h2>تشغيل الورشة</h2></summary>
+      <p class="note">سجل محلي يدوي للمالك، مستقل عن الفلامنت والمحاسبة. لا يُخصم تلقائيًا ولا يقرأ الطابعة.</p>
+      <div id="ownerOpsError" class="note" role="status"></div>
+      <div class="ch"><h3>المنتجات الجاهزة</h3><button type="button" class="lnk" id="opsStockAdd">+ حركة كمية</button></div>
+      <div id="opsStock"></div>
+      <div class="ch"><h3>الموردون</h3><button type="button" class="lnk" id="opsSupplierAdd">+ مورد / تعديل</button></div>
+      <div id="opsSuppliers"></div>
+      <div class="ch"><h3>صيانة الطابعات</h3><button type="button" class="lnk" id="opsMaintenanceAdd">+ قراءة / صيانة</button></div>
+      <div id="opsMaintenance"></div>
+      <h3>آخر حركات التشغيل</h3><ul class="log" id="opsHistory"></ul>
+    </details>
     <details class="card rep" id="useCard">
       <summary><h2>الاستهلاك</h2><span class="note0" id="useSum"></span></summary>
       <div id="useMats"></div>
@@ -330,6 +283,99 @@
 </main>
 
 <!-- ======================= SETTINGS ======================= -->
+<main class="view" id="v-finance" hidden>
+  <div class="wrap">
+    <section class="card pro fin" id="repCard">
+      <div class="ch"><h2>التقرير</h2><button type="button" class="lnk" id="repCsv">تصدير CSV</button></div>
+      <div class="seg" id="repSeg" role="group" aria-label="الفترة"><button type="button" data-r="day" aria-pressed="false">اليوم</button><button type="button" data-r="week" aria-pressed="false">آخر ٧ أيام</button><button type="button" data-r="month" aria-pressed="true">هالشهر</button></div>
+      <div class="stats" id="repStats"></div>
+      <div id="repBest"></div>
+    </section>
+    <details class="card rep" id="invCard">
+      <summary><h2>الفواتير</h2><span class="note0" id="invSum"></span></summary>
+      <div id="invVat"></div>
+      <div class="chips" id="iChips"><button type="button" data-i="all" aria-pressed="true">الكل</button><button type="button" data-i="inv" aria-pressed="false">فواتير</button><button type="button" data-i="rcp" aria-pressed="false">سندات قبض</button><button type="button" data-i="unpaid" aria-pressed="false">عليها فلوس</button></div>
+      <ul class="clist docs" id="invList"></ul>
+      <button type="button" class="btn2 full" id="invCsv" style="margin-top:10px">تصدير الفواتير (Excel)</button>
+    </details>
+    <details class="card rep fin" id="financeCheckCard" hidden>
+      <summary><h2>مطابقة المالية بين الأجهزة (تجريبي)</h2></summary>
+      <p class="note">لأجهزة المالك المسجلة فقط. تُرفع بصمات رقمية SHA-256 للسجلات المختارة دون أسماء أو أرقام جوال أو مبالغ صريحة. المقارنة لا تنقل الفواتير ولا تغيّر المدفوعات أو المصروفات. لا تُرسل تلقائيًا.</p>
+      <div class="btnrow"><button type="button" class="btn2" id="financeCheckList">عرض الأجهزة</button><button type="button" class="btn2" id="financeCheckPublish">رفع بصمة هالجهاز</button></div>
+      <p class="note" id="financeCheckStatus" role="status"></p><div id="financeCheckDevices"></div><div id="financeCheckResult"></div>
+    </details>
+    <details class="card rep fin" id="ownerForecastCard" hidden>
+      <summary><h2>المبالغ المتبقية حسب التسليم</h2></summary>
+      <p class="note">توزيع المستحقات على مواعيد التسليم، وليس موعدًا مضمونًا للتحصيل أو توقعًا لرصيد البنك.</p>
+      <div id="ownerForecast"></div>
+    </details>
+    <details class="card rep fin" id="cashCard">
+      <summary><h2>المصاريف والكاش</h2><span class="note0" id="cashSum"></span></summary>
+      <p class="note">الحركة النقدية الموثقة = سندات القبض غير الملغاة بتاريخ السند ناقص المشتريات والمصاريف ذات العملة المحددة. ليست رصيد البنك، ولا تشمل الدفعات التاريخية بلا سند.</p>
+      <div id="cashMonth"></div>
+      <button type="button" class="btn2 pri2 full" id="spendAdd" style="margin-top:12px">+ سجّل مصروف</button>
+      <h3>آخر ٦ شهور</h3>
+      <div id="cashTable"></div>
+      <h3>آخر المصاريف</h3>
+      <ul class="log spend" id="spendList"></ul>
+    </details>
+    <details class="card rep fin" id="rep">
+      <summary><h2>الأداء الشهري للطباعة</h2><span class="note0" id="repSum"></span></summary>
+      <div class="chart" id="chart"></div>
+      <div class="legend2"><span><i class="s"></i>قيمة الطلبات المؤكدة</span><span><i class="p"></i>الربح</span></div>
+      <h3>أكثر المواد استخداماً</h3>
+      <div id="matUse"></div>
+    </details>
+    <details class="card rep fin" id="costCard">
+      <summary><h2>تكاليف التشغيل</h2><span class="note0" id="costSum"></span></summary>
+      <div class="chips" id="pChips"><button type="button" data-p="month" aria-pressed="true">هالشهر</button><button type="button" data-p="d90" aria-pressed="false">آخر ٣ شهور</button><button type="button" data-p="all" aria-pressed="false">من البداية</button></div>
+      <div id="costBody"></div>
+    </details>
+    <details class="card rep fin" id="bestCard">
+      <summary><h2>أربح المنتجات</h2><span class="note0" id="bestSum"></span></summary>
+      <p class="note">ربح ساعة الطابعة = الربح ÷ ساعات الطباعة. هذا أهم رقم: يقول لك أي شغل يستاهل وقت طابعتك.</p>
+      <div id="bestList"></div>
+    </details>
+  </div>
+</main>
+<main class="view" id="v-clients" hidden>
+  <div class="wrap">
+    <details class="card rep" id="custCard">
+      <summary><h2>الزباين</h2><span class="note0" id="custSum"></span></summary>
+      <div class="chips" id="cChips"><button type="button" data-c="all" aria-pressed="true">الكل</button><button type="button" data-c="top" aria-pressed="false">الأكثر صرفاً</button><button type="button" data-c="idle" aria-pressed="false">ما طلبوا من شهرين</button></div>
+      <div class="in" style="margin-bottom:10px"><input id="custQ" type="search" placeholder="بحث بالاسم أو الرقم أو الملاحظة" aria-label="بحث في الزباين"></div>
+      <ul class="clist" id="custList2"></ul>
+    </details>
+    <section class="card" id="winCard" hidden>
+      <div class="ch"><h2>زباين تقدر ترجعهم</h2><a href="#clients" class="lnk" id="winAll">كل الزباين</a></div>
+      <p class="note">ما طلبوا منك من شهرين أو أكثر. رسالة بسيطة ممكن ترجّعهم.</p>
+      <div id="winList"></div>
+    </section>
+    <section class="card" id="revCard" hidden>
+      <div class="ch"><h2>اطلب رأيهم</h2></div>
+      <p class="note">سلّمت طلباتهم من كم يوم. رسالة رأي مع خصم للطلب الجاي تجيب لك زباين جدد.</p>
+      <ul class="clist" id="revList"></ul>
+    </section>
+  </div>
+</main>
+<main class="view" id="v-products" hidden>
+  <div class="wrap">
+    <section class="card">
+      <h2>منتجاتي</h2>
+      <p class="note">القطع اللي تتكرر عندك. تحفظها من الحاسبة («حفظ كمنتج» تحت القطعة)، وتضيفها لأي طلب بضغطة.</p>
+      <div id="prodList"></div>
+      <div class="btnrow"><button type="button" class="btn2 pri2" id="priceListBtn">صورة قائمة الأسعار</button><button type="button" class="btn2" id="corpBtn">عرض الشركات</button></div>
+    </section>
+
+    <section class="card pro" id="mktCard">
+      <div class="ch"><h2>التسويق</h2><button type="button" class="lnk" id="planNew">خطة 30 يوم</button></div>
+      <p class="note">أفكار ونصوص من مناسباتك ومنتجاتك. التطبيق ما ينشر شي بنفسه: تنسخ النص وتنشره أنت.</p>
+      <ol class="queue" id="planList"></ol>
+    </section>
+    <section class="card season" id="seasonCard" hidden><div id="seasonBody"></div></section>
+  </div>
+</main>
+<main class="view" id="v-more" hidden><div class="wrap"><div class="owner-nav"><a class="card" href="#finance" data-v="finance"><b>المالية</b><span aria-hidden="true">‹</span></a><a class="card" href="#clients" data-v="clients"><b>العملاء</b><span aria-hidden="true">‹</span></a><a class="card" href="#products" data-v="products"><b>المنتجات والتسويق</b><span aria-hidden="true">‹</span></a><a class="card" href="#ideas" data-v="ideas"><b>أفكار الطباعة</b><span aria-hidden="true">‹</span></a><a class="card" href="#calc" data-v="calc"><b>الحاسبة</b><span aria-hidden="true">‹</span></a><a class="card" href="#settings" data-v="settings"><b>الإعدادات</b><span aria-hidden="true">‹</span></a></div></div></main>
 <main class="view" id="v-settings" hidden>
   <div class="wrap narrow">
     <section class="card">
@@ -353,12 +399,6 @@
       <table class="mt"><thead><tr><th>المادة</th><th>سعر الكيلو</th><th>الحد الأدنى</th></tr></thead><tbody id="matRows"></tbody></table>
     </section>
 
-    <section class="card">
-      <h2>منتجاتي</h2>
-      <p class="note">القطع اللي تتكرر عندك. تحفظها من الحاسبة («حفظ كمنتج» تحت القطعة)، وتضيفها لأي طلب بضغطة.</p>
-      <div id="prodList"></div>
-      <div class="btnrow"><button type="button" class="btn2 pri2" id="priceListBtn">صورة قائمة الأسعار</button><button type="button" class="btn2" id="corpBtn">عرض الشركات</button></div>
-    </section>
 
     <section class="card" id="olCard">
       <h2>رابط الطلب للزباين</h2>
@@ -483,9 +523,9 @@
 <nav class="tabbar" aria-label="الأقسام">
   <a href="#home" data-v="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>الرئيسية</a>
   <a href="#orders" data-v="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>الطلبات<i id="bOrders" hidden></i></a>
-  <a href="#calc" data-v="calc" class="fab"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>الحاسبة</a>
-  <a href="#stock" data-v="stock"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 4v5.5M18.9 8l-4.8 2.8"/></svg>المخزون<i id="bStock" class="warn" hidden></i></a>
-  <a href="#settings" data-v="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>الإعدادات</a>
+  <a href="#calc" data-v="calc" class="fab"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>طلب جديد</a>
+  <a href="#stock" data-v="stock"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 4v5.5M18.9 8l-4.8 2.8"/></svg>المصنع<i id="bStock" class="warn" hidden></i></a>
+  <a href="#more" data-v="more"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>المزيد</a>
 </nav>
 
 <div class="modal" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
@@ -509,6 +549,8 @@
 <script src="spool-label.js"></script>
 <script src="smart-scanner.js"></script>
 <script src="i18n.js"></script>
+<script src="owner-core.js"></script>
+<script src="finance-check.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

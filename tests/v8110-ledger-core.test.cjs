@@ -299,13 +299,13 @@ test("app: wired into settings, the page and the offline cache",()=>{
   assert.ok(html.indexOf('src="ledger-core.js"')>0&&html.indexOf('src="ledger-core.js"')<html.indexOf('src="app.js"'));
   assert.match(sw,/"\.\/ledger-core\.js"/);
   assert.match(app,/ledgerStart\(\);/);
-  assert.match(app,/const APP_VERSION="8\.12\.16";/);assert.match(sw,/const VERSION = "v82";/);
+  assert.match(app,/const APP_VERSION="9\.0\.2";/);assert.match(sw,/const VERSION = "v85";/);
 });
 test("app: an order open for editing that changes on another device cannot be saved over",()=>{
   assert.match(block,/function ledgerMarkStaleDraft\(touched\)\{/);
   assert.match(block,/ledgerMarkStaleDraft\(res\.touched\);/);
   assert.match(app,/function commitJob\(q\)\{\n  if\(storageBlocked\)return;\n  const \{R,existing:ex,preserved\}=q;\n  if\(ex&&draft\.ledgerStale\)\{toast\([^)]*\);return\}/);
-  assert.match(app,/if\(act==="open"\)\{draft=clone\(j\.d\);delete draft\.reprice;delete draft\.ledgerStale;/);
+  assert.match(app,/if\(act==="open"\)\{if\(!allowed\("edit\.orders","تعديل الطلب"\)\)return;draft=clone\(j\.d\);delete draft\.reprice;delete draft\.ledgerStale;/);
 });
 test("pull reports which records were replaced, so the app can warn an open form",()=>{
   const srv=server(),phone=device(srv),pc=device(srv);

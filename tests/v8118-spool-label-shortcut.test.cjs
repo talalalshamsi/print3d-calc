@@ -122,10 +122,10 @@ test('the misleading «يُقرأ من الصورة تلقائيًا» text is g
   assert.ok(!app.includes('صوّر الملصق وسيقرأ التطبيق نصّه ويعبّي الحقول تلقائيًا'));
   assert.ok(app.includes('«مسح النص»'));
 });
-test('spool-label.js is loaded before app.js and cached offline; version pins 8.12.16 / sw v82',()=>{
+test('spool-label.js is loaded before app.js and cached offline; version pins 9.0.2 / sw v85',()=>{
   assert.ok(indexHtml.indexOf('<script src="spool-label.js"></script>')>0);
   assert.ok(indexHtml.indexOf('spool-label.js')<indexHtml.indexOf('<script src="app.js">'));
   assert.ok(sw.includes('"./spool-label.js"'));
-  assert.match(app,/const APP_VERSION="8\.12\.16";/);
-  assert.match(sw,/const VERSION = "v82";/);
+  assert.match(app,/const APP_VERSION="9\.0\.2";/);
+  assert.match(sw,/const VERSION = "v85";/);
 });
