@@ -424,8 +424,8 @@ ok(w.__printTestEval("spools.length")===spoolsBefore,"#label= link adds nothing"
 $("buyBtn").click();
 const sb=q=>d.querySelector("#sheetBody "+q);
 type(sb('[data-o="spoolText"]'),"Product Name Hyper ABS\nColor White\nDiameter 1.75mm\nN.W. 1.0kg\nPrint Temp 230-270°C\nHyper-ABS5C526500239\nMADE IN CHINA");await new Promise(r=>setTimeout(r,450));
-ok(sb('[name="mat"]').value==="ABS"&&sb('[name="size"]').value==="1000"&&sb('[name="color"]').value==="White","scanned/pasted label text fills material, weight and colour");
-ok(d.querySelectorAll("#sheetBody .in.filled").length===3,"filled fields are highlighted");
+ok(sb('[name="mat"]').value==="ABS"&&sb('[name="size"]').value==="1000"&&sb('[name="color"]').value==="White"&&sb('[name="brand"]').value==="Creality","scanned/pasted label text fills material, weight, colour and brand (9.0.5)");
+ok(d.querySelectorAll("#sheetBody .in.filled").length===4,"filled fields are highlighted");
 ok(/Creality/.test(sb('[data-o="spoolHint"]').textContent)&&/1\.75/.test(sb('[data-o="spoolHint"]').textContent),"brand and diameter shown in the hint");
 ok(w.__printTestEval("spools.length")===spoolsBefore,"nothing added to stock without the add button");
 type(sb('[name="color"]'),"أبيض حليبي");
